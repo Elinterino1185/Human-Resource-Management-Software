@@ -57,6 +57,8 @@ import type {
   Hr201Document,
   HrEmployeeAccount,
   HrLeaveApplication,
+  HrLocatorSlip,
+  HrLocatorType,
   HrPersonnelRecord,
   HrRequestStatus,
   HrSummaryPayload,
@@ -1322,7 +1324,10 @@ export async function createHrLocatorSlip(input: Parameters<typeof createHrLocat
   return await createHrLocatorSlipSqlite(input);
 }
 
-export async function updateHrLocatorStatus(id: number, payload: Parameters<typeof updateHrLocatorStatusSqlite>[1]): Promise<HrLocatorSlip> {
+export async function updateHrLocatorStatus(
+  id: number,
+  payload: Parameters<typeof updateHrLocatorStatusSqlite>[1]
+): Promise<HrLocatorSlip | null> {
   if (!isCloudSqlConfigured()) {
     try {
       return await updateHrLocatorStatusSqlite(id, payload);

@@ -18,6 +18,7 @@ import type { DtrAppSection, SchoolEmployee, SchoolSettings } from '../../types/
 import type {
   Hr201Document,
   HrLeaveApplication,
+  HrLocatorSlip,
   HrPersonnelRecord,
   HrTravelAuthority,
 } from '../../types/hr';
@@ -35,6 +36,7 @@ interface HrOverviewViewProps {
   documents: Hr201Document[];
   leaveApplications: HrLeaveApplication[];
   travelAuthorities: HrTravelAuthority[];
+  locatorSlips?: HrLocatorSlip[];
   loading: boolean;
   error: string | null;
   onNavigate: (section: DtrAppSection) => void;
@@ -51,6 +53,7 @@ export function HrOverviewView({
   documents,
   leaveApplications,
   travelAuthorities,
+  locatorSlips = [],
   loading,
   error,
   onNavigate,

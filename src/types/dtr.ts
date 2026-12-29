@@ -3,6 +3,7 @@ export type DtrAppSection =
   | 'hr-personnel'
   | 'hr-leave'
   | 'hr-travel'
+  | 'hr-locator'
   | 'dashboard'
   | 'import-dtr'
   | 'worksheets'
@@ -175,6 +176,11 @@ export interface SchoolSettings {
   psdsName?: string;
   psdsTitle?: string;
   psdsDistrict?: string;
+  schoolAddress?: string;
+  schoolMotto?: string;
+  schoolEmail?: string;
+  schoolPhone?: string;
+  schoolFacebook?: string;
   schoolLogoDataUrl?: string;
   holidaysByMonth: Record<string, HolidayEntry[]>; // key: "YYYY-MM"
   eventHistoryLog?: EventHistoryLogEntry[];

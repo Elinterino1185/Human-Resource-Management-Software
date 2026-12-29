@@ -192,7 +192,71 @@ function ensureSchema(db: Database): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS hr_locator_slips (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      permanent_station TEXT NOT NULL DEFAULT '',
+      date_filed TEXT NOT NULL,
+      locator_date TEXT NOT NULL,
+      time_range TEXT NOT NULL DEFAULT '',
+      locator_type TEXT NOT NULL DEFAULT 'On Official Business',
+      destination TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending',
+      approver_name TEXT NOT NULL DEFAULT '',
+      approver_remarks TEXT NOT NULL DEFAULT '',
+      decided_at TEXT NOT NULL DEFAULT '',
+      posted_to_dtr INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_locators_emp
+      ON hr_locator_slips(employee_key, created_at DESC);
   `);
+
+  const ensureColumns = (table: string, columns: [string, string][]) => {
+    const stmt = db.prepare(`PRAGMA table_info(${table})`);
+    const existing = new Set<string>();
+    try {
+      while (stmt.step()) {
+        const row = stmt.getAsObject() as { name?: string };
+        if (typeof row.name === 'string') existing.add(row.name);
+      }
+    } finally {
+      stmt.free();
+    }
+    for (const [col, colDef] of columns) {
+      if (!existing.has(col)) {
+        db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${colDef}`);
+      }
+    }
+  };
+
+  ensureColumns('hr_leave_applications', [
+    ['leave_detail_option', "TEXT NOT NULL DEFAULT ''"],
+    ['sick_illness', "TEXT NOT NULL DEFAULT ''"],
+    ['vl_earned', "REAL NOT NULL DEFAULT 0"],
+    ['vl_less', "REAL NOT NULL DEFAULT 0"],
+    ['sl_earned', "REAL NOT NULL DEFAULT 0"],
+    ['sl_less', "REAL NOT NULL DEFAULT 0"],
+    ['credits_as_of', "TEXT NOT NULL DEFAULT ''"],
+    ['recommended_action', "TEXT NOT NULL DEFAULT 'For approval'"],
+    ['endorsed_by', "TEXT NOT NULL DEFAULT ''"],
+    ['endorsed_at', "TEXT NOT NULL DEFAULT ''"],
+  ]);
+
+  ensureColumns('hr_travel_authorities', [
+    ['permanent_station', "TEXT NOT NULL DEFAULT ''"],
+    ['host_of_activity', "TEXT NOT NULL DEFAULT ''"],
+    ['recommending_authority', "TEXT NOT NULL DEFAULT ''"],
+    ['recommended_at', "TEXT NOT NULL DEFAULT ''"],
+  ]);
 }
 
 function persistDbAtomic(): void {

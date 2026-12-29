@@ -377,21 +377,28 @@ export function buildPendingFilingRef(prefix: 'LA' | 'AT' | 'LS', seq: number): 
   return `REQ-${prefix}-${year}-${String(Math.max(1, seq)).padStart(4, '0')}`;
 }
 
-export function validateDecisionPayload(input: unknown): {
+export function validateDecisionPayload(
+  inputOrAction: unknown,
+  remarksParam?: string
+): {
   ok: boolean;
   error?: string;
   action?: 'Approved' | 'Disapproved';
   remarks?: string;
 } {
-  if (!input || typeof input !== 'object') {
-    return { ok: false, error: 'Invalid decision payload.' };
+  let action = '';
+  let remarks = '';
+  if (typeof inputOrAction === 'string') {
+    action = inputOrAction.trim();
+    remarks = String(remarksParam || '').trim();
+  } else if (inputOrAction && typeof inputOrAction === 'object') {
+    const obj = inputOrAction as Record<string, unknown>;
+    action = String(obj.action || obj.decision || '').trim();
+    remarks = String(obj.remarks !== undefined ? obj.remarks : (remarksParam || '')).trim();
   }
-  const obj = input as Record<string, unknown>;
-  const action = String(obj.action || '').trim();
   if (action !== 'Approved' && action !== 'Disapproved') {
     return { ok: false, error: 'Action must be Approved or Disapproved.' };
   }
-  const remarks = String(obj.remarks || '').trim();
   if (action === 'Disapproved' && !remarks) {
     return { ok: false, error: 'Please provide a reason or remarks when disapproving a request.' };
   }
@@ -399,32 +406,126 @@ export function validateDecisionPayload(input: unknown): {
 }
 
 export const CS_FORM6_LEAVE_OPTIONS = [
-  { id: 'within_ph', label: 'Within the Philippines' },
-  { id: 'abroad', label: 'Abroad (Specify)' },
-  { id: 'in_hospital', label: 'Sick: In Hospital' },
-  { id: 'out_patient', label: 'Sick: Out Patient' },
-  { id: 'women_special', label: 'Special Leave Benefits for Women' },
-  { id: 'masters', label: "Study: Completion of Master's Degree" },
-  { id: 'bar_board', label: 'Study: BAR/Board Examination Review' },
-  { id: 'monetization', label: 'Monetization of Leave Credits' },
-  { id: 'terminal', label: 'Terminal Leave' },
+  {
+    id: 'vl',
+    label: 'Vacation Leave',
+    checkboxLabel: 'Vacation Leave',
+    legalBasis: '(Sec. 51, Rule XVI, Omnibus Rules Implementing E.O. No. 292)',
+  },
+  {
+    id: 'fl',
+    label: 'Mandatory/Forced Leave',
+    checkboxLabel: 'Mandatory/Forced Leave',
+    legalBasis: '(Sec. 25, Rule XVI, Omnibus Rules Implementing E.O. No. 292)',
+  },
+  {
+    id: 'sl',
+    label: 'Sick Leave',
+    checkboxLabel: 'Sick Leave',
+    legalBasis: '(Sec. 43, Rule XVI, Omnibus Rules Implementing E.O. No. 292)',
+  },
+  {
+    id: 'maternity',
+    label: 'Maternity Leave',
+    checkboxLabel: 'Maternity Leave',
+    legalBasis: '(R.A. No. 11210 / IRR issued by CSC, DOLE and SSS)',
+  },
+  {
+    id: 'paternity',
+    label: 'Paternity Leave',
+    checkboxLabel: 'Paternity Leave',
+    legalBasis: '(R.A. No. 8187 / CSC MC No. 71, s. 1998, as amended)',
+  },
+  {
+    id: 'spl',
+    label: 'Special Privilege Leave',
+    checkboxLabel: 'Special Privilege Leave',
+    legalBasis: '(Sec. 21, Rule XVI, Omnibus Rules Implementing E.O. No. 292)',
+  },
+  {
+    id: 'solo_parent',
+    label: 'Solo Parent Leave',
+    checkboxLabel: 'Solo Parent Leave',
+    legalBasis: '(RA No. 8972 / CSC MC No. 8, s. 2004)',
+  },
+  {
+    id: 'study',
+    label: 'Study Leave',
+    checkboxLabel: 'Study Leave',
+    legalBasis: '(Sec. 68, Rule XVI, Omnibus Rules Implementing E.O. No. 292)',
+  },
+  {
+    id: 'vawc',
+    label: '10-Day VAWC Leave',
+    checkboxLabel: '10-Day VAWC Leave',
+    legalBasis: '(RA No. 9262 / CSC MC No. 15, s. 2005)',
+  },
+  {
+    id: 'rehab',
+    label: 'Rehabilitation Privilege',
+    checkboxLabel: 'Rehabilitation Privilege',
+    legalBasis: '(Sec. 55, Rule XVI, Omnibus Rules Implementing E.O. No. 292)',
+  },
+  {
+    id: 'women_special',
+    label: 'Special Leave Benefits for Women',
+    checkboxLabel: 'Special Leave Benefits for Women',
+    legalBasis: '(RA No. 9710 / CSC MC No. 25, s. 2010)',
+  },
+  {
+    id: 'calamity',
+    label: 'Special Emergency (Calamity) Leave',
+    checkboxLabel: 'Special Emergency (Calamity) Leave',
+    legalBasis: '(CSC MC No. 2, s. 2012, as amended)',
+  },
+  {
+    id: 'adoption',
+    label: 'Adoption Leave',
+    checkboxLabel: 'Adoption Leave',
+    legalBasis: '(R.A. No. 8552)',
+  },
 ] as const;
 
 export function matchCsForm6LeaveOption(leaveTypeId: string, detailOption?: string): string {
-  if (detailOption) return detailOption;
-  const lower = String(leaveTypeId || '').toLowerCase();
-  if (lower.includes('sick')) return 'out_patient';
-  return 'within_ph';
+  const target = `${leaveTypeId || ''} ${detailOption || ''}`.toLowerCase();
+  if (target.includes('forced') || target.includes('fl')) return 'fl';
+  if (target.includes('vacation') || target.includes('vl')) return 'vl';
+  if (target.includes('sick') || target.includes('sl') || target.includes('vsc')) return 'sl';
+  if (target.includes('maternity')) return 'maternity';
+  if (target.includes('paternity')) return 'paternity';
+  if (target.includes('privilege') || target.includes('spl')) return 'spl';
+  if (target.includes('solo')) return 'solo_parent';
+  if (target.includes('study')) return 'study';
+  if (target.includes('vawc')) return 'vawc';
+  if (target.includes('rehab')) return 'rehab';
+  if (target.includes('women')) return 'women_special';
+  if (target.includes('calamity') || target.includes('emergency')) return 'calamity';
+  if (target.includes('adoption')) return 'adoption';
+  return 'others';
 }
 
-export function splitFullNameParts(fullName: string): { lastName: string; firstName: string; middleName: string } {
+export function splitFullNameParts(fullName: string): {
+  lastName: string;
+  firstName: string;
+  middleName: string;
+  last: string;
+  first: string;
+  middle: string;
+} {
   const parts = String(fullName || '').split(',').map((s) => s.trim());
   const lastName = parts[0] || '';
   const rest = parts[1] || '';
   const restParts = rest.split(/\s+/);
   const firstName = restParts[0] || '';
   const middleName = restParts.slice(1).join(' ') || '';
-  return { lastName, firstName, middleName };
+  return {
+    lastName,
+    firstName,
+    middleName,
+    last: lastName,
+    first: firstName,
+    middle: middleName,
+  };
 }
 
 export function getStatusLabelClass(status: string): string {

@@ -187,6 +187,8 @@ export async function submitEmployeeLeave(input: {
   endDate: string;
   commutation: 'Not Requested' | 'Requested';
   locationDetail: string;
+  leaveDetailOption?: string;
+  sickIllness?: string;
   reason: string;
 }): Promise<HrLeaveApplication> {
   const res = await employeeFetch('/api/employee/leaves', {
@@ -213,8 +215,10 @@ export async function cancelEmployeeLeave(id: number): Promise<HrLeaveApplicatio
 export async function submitEmployeeTravel(input: {
   travelScope: HrTravelScope;
   travelType: HrTravelType;
+  permanentStation?: string;
   destination: string;
   venue: string;
+  hostOfActivity?: string;
   purpose: string;
   memoReference: string;
   startDate: string;

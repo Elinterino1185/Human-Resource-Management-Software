@@ -95,6 +95,10 @@ export interface HrLeaveApplication {
   reason: string;
   creditBalanceAtFiling: number;
   creditsAsOf?: string;
+  vlEarned?: number;
+  vlLess?: number;
+  slEarned?: number;
+  slLess?: number;
   endorsedBy?: string;
   endorsedAt?: string;
   status: HrRequestStatus;
@@ -248,20 +252,20 @@ export interface SchoolHeadPendingItem {
   kind: SchoolHeadRequestKind;
   id: number;
   controlNo: string;
-  employeeKey: string;
+  employeeKey?: string;
   employeeName: string;
   empNo: string;
   department: string;
   positionTitle: string;
   dateFiled: string;
-  titleLabel: string;
-  subtitleLabel: string;
-  startDate: string;
-  endDate: string;
+  titleLabel?: string;
+  subtitleLabel?: string;
+  startDate?: string;
+  endDate?: string;
   status: HrRequestStatus;
   summary?: string;
   dateLabel?: string;
-  rawItem: HrLeaveApplication | HrTravelAuthority | HrLocatorSlip;
+  rawItem?: HrLeaveApplication | HrTravelAuthority | HrLocatorSlip;
   raw?: HrLeaveApplication | HrTravelAuthority | HrLocatorSlip;
   createdAt?: string;
 }
@@ -270,12 +274,12 @@ export interface SchoolHeadDashboardPayload {
   session: SchoolHeadSessionInfo;
   pendingItems: SchoolHeadPendingItem[];
   recentHistory: SchoolHeadPendingItem[];
-  leaves?: HrLeaveApplication[];
-  travels?: HrTravelAuthority[];
-  locators?: HrLocatorSlip[];
-  personnel?: HrPersonnelRecord[];
-  schoolHeader?: SchoolHeaderInfo;
-  pendingCount?: number;
+  leaves: HrLeaveApplication[];
+  travels: HrTravelAuthority[];
+  locators: HrLocatorSlip[];
+  personnel: HrPersonnelRecord[];
+  schoolHeader: SchoolHeaderInfo;
+  pendingCount: number;
   counts: {
     pendingLeaves: number;
     pendingTravels: number;

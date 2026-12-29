@@ -4,7 +4,9 @@ import { commitSqliteChanges, getSqliteDbHandle } from '../../serverSqlite.ts';
 import {
   compute201Completeness,
   formatControlNumber,
+  hasOfficialTrackingNumber,
   isValidIsoDate,
+  nextTrackingSequence,
   sanitizeUploadFileName,
   validate201FileDataUrl,
 } from '../utils/hrRules.ts';
@@ -13,6 +15,8 @@ import type {
   Hr201Document,
   HrEmployeeAccount,
   HrLeaveApplication,
+  HrLocatorSlip,
+  HrLocatorType,
   HrPersonnelRecord,
   HrRequestStatus,
   HrSummaryPayload,
@@ -163,8 +167,13 @@ function mapLeave(row: SqlRow): HrLeaveApplication {
     workingDays: Number(row['working_days'] || 1),
     commutation: str(row['commutation']) === 'Requested' ? 'Requested' : 'Not Requested',
     locationDetail: str(row['location_detail']),
+    leaveDetailOption: str(row['leave_detail_option']),
+    sickIllness: str(row['sick_illness']),
     reason: str(row['reason']),
     creditBalanceAtFiling: Number(row['credit_balance_at_filing'] || 0),
+    creditsAsOf: str(row['credits_as_of']),
+    endorsedBy: str(row['endorsed_by']),
+    endorsedAt: str(row['endorsed_at']),
     status: str(row['status']) as HrRequestStatus,
     approverName: str(row['approver_name']),
     approverRemarks: str(row['approver_remarks']),
@@ -191,12 +200,14 @@ function mapTravel(row: SqlRow): HrTravelAuthority {
     empNo: str(row['emp_no']),
     department: str(row['department']) || 'JHS',
     positionTitle: str(row['position_title']),
+    permanentStation: str(row['permanent_station']),
     accompanyingPersonnel: accompanying,
     dateFiled: str(row['date_filed']),
     travelScope: str(row['travel_scope']) as HrTravelScope,
     travelType: str(row['travel_type']) as HrTravelType,
     destination: str(row['destination']),
     venue: str(row['venue']),
+    hostOfActivity: str(row['host_of_activity']),
     purpose: str(row['purpose']),
     memoReference: str(row['memo_reference']),
     startDate: str(row['start_date']),
@@ -205,6 +216,39 @@ function mapTravel(row: SqlRow): HrTravelAuthority {
     fundSource: str(row['fund_source']) as HrTravelFundSource,
     estimatedExpense: Number(row['estimated_expense'] || 0),
     itineraryNotes: str(row['itinerary_notes']),
+    recommendingAuthority: str(row['recommending_authority']),
+    recommendedAt: str(row['recommended_at']),
+    status: str(row['status']) as HrRequestStatus,
+    approverName: str(row['approver_name']),
+    approverRemarks: str(row['approver_remarks']),
+    decidedAt: str(row['decided_at']),
+    postedToDtr: Boolean(Number(row['posted_to_dtr'])),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+    updatedAt: str(row['updated_at']) || new Date().toISOString(),
+  };
+}
+
+function mapLocator(row: SqlRow): HrLocatorSlip {
+  const rawType = str(row['locator_type']);
+  const locatorType: HrLocatorType =
+    rawType === 'On Official Time' || rawType === 'Personal'
+      ? rawType
+      : 'On Official Business';
+  return {
+    id: Number(row['id']),
+    controlNo: str(row['control_no']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    empNo: str(row['emp_no']),
+    department: str(row['department']) || 'JHS',
+    positionTitle: str(row['position_title']),
+    permanentStation: str(row['permanent_station']),
+    dateFiled: str(row['date_filed']),
+    locatorDate: str(row['locator_date']),
+    timeRange: str(row['time_range']),
+    locatorType,
+    destination: str(row['destination']),
+    purpose: str(row['purpose']),
     status: str(row['status']) as HrRequestStatus,
     approverName: str(row['approver_name']),
     approverRemarks: str(row['approver_remarks']),

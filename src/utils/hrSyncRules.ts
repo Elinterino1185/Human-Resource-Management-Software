@@ -2,6 +2,7 @@ import type {
   Hr201Document,
   HrEmployeeAccount,
   HrLeaveApplication,
+  HrLocatorSlip,
   HrPersonnelRecord,
   HrTravelAuthority,
 } from '../types/hr.ts';
@@ -17,6 +18,7 @@ export interface HrSyncSnapshotPayload {
   documents: (Hr201Document & { fileDataUrl?: string })[];
   leaves: HrLeaveApplication[];
   travels: HrTravelAuthority[];
+  locators: HrLocatorSlip[];
   accounts: HrEmployeeAccount[];
 }
 
@@ -173,6 +175,23 @@ export function mergeTravelRecords(
   return Array.from(map.values()).sort((a, b) => getTimeMs(b.createdAt) - getTimeMs(a.createdAt));
 }
 
+export function mergeLocatorRecords(
+  local: HrLocatorSlip[],
+  remote: HrLocatorSlip[]
+): HrLocatorSlip[] {
+  const map = new Map<string, HrLocatorSlip>();
+  for (const item of local) {
+    map.set(item.controlNo, item);
+  }
+  for (const item of remote) {
+    const existing = map.get(item.controlNo);
+    if (!existing || getTimeMs(item.updatedAt) >= getTimeMs(existing.updatedAt)) {
+      map.set(item.controlNo, item);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => getTimeMs(b.createdAt) - getTimeMs(a.createdAt));
+}
+
 export function mergeDocumentRecords<T extends Hr201Document>(
   local: T[],
   remote: T[]
@@ -230,6 +249,7 @@ export function validateSyncSnapshotPayload(input: unknown): {
   const documents = Array.isArray(obj.documents) ? obj.documents : null;
   const leaves = Array.isArray(obj.leaves) ? obj.leaves : null;
   const travels = Array.isArray(obj.travels) ? obj.travels : null;
+  const locators = Array.isArray(obj.locators) ? obj.locators : [];
   const accounts = Array.isArray(obj.accounts) ? obj.accounts : null;
   if (!personnel || !documents || !leaves || !travels || !accounts) {
     return { ok: false, error: 'Snapshot file is missing required HR record collections.' };
@@ -244,6 +264,7 @@ export function validateSyncSnapshotPayload(input: unknown): {
       documents: documents as (Hr201Document & { fileDataUrl?: string })[],
       leaves: leaves as HrLeaveApplication[],
       travels: travels as HrTravelAuthority[],
+      locators: locators as HrLocatorSlip[],
       accounts: accounts as HrEmployeeAccount[],
     },
   };

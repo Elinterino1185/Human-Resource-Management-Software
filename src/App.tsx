@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  MapPin,
   Menu,
   MessageSquare,
   Moon,
@@ -90,34 +91,41 @@ import { HrOverviewView } from './components/hr/HrOverviewView';
 import { HrPersonnel201View } from './components/hr/HrPersonnel201View';
 import { HrLeaveApplicationsView } from './components/hr/HrLeaveApplicationsView';
 import { HrTravelAuthorityView } from './components/hr/HrTravelAuthorityView';
+import { HrLocatorSlipView } from './components/hr/HrLocatorSlipView';
 import { EmployeeSelfServiceView } from './components/hr/EmployeeSelfServiceView';
+import { SchoolHeadPortalView } from './components/hr/SchoolHeadPortalView';
 import { HrCloudSyncModal } from './components/hr/HrCloudSyncModal';
 import type {
   Hr201Document,
   HrEmployeeAccount,
   HrLeaveApplication,
+  HrLocatorSlip,
   HrPersonnelRecord,
   HrTravelAuthority,
+  SchoolHeadSessionInfo,
 } from './types/hr';
 import {
   fetchHr201Documents,
   fetchHrEmployeeAccounts,
   fetchHrLeaveApplications,
+  fetchHrLocatorSlips,
   fetchHrPersonnel,
   fetchHrTravelAuthorities,
   saveHrPersonnelBulk,
   updateHrLeaveStatus,
+  updateHrLocatorStatus,
   updateHrTravelStatus,
 } from './utils/hrClient';
 import {
   buildStableHrEmployeeKey,
   mergeHrPersonnelFromDataSetRow,
 } from './utils/datasetHrRules';
-import { listWeekdaysInRange } from './utils/hrRules';
+import { isValidIsoDate, listWeekdaysInRange } from './utils/hrRules';
 import {
   mergeAccountRecords,
   mergeDocumentRecords,
   mergeLeaveRecords,
+  mergeLocatorRecords,
   mergePersonnelRecords,
   mergeTravelRecords,
 } from './utils/hrSyncRules';
@@ -211,6 +219,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { id: 'hr-personnel', label: 'Personnel & 201', icon: FolderOpen },
       { id: 'hr-leave', label: 'Leave Applications', icon: CalendarClock },
       { id: 'hr-travel', label: 'Authority to Travel', icon: Plane },
+      { id: 'hr-locator', label: 'Locator Slips', icon: MapPin },
     ],
   },
   {
@@ -397,10 +406,12 @@ export default function App() {
 
   // Cloud SQL HR Portal state
   const [employeePortalActive, setEmployeePortalActive] = useState(false);
+  const [schoolHeadSession, setSchoolHeadSession] = useState<SchoolHeadSessionInfo | null>(null);
   const [hrPersonnel, setHrPersonnel] = useState<HrPersonnelRecord[]>([]);
   const [hrDocuments, setHrDocuments] = useState<Hr201Document[]>([]);
   const [hrLeaves, setHrLeaves] = useState<HrLeaveApplication[]>([]);
   const [hrTravels, setHrTravels] = useState<HrTravelAuthority[]>([]);
+  const [hrLocators, setHrLocators] = useState<HrLocatorSlip[]>([]);
   const [hrAccounts, setHrAccounts] = useState<HrEmployeeAccount[]>([]);
   const [hrLoading, setHrLoading] = useState(false);
   const [hrError, setHrError] = useState<string | null>(null);
@@ -410,17 +421,19 @@ export default function App() {
     setHrLoading(true);
     setHrError(null);
     try {
-      const [personnel, docs, leaves, travels, accounts] = await Promise.all([
+      const [personnel, docs, leaves, travels, locators, accounts] = await Promise.all([
         fetchHrPersonnel(),
         fetchHr201Documents(),
         fetchHrLeaveApplications(),
         fetchHrTravelAuthorities(),
+        fetchHrLocatorSlips(),
         fetchHrEmployeeAccounts(),
       ]);
       setHrPersonnel(personnel);
       setHrDocuments(docs);
       setHrLeaves(leaves);
       setHrTravels(travels);
+      setHrLocators(locators);
       setHrAccounts(accounts);
     } catch (err) {
       setHrError(
@@ -437,6 +450,7 @@ export default function App() {
       setHrDocuments([]);
       setHrLeaves([]);
       setHrTravels([]);
+      setHrLocators([]);
       setHrAccounts([]);
       setHrError(null);
       return;
@@ -2243,6 +2257,57 @@ export default function App() {
     }
   };
 
+  const handlePostLocatorToDtr = async (locator: HrLocatorSlip) => {
+    if (!isValidIsoDate(locator.locatorDate)) {
+      showToast('Invalid locator date.');
+      return;
+    }
+    if (!employees.some((e) => e.id === locator.employeeKey)) {
+      showToast('No matching DTR employee worksheet found for this locator slip.');
+      return;
+    }
+    const [y, m, d] = locator.locatorDate.split('-').map(Number);
+    const mKey = getMonthKey(y, m);
+    const nextSheets = { ...sheetsByMonthRef.current };
+    const monthMap = { ...(nextSheets[mKey] || {}) };
+    const existingSheet = monthMap[locator.employeeKey] || {
+      employeeId: locator.employeeKey,
+      month: m,
+      year: y,
+      entries: {},
+      reasonOverride: 'NONE',
+      divisionAction: 'NONE',
+    };
+    const nextEntries = { ...(existingSheet.entries || {}) };
+    nextEntries[d] = {
+      day: d,
+      amIn: '',
+      amOut: '',
+      pmIn: '',
+      pmOut: '',
+      rawRemark: `OB - ${locator.controlNo}`,
+      excuseType: 'ob',
+    };
+    monthMap[locator.employeeKey] = {
+      ...existingSheet,
+      entries: nextEntries,
+    };
+    nextSheets[mKey] = monthMap;
+    sheetsByMonthRef.current = nextSheets;
+    setSheetsByMonth(nextSheets);
+
+    try {
+      const updated = await updateHrLocatorStatus(locator.id, { postedToDtr: true });
+      setHrLocators((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      if (authAuthenticated && sqliteHydratedRef.current) {
+        void syncMonthSheetsToSqlite(mKey, nextSheets[mKey] || {}).catch(() => {});
+      }
+      showToast(`Posted OB (${locator.controlNo}) for ${locator.employeeName} to DTR`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to mark locator slip posted to DTR.');
+    }
+  };
+
   const currentNav = NAV_ITEMS.find((n) => n.id === section) || NAV_ITEMS[0];
   const currentGroup =
     NAV_GROUPS.find((g) => g.items.some((i) => i.id === section)) || NAV_GROUPS[0];
@@ -2296,6 +2361,21 @@ export default function App() {
     );
   }
 
+  if (schoolHeadSession && !authAuthenticated) {
+    return (
+      <>
+        <SchoolHeadPortalView
+          session={schoolHeadSession}
+          theme={theme}
+          onChangeTheme={setTheme}
+          onSignedOut={() => setSchoolHeadSession(null)}
+          onToast={showToast}
+        />
+        {toastBanner}
+      </>
+    );
+  }
+
   if (!authAuthenticated) {
     return (
       <>
@@ -2312,6 +2392,7 @@ export default function App() {
             hasSecurityQuestions: hasSQ,
           }) => {
             setEmployeePortalActive(false);
+            setSchoolHeadSession(null);
             setAdminUsername(username);
             setAdminEmail(email || '');
             setAdminConfiguredViaEnv(configuredViaEnv);
@@ -2320,7 +2401,12 @@ export default function App() {
             setAuthAuthenticated(true);
           }}
           onEmployeeAuthenticated={() => {
+            setSchoolHeadSession(null);
             setEmployeePortalActive(true);
+          }}
+          onSchoolHeadAuthenticated={(shSess) => {
+            setEmployeePortalActive(false);
+            setSchoolHeadSession(shSess);
           }}
         />
         <MotherConsoleModal
@@ -2452,11 +2538,16 @@ export default function App() {
                   const pendingTravelsCount = hrTravels.filter(
                     (t) => t.status === 'Pending' || t.status === 'Endorsed'
                   ).length;
+                  const pendingLocatorsCount = hrLocators.filter(
+                    (l) => l.status === 'Pending' || l.status === 'Endorsed'
+                  ).length;
                   const countText =
                     item.id === 'hr-leave' && pendingLeavesCount > 0
                       ? `${pendingLeavesCount}`
                       : item.id === 'hr-travel' && pendingTravelsCount > 0
                       ? `${pendingTravelsCount}`
+                      : item.id === 'hr-locator' && pendingLocatorsCount > 0
+                      ? `${pendingLocatorsCount}`
                       : item.id === 'hr-personnel' && hrPersonnel.length > 0
                       ? `${hrPersonnel.length}`
                       : item.id === 'dataset' && employees.length > 0
@@ -2976,6 +3067,7 @@ export default function App() {
                 documents={hrDocuments}
                 leaveApplications={hrLeaves}
                 travelAuthorities={hrTravels}
+                locatorSlips={hrLocators}
                 loading={hrLoading}
                 error={hrError}
                 onNavigate={(sec) => {
@@ -3101,6 +3193,23 @@ export default function App() {
                 }
                 onTravelDeleted={(id) => setHrTravels((prev) => prev.filter((t) => t.id !== id))}
                 onPostTravelToDtr={handlePostTravelToDtr}
+                onToast={showToast}
+              />
+            )}
+
+            {section === 'hr-locator' && (
+              <HrLocatorSlipView
+                employees={employees}
+                personnelRecords={hrPersonnel}
+                settings={settings}
+                locatorSlips={hrLocators}
+                loading={hrLoading}
+                onLocatorCreated={(item) => setHrLocators((prev) => [item, ...prev])}
+                onLocatorUpdated={(item) =>
+                  setHrLocators((prev) => prev.map((l) => (l.id === item.id ? item : l)))
+                }
+                onLocatorDeleted={(id) => setHrLocators((prev) => prev.filter((l) => l.id !== id))}
+                onPostLocatorToDtr={handlePostLocatorToDtr}
                 onToast={showToast}
               />
             )}
@@ -3434,6 +3543,9 @@ export default function App() {
           setHrDocuments((prev) => mergeDocumentRecords(prev, snapshot.documents));
           setHrLeaves((prev) => mergeLeaveRecords(prev, snapshot.leaves));
           setHrTravels((prev) => mergeTravelRecords(prev, snapshot.travels));
+          if (snapshot.locators) {
+            setHrLocators((prev) => mergeLocatorRecords(prev, snapshot.locators || []));
+          }
           setHrAccounts((prev) => mergeAccountRecords(prev, snapshot.accounts));
           setHrError(null);
         }}

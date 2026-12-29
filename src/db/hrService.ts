@@ -42,10 +42,16 @@ import {
   updateHr201DocumentStatusSqlite,
   updateHrEmployeePasswordSqlite,
   updateHrLeaveStatusSqlite,
+  updateHrLocatorStatusSqlite,
   updateHrPersonnelSelfServiceSqlite,
   updateHrTravelStatusSqlite,
   upsertHrEmployeeAccountSqlite,
   upsertHrPersonnelSqlite,
+  createHrLocatorSlipSqlite,
+  deleteHrLocatorSlipSqlite,
+  getHrLocatorByIdSqlite,
+  listHrLocatorSlipsForEmployeeSqlite,
+  listHrLocatorSlipsSqlite,
 } from './hrSqliteStore.ts';
 import type {
   Hr201Document,
@@ -1271,4 +1277,71 @@ export async function deleteHrEmployeeAccount(employeeKey: string): Promise<bool
     wrapDbError('deleteHrEmployeeAccount', err);
   }
 }
+
+export async function listHrLocatorSlips(): Promise<HrLocatorSlip[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLocatorSlipsSqlite();
+    } catch (err) {
+      wrapDbError('listHrLocatorSlips:sqlite', err);
+    }
+  }
+  return await listHrLocatorSlipsSqlite();
+}
+
+export async function listHrLocatorSlipsForEmployee(employeeKey: string): Promise<HrLocatorSlip[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLocatorSlipsForEmployeeSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError('listHrLocatorSlipsForEmployee:sqlite', err);
+    }
+  }
+  return await listHrLocatorSlipsForEmployeeSqlite(employeeKey);
+}
+
+export async function getHrLocatorById(id: number): Promise<HrLocatorSlip | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrLocatorByIdSqlite(id);
+    } catch (err) {
+      wrapDbError('getHrLocatorById:sqlite', err);
+    }
+  }
+  return await getHrLocatorByIdSqlite(id);
+}
+
+export async function createHrLocatorSlip(input: Parameters<typeof createHrLocatorSlipSqlite>[0]): Promise<HrLocatorSlip> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHrLocatorSlipSqlite(input);
+    } catch (err) {
+      wrapDbError('createHrLocatorSlip:sqlite', err);
+    }
+  }
+  return await createHrLocatorSlipSqlite(input);
+}
+
+export async function updateHrLocatorStatus(id: number, payload: Parameters<typeof updateHrLocatorStatusSqlite>[1]): Promise<HrLocatorSlip> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrLocatorStatusSqlite(id, payload);
+    } catch (err) {
+      wrapDbError('updateHrLocatorStatus:sqlite', err);
+    }
+  }
+  return await updateHrLocatorStatusSqlite(id, payload);
+}
+
+export async function deleteHrLocatorSlip(id: number): Promise<boolean> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrLocatorSlipSqlite(id);
+    } catch (err) {
+      wrapDbError('deleteHrLocatorSlip:sqlite', err);
+    }
+  }
+  return await deleteHrLocatorSlipSqlite(id);
+}
+
 

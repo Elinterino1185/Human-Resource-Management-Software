@@ -267,7 +267,7 @@ export function daysUntilDate(targetIsoDate: string, referenceIsoDate?: string):
   return Math.round((targetMs - refMs) / (24 * 60 * 60 * 1000));
 }
 
-export function formatControlNumber(prefix: 'LA' | 'AT', year: number, sequence: number): string {
+export function formatControlNumber(prefix: 'LA' | 'AT' | 'LS', year: number, sequence: number): string {
   return `${prefix}-${year}-${String(Math.max(1, sequence)).padStart(4, '0')}`;
 }
 
@@ -350,6 +350,83 @@ export function validate201FileDataUrl(dataUrl: string): {
   return { ok: true, mimeType, approxBytes };
 }
 
+export const HR_LOCATOR_TYPES = [
+  'On Official Business',
+  'On Official Time',
+  'Personal',
+] as const;
+
+export function hasOfficialTrackingNumber(controlNo: string): boolean {
+  const clean = String(controlNo || '').trim();
+  return /^(LA|AT|LS)-\d{4}-\d{4}$/.test(clean);
+}
+
+export function isApprovedForOfficialForm(status: string): boolean {
+  return status === 'Approved' || status === 'Completed';
+}
+
+export function nextTrackingSequence(controlNo: string): number {
+  const match = String(controlNo || '').match(/-(\d+)$/);
+  if (!match) return 1;
+  const num = Number(match[1]);
+  return Number.isSafeInteger(num) ? num + 1 : 1;
+}
+
+export function buildPendingFilingRef(prefix: 'LA' | 'AT' | 'LS', seq: number): string {
+  const year = new Date().getFullYear();
+  return `REQ-${prefix}-${year}-${String(Math.max(1, seq)).padStart(4, '0')}`;
+}
+
+export function validateDecisionPayload(input: unknown): {
+  ok: boolean;
+  error?: string;
+  action?: 'Approved' | 'Disapproved';
+  remarks?: string;
+} {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, error: 'Invalid decision payload.' };
+  }
+  const obj = input as Record<string, unknown>;
+  const action = String(obj.action || '').trim();
+  if (action !== 'Approved' && action !== 'Disapproved') {
+    return { ok: false, error: 'Action must be Approved or Disapproved.' };
+  }
+  const remarks = String(obj.remarks || '').trim();
+  if (action === 'Disapproved' && !remarks) {
+    return { ok: false, error: 'Please provide a reason or remarks when disapproving a request.' };
+  }
+  return { ok: true, action, remarks };
+}
+
+export const CS_FORM6_LEAVE_OPTIONS = [
+  { id: 'within_ph', label: 'Within the Philippines' },
+  { id: 'abroad', label: 'Abroad (Specify)' },
+  { id: 'in_hospital', label: 'Sick: In Hospital' },
+  { id: 'out_patient', label: 'Sick: Out Patient' },
+  { id: 'women_special', label: 'Special Leave Benefits for Women' },
+  { id: 'masters', label: "Study: Completion of Master's Degree" },
+  { id: 'bar_board', label: 'Study: BAR/Board Examination Review' },
+  { id: 'monetization', label: 'Monetization of Leave Credits' },
+  { id: 'terminal', label: 'Terminal Leave' },
+] as const;
+
+export function matchCsForm6LeaveOption(leaveTypeId: string, detailOption?: string): string {
+  if (detailOption) return detailOption;
+  const lower = String(leaveTypeId || '').toLowerCase();
+  if (lower.includes('sick')) return 'out_patient';
+  return 'within_ph';
+}
+
+export function splitFullNameParts(fullName: string): { lastName: string; firstName: string; middleName: string } {
+  const parts = String(fullName || '').split(',').map((s) => s.trim());
+  const lastName = parts[0] || '';
+  const rest = parts[1] || '';
+  const restParts = rest.split(/\s+/);
+  const firstName = restParts[0] || '';
+  const middleName = restParts.slice(1).join(' ') || '';
+  return { lastName, firstName, middleName };
+}
+
 export function getStatusLabelClass(status: string): string {
   switch (status) {
     case 'Approved':
@@ -368,3 +445,5 @@ export function getStatusLabelClass(status: string): string {
       return 'text-[var(--app-ink-muted)]';
   }
 }
+
+

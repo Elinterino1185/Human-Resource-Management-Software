@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -14,7 +14,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { SchoolSettings } from '../../types/dtr';
-import type { EmployeeSessionInfo } from '../../types/hr';
+import type { EmployeeSessionInfo, SchoolHeadSessionInfo } from '../../types/hr';
 import { isSafeRasterLogoDataUrl } from '../../utils/logoImage';
 import {
   fetchForgotPasswordQuestions,
@@ -24,6 +24,14 @@ import {
   setupAdminAccount,
 } from '../../utils/adminAuth';
 import { loginEmployeeGoogle, loginEmployeePassword } from '../../utils/employeeClient';
+import {
+  fetchSchoolHeadAuthStatus,
+  fetchSchoolHeadForgotQuestions,
+  loginSchoolHead,
+  resetSchoolHeadPassword,
+  setupSchoolHeadAccount,
+  type SchoolHeadAuthStatus,
+} from '../../utils/schoolHeadClient';
 import { logOut as firebaseSignOut, signInWithGoogle } from '../../lib/firebase';
 import { AppThemeId, isDarkTheme, switchThemeMode } from '../../utils/themes';
 
@@ -40,6 +48,7 @@ interface AdminLoginViewProps {
     hasSecurityQuestions: boolean;
   }) => void;
   onEmployeeAuthenticated?: (session: EmployeeSessionInfo) => void;
+  onSchoolHeadAuthenticated?: (session: SchoolHeadSessionInfo) => void;
 }
 
 const CUSTOM_QUESTION_VALUE = '__custom__';
@@ -52,20 +61,52 @@ export function AdminLoginView({
   onChangeTheme,
   onAuthenticated,
   onEmployeeAuthenticated,
+  onSchoolHeadAuthenticated,
 }: AdminLoginViewProps) {
-  const initialPortal: 'employee' | 'admin' =
-    typeof window !== 'undefined' &&
-    (new URLSearchParams(window.location.search).get('portal') === 'employee' ||
-      window.location.hash.toLowerCase().includes('employee'))
-      ? 'employee'
-      : 'admin';
-  const [portalRole, setPortalRole] = useState<'employee' | 'admin'>(initialPortal);
+  const initialPortal: 'employee' | 'admin' | 'school_head' = (() => {
+    if (typeof window === 'undefined') return 'admin';
+    const p = (new URLSearchParams(window.location.search).get('portal') || '').toLowerCase();
+    const h = window.location.hash.toLowerCase();
+    if (p === 'school-head' || p === 'school_head' || h.includes('school-head')) {
+      return 'school_head';
+    }
+    if (p === 'employee' || h.includes('employee')) {
+      return 'employee';
+    }
+    return 'admin';
+  })();
+  const [portalRole, setPortalRole] = useState<'employee' | 'admin' | 'school_head'>(initialPortal);
   const [empUsername, setEmpUsername] = useState('');
   const [empPassword, setEmpPassword] = useState('');
   const [showEmpPassword, setShowEmpPassword] = useState(false);
   const [empBusy, setEmpBusy] = useState(false);
   const [empGoogleBusy, setEmpGoogleBusy] = useState(false);
   const [empError, setEmpError] = useState<string | null>(null);
+
+  // School Head portal auth state
+  const [shStatus, setShStatus] = useState<SchoolHeadAuthStatus | null>(null);
+  const [shStatusLoading, setShStatusLoading] = useState(false);
+  const [shMode, setShMode] = useState<'auth' | 'forgot'>('auth');
+  const [shUsername, setShUsername] = useState('');
+  const [shDisplayName, setShDisplayName] = useState('');
+  const [shTitle, setShTitle] = useState('');
+  const [shPassword, setShPassword] = useState('');
+  const [shConfirmPassword, setShConfirmPassword] = useState('');
+  const [showShPassword, setShowShPassword] = useState(false);
+  const [shQ1Choice, setShQ1Choice] = useState(SECURITY_QUESTION_PRESETS[0]);
+  const [shQ1Custom, setShQ1Custom] = useState('');
+  const [shA1, setShA1] = useState('');
+  const [shQ2Choice, setShQ2Choice] = useState(SECURITY_QUESTION_PRESETS[1]);
+  const [shQ2Custom, setShQ2Custom] = useState('');
+  const [shA2, setShA2] = useState('');
+  const [shForgotStep, setShForgotStep] = useState<'username' | 'verify'>('username');
+  const [shForgotUsername, setShForgotUsername] = useState('');
+  const [shLoadedQuestions, setShLoadedQuestions] = useState<string[]>([]);
+  const [shForgotAnswers, setShForgotAnswers] = useState<[string, string]>(['', '']);
+  const [shResetNewPassword, setShResetNewPassword] = useState('');
+  const [shResetConfirmPassword, setShResetConfirmPassword] = useState('');
+  const [shBusy, setShBusy] = useState(false);
+  const [shError, setShError] = useState<string | null>(null);
   const [mode, setMode] = useState<'auth' | 'forgot'>('auth');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -115,6 +156,161 @@ export function AdminLoginView({
       setEmpError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
       setEmpBusy(false);
+    }
+  };
+
+  const resolvedShQ1 = shQ1Choice === CUSTOM_QUESTION_VALUE ? shQ1Custom.trim() : shQ1Choice;
+  const resolvedShQ2 = shQ2Choice === CUSTOM_QUESTION_VALUE ? shQ2Custom.trim() : shQ2Choice;
+
+  useEffect(() => {
+    if (portalRole !== 'school_head') return;
+    let active = true;
+    setShStatusLoading(true);
+    fetchSchoolHeadAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setShStatus(status);
+        setShDisplayName((prev) => prev || status.defaultSignatoryName || settings.approvedByName || '');
+        setShTitle((prev) => prev || status.defaultSignatoryTitle || settings.approvedByTitle || 'Secondary School Principal II');
+      })
+      .catch(() => {
+        if (!active) return;
+        setShStatus({
+          needsSetup: false,
+          configuredViaEnv: false,
+          hasSecurityQuestions: false,
+          authenticated: false,
+          username: '',
+          displayName: settings.approvedByName || '',
+          title: settings.approvedByTitle || 'School Head',
+          defaultSignatoryName: settings.approvedByName || '',
+          defaultSignatoryTitle: settings.approvedByTitle || 'School Head',
+        });
+      })
+      .finally(() => {
+        if (active) setShStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [portalRole, settings.approvedByName, settings.approvedByTitle]);
+
+  const handleSchoolHeadAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShError(null);
+    const trimmedUser = shUsername.trim();
+    if (!trimmedUser) {
+      setShError('Please enter a School Head username.');
+      return;
+    }
+    if (!shPassword) {
+      setShError('Please enter your password.');
+      return;
+    }
+    const isSetup = Boolean(shStatus?.needsSetup);
+    if (isSetup) {
+      if (!shDisplayName.trim()) {
+        setShError('Please enter the full name of the School Head.');
+        return;
+      }
+      if (shPassword.length < 8) {
+        setShError('Password must be at least 8 characters long.');
+        return;
+      }
+      if (shPassword !== shConfirmPassword) {
+        setShError('Passwords do not match.');
+        return;
+      }
+      if (resolvedShQ1.length < 5 || resolvedShQ2.length < 5) {
+        setShError('Please choose or type both security questions.');
+        return;
+      }
+      if (resolvedShQ1.toLowerCase() === resolvedShQ2.toLowerCase()) {
+        setShError('Please select 2 different security questions.');
+        return;
+      }
+      if (shA1.trim().length < 2 || shA2.trim().length < 2) {
+        setShError('Please enter answers for both security questions.');
+        return;
+      }
+    }
+
+    setShBusy(true);
+    try {
+      const session = isSetup
+        ? await setupSchoolHeadAccount({
+            username: trimmedUser,
+            displayName: shDisplayName.trim(),
+            title: shTitle.trim() || 'School Principal',
+            password: shPassword,
+            securityQuestions: [
+              { question: resolvedShQ1, answer: shA1.trim() },
+              { question: resolvedShQ2, answer: shA2.trim() },
+            ],
+          })
+        : await loginSchoolHead(trimmedUser, shPassword);
+      onSchoolHeadAuthenticated?.(session);
+    } catch (err) {
+      setShError(err instanceof Error ? err.message : 'Unable to sign in as School Head.');
+    } finally {
+      setShBusy(false);
+    }
+  };
+
+  const handleSchoolHeadLookupQuestions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShError(null);
+    const trimmed = shForgotUsername.trim();
+    if (!trimmed) {
+      setShError('Enter your School Head username.');
+      return;
+    }
+    setShBusy(true);
+    try {
+      const res = await fetchSchoolHeadForgotQuestions(trimmed);
+      setShForgotUsername(res.username);
+      setShLoadedQuestions(res.questions);
+      setShForgotAnswers(['', '']);
+      setShResetNewPassword('');
+      setShResetConfirmPassword('');
+      setShForgotStep('verify');
+    } catch (err) {
+      setShError(
+        err instanceof Error ? err.message : 'Could not load School Head security questions.'
+      );
+    } finally {
+      setShBusy(false);
+    }
+  };
+
+  const handleSchoolHeadResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShError(null);
+    if (shForgotAnswers[0].trim().length < 2 || shForgotAnswers[1].trim().length < 2) {
+      setShError('Please answer both security questions.');
+      return;
+    }
+    if (shResetNewPassword.length < 8) {
+      setShError('New password must be at least 8 characters.');
+      return;
+    }
+    if (shResetNewPassword !== shResetConfirmPassword) {
+      setShError('New passwords do not match.');
+      return;
+    }
+    setShBusy(true);
+    try {
+      await resetSchoolHeadPassword({
+        username: shForgotUsername.trim(),
+        answers: shForgotAnswers,
+        newPassword: shResetNewPassword,
+      });
+      const session = await loginSchoolHead(shForgotUsername.trim(), shResetNewPassword);
+      onSchoolHeadAuthenticated?.(session);
+    } catch (err) {
+      setShError(err instanceof Error ? err.message : 'Unable to reset password.');
+    } finally {
+      setShBusy(false);
     }
   };
 
@@ -323,7 +519,7 @@ export function AdminLoginView({
         </button>
       </div>
 
-      <div className={`w-full overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl ${needsSetup ? 'max-w-lg' : 'max-w-md'}`}>
+      <div className={`w-full overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl ${(portalRole === 'admin' && needsSetup) || (portalRole === 'school_head' && shStatus?.needsSetup) ? 'max-w-lg' : 'max-w-md'}`}>
         {/* Deep Pine Header Band */}
         <div className="border-b border-[var(--app-sidebar-border)] bg-[var(--app-sidebar)] px-6 py-7 text-center text-[#f2f7f4]">
           <div className="mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl bg-[#2e6b59]/90 shadow-md ring-1 ring-white/15">
@@ -378,23 +574,23 @@ export function AdminLoginView({
           )}
         </div>
 
-        {/* Role Switcher (single web app for both Employees and HR Admin) */}
-        {onEmployeeAuthenticated && (
-          <div className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 px-6 py-2.5 sm:px-7">
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--app-canvas)] p-1">
+        {/* Role Switcher (Employees, HR Administrator / AO, and School Head) */}
+        {(onEmployeeAuthenticated || onSchoolHeadAuthenticated) && (
+          <div className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 px-4 py-2.5 sm:px-6">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--app-canvas)] p-1">
               <button
                 type="button"
                 onClick={() => {
                   setPortalRole('employee');
                   setEmpError(null);
                 }}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`rounded-md px-2 py-1.5 text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                   portalRole === 'employee'
                     ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
                     : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
                 }`}
               >
-                Employee Portal
+                Employee
               </button>
               <button
                 type="button"
@@ -402,13 +598,27 @@ export function AdminLoginView({
                   setPortalRole('admin');
                   setErrorMsg(null);
                 }}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`rounded-md px-2 py-1.5 text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                   portalRole === 'admin'
                     ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
                     : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
                 }`}
               >
-                HR Administrator
+                Admin Officer
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPortalRole('school_head');
+                  setShError(null);
+                }}
+                className={`rounded-md px-2 py-1.5 text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
+                  portalRole === 'school_head'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
+                    : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                }`}
+              >
+                School Head
               </button>
             </div>
           </div>
@@ -541,6 +751,380 @@ export function AdminLoginView({
               Need access? Ask your school HR office to link your Google email or issue a password.
             </p>
           </div>
+        ) : portalRole === 'school_head' && onSchoolHeadAuthenticated ? (
+          shStatusLoading && !shStatus ? (
+            <div className="flex flex-col items-center justify-center gap-2.5 px-6 py-10 text-xs text-[var(--app-ink-muted)]">
+              <Loader2 className="h-5 w-5 animate-spin text-teal-700 dark:text-[#7fd4b8]" />
+              <span>Checking School Head portal configuration...</span>
+            </div>
+          ) : shMode === 'forgot' && !shStatus?.needsSetup ? (
+            <div className="space-y-4 px-6 py-6 sm:px-7">
+              <div className="flex items-start gap-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2.5">
+                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-teal-700 dark:text-[#7fd4b8]" />
+                <div className="text-xs leading-relaxed text-[var(--app-ink-secondary)]">
+                  <div className="font-semibold text-[var(--app-ink)]">
+                    Reset School Head Password
+                  </div>
+                  {shForgotStep === 'username'
+                    ? 'Enter your School Head username to answer your security questions.'
+                    : 'Verify your security questions below and set a new password.'}
+                </div>
+              </div>
+
+              {shError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-[#311c20] dark:text-[#f0b4ba]"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{shError}</span>
+                </div>
+              )}
+
+              {shForgotStep === 'username' ? (
+                <form onSubmit={handleSchoolHeadLookupQuestions} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="sh-forgot-username"
+                      className="block text-xs font-semibold text-[var(--app-ink-secondary)]"
+                    >
+                      School Head Username
+                    </label>
+                    <input
+                      id="sh-forgot-username"
+                      type="text"
+                      value={shForgotUsername}
+                      onChange={(e) => setShForgotUsername(e.target.value)}
+                      placeholder="e.g., principal"
+                      disabled={shBusy}
+                      className="mt-1.5 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2.5 text-sm text-[var(--app-ink)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShError(null);
+                        setShMode('auth');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-2.5 text-xs font-semibold text-[var(--app-ink-secondary)]"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Back
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={shBusy}
+                      className="flex-1 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
+                    >
+                      {shBusy ? 'Checking...' : 'Continue to Security Questions'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleSchoolHeadResetPassword} className="space-y-3.5">
+                  {shLoadedQuestions.map((qText, idx) => (
+                    <div key={idx}>
+                      <label className="block text-xs font-semibold text-[var(--app-ink)]">
+                        Question {idx + 1}: {qText}
+                      </label>
+                      <input
+                        type="text"
+                        value={shForgotAnswers[idx] || ''}
+                        onChange={(e) => {
+                          const next: [string, string] = [...shForgotAnswers] as [string, string];
+                          next[idx] = e.target.value;
+                          setShForgotAnswers(next);
+                        }}
+                        placeholder="Your answer"
+                        disabled={shBusy}
+                        className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2 text-sm text-[var(--app-ink)] focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--app-ink-secondary)]">
+                      New Password
+                    </label>
+                    <input
+                      type="password"
+                      value={shResetNewPassword}
+                      onChange={(e) => setShResetNewPassword(e.target.value)}
+                      placeholder="At least 8 characters"
+                      disabled={shBusy}
+                      className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2 text-sm text-[var(--app-ink)] focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--app-ink-secondary)]">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      value={shResetConfirmPassword}
+                      onChange={(e) => setShResetConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      disabled={shBusy}
+                      className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2 text-sm text-[var(--app-ink)] focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShError(null);
+                        setShMode('auth');
+                        setShForgotStep('username');
+                      }}
+                      className="rounded-lg border border-[var(--app-border)] px-4 py-2 text-xs font-semibold text-[var(--app-ink-secondary)]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={shBusy}
+                      className="flex-1 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
+                    >
+                      {shBusy ? 'Resetting...' : 'Reset & Sign In'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleSchoolHeadAuthSubmit} className="space-y-4 px-6 py-6 sm:px-7">
+              <div className="flex items-start gap-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-700 dark:text-[#7fd4b8]" />
+                <div className="text-xs leading-relaxed text-[var(--app-ink-secondary)]">
+                  <div className="font-semibold text-[var(--app-ink)]">
+                    {shStatus?.needsSetup
+                      ? 'First-Use School Head Account Setup'
+                      : 'School Head Portal Sign In'}
+                  </div>
+                  {shStatus?.needsSetup
+                    ? 'Create the School Head approving account to receive instant filing pop-ups and approve or disapprove Leaves, Travels, and Locator Slips.'
+                    : 'Sign in as School Head to receive real-time approval notifications and issue official Leave, Travel, and Locator tracking numbers.'}
+                </div>
+              </div>
+
+              {shError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-[#311c20] dark:text-[#f0b4ba]"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{shError}</span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="sh-username"
+                  className="block text-xs font-semibold text-[var(--app-ink-secondary)]"
+                >
+                  Username
+                </label>
+                <input
+                  id="sh-username"
+                  type="text"
+                  autoComplete="username"
+                  value={shUsername}
+                  onChange={(e) => setShUsername(e.target.value)}
+                  placeholder="e.g., principal"
+                  disabled={shBusy}
+                  className="mt-1.5 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2.5 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              {shStatus?.needsSetup && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="sh-display-name"
+                      className="block text-xs font-semibold text-[var(--app-ink-secondary)]"
+                    >
+                      Approving Official Name
+                    </label>
+                    <input
+                      id="sh-display-name"
+                      type="text"
+                      value={shDisplayName}
+                      onChange={(e) => setShDisplayName(e.target.value)}
+                      placeholder="e.g., NERWIN R. IBARRIENTOS, PhD"
+                      disabled={shBusy}
+                      className="mt-1.5 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-xs text-[var(--app-ink)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="sh-title"
+                      className="block text-xs font-semibold text-[var(--app-ink-secondary)]"
+                    >
+                      Designation / Title
+                    </label>
+                    <input
+                      id="sh-title"
+                      type="text"
+                      value={shTitle}
+                      onChange={(e) => setShTitle(e.target.value)}
+                      placeholder="Secondary School Principal II"
+                      disabled={shBusy}
+                      className="mt-1.5 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-xs text-[var(--app-ink)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="sh-password"
+                    className="block text-xs font-semibold text-[var(--app-ink-secondary)]"
+                  >
+                    {shStatus?.needsSetup ? 'Create Password' : 'Password'}
+                  </label>
+                  {!shStatus?.needsSetup && shStatus?.hasSecurityQuestions && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShError(null);
+                        setShForgotUsername(shUsername.trim());
+                        setShForgotStep('username');
+                        setShMode('forgot');
+                      }}
+                      className="text-[11px] font-semibold text-teal-700 hover:underline dark:text-[#7fd4b8]"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative mt-1.5">
+                  <input
+                    id="sh-password"
+                    type={showShPassword ? 'text' : 'password'}
+                    autoComplete={shStatus?.needsSetup ? 'new-password' : 'current-password'}
+                    value={shPassword}
+                    onChange={(e) => setShPassword(e.target.value)}
+                    placeholder={shStatus?.needsSetup ? 'At least 8 characters' : 'Enter password'}
+                    disabled={shBusy}
+                    className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] py-2.5 pr-10 pl-3.5 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowShPassword((v) => !v)}
+                    aria-label={showShPassword ? 'Hide password' : 'Show password'}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+                  >
+                    {showShPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {shStatus?.needsSetup && (
+                <>
+                  <div>
+                    <label
+                      htmlFor="sh-password-confirm"
+                      className="block text-xs font-semibold text-[var(--app-ink-secondary)]"
+                    >
+                      Confirm Password
+                    </label>
+                    <input
+                      id="sh-password-confirm"
+                      type={showShPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={shConfirmPassword}
+                      onChange={(e) => setShConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
+                      disabled={shBusy}
+                      className="mt-1.5 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2.5 text-sm text-[var(--app-ink)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 p-3.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--app-ink)]">
+                      <HelpCircle className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                      Security Questions (for Password Recovery)
+                    </div>
+                    <div className="space-y-1.5">
+                      <select
+                        value={shQ1Choice}
+                        onChange={(e) => setShQ1Choice(e.target.value)}
+                        disabled={shBusy}
+                        className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                      >
+                        {SECURITY_QUESTION_PRESETS.map((q) => (
+                          <option key={q} value={q}>{q}</option>
+                        ))}
+                        <option value={CUSTOM_QUESTION_VALUE}>Write my own question...</option>
+                      </select>
+                      {shQ1Choice === CUSTOM_QUESTION_VALUE && (
+                        <input
+                          type="text"
+                          value={shQ1Custom}
+                          onChange={(e) => setShQ1Custom(e.target.value)}
+                          placeholder="Type security question 1"
+                          className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        value={shA1}
+                        onChange={(e) => setShA1(e.target.value)}
+                        placeholder="Answer 1"
+                        className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1.5 border-t border-[var(--app-border)]/70 pt-2">
+                      <select
+                        value={shQ2Choice}
+                        onChange={(e) => setShQ2Choice(e.target.value)}
+                        disabled={shBusy}
+                        className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                      >
+                        {SECURITY_QUESTION_PRESETS.map((q) => (
+                          <option key={q} value={q}>{q}</option>
+                        ))}
+                        <option value={CUSTOM_QUESTION_VALUE}>Write my own question...</option>
+                      </select>
+                      {shQ2Choice === CUSTOM_QUESTION_VALUE && (
+                        <input
+                          type="text"
+                          value={shQ2Custom}
+                          onChange={(e) => setShQ2Custom(e.target.value)}
+                          placeholder="Type security question 2"
+                          className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        value={shA2}
+                        onChange={(e) => setShA2(e.target.value)}
+                        placeholder="Answer 2"
+                        className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="submit"
+                disabled={shBusy}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-[#f3faf7] transition-colors hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600 dark:hover:bg-teal-500"
+              >
+                {shBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {shStatus?.needsSetup ? 'Creating Account...' : 'Signing In...'}
+                  </>
+                ) : shStatus?.needsSetup ? (
+                  'Create School Head Account'
+                ) : (
+                  'Sign In as School Head'
+                )}
+              </button>
+            </form>
+          )
         ) : mode === 'forgot' && !needsSetup ? (
           <div className="space-y-4 px-6 py-6 sm:px-7">
             <div className="flex items-start gap-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2.5">

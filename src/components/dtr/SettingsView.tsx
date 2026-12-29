@@ -1619,6 +1619,66 @@ export function SettingsView({
               className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 font-mono text-sm text-[var(--app-ink)] tabular-nums focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
             />
           </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">School Address (Official Letterhead)</label>
+            <input
+              type="text"
+              value={settings.schoolAddress || ''}
+              placeholder="e.g., Purok 5, Tinawagan, Tigaon, Camarines Sur"
+              onChange={(e) =>
+                onUpdateSettings((p) => ({ ...p, schoolAddress: e.target.value }))
+              }
+              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">School Motto / Tagline</label>
+            <input
+              type="text"
+              value={settings.schoolMotto || ''}
+              placeholder="e.g., Building Character, Cultivating Success"
+              onChange={(e) =>
+                onUpdateSettings((p) => ({ ...p, schoolMotto: e.target.value }))
+              }
+              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">Official School Email</label>
+            <input
+              type="email"
+              value={settings.schoolEmail || ''}
+              placeholder="e.g., 302029@deped.gov.ph"
+              onChange={(e) =>
+                onUpdateSettings((p) => ({ ...p, schoolEmail: e.target.value }))
+              }
+              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">Contact Number</label>
+            <input
+              type="text"
+              value={settings.schoolPhone || ''}
+              placeholder="e.g., 09209441419"
+              onChange={(e) =>
+                onUpdateSettings((p) => ({ ...p, schoolPhone: e.target.value }))
+              }
+              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 font-mono text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">Official Facebook Page</label>
+            <input
+              type="text"
+              value={settings.schoolFacebook || ''}
+              placeholder="https://www.facebook.com/..."
+              onChange={(e) =>
+                onUpdateSettings((p) => ({ ...p, schoolFacebook: e.target.value }))
+              }
+              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+            />
+          </div>
         </div>
       </div>
         </div>

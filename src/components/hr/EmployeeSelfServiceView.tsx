@@ -7,7 +7,9 @@ import {
   FileText,
   FolderOpen,
   KeyRound,
+  Lock,
   LogOut,
+  MapPin,
   Moon,
   Plane,
   Plus,
@@ -25,6 +27,8 @@ import type {
   Hr201CategoryId,
   Hr201Document,
   HrLeaveApplication,
+  HrLocatorSlip,
+  HrLocatorType,
   HrTravelAuthority,
   HrTravelFundSource,
   HrTravelScope,
@@ -35,18 +39,21 @@ import {
   calculateCalendarDaysInclusive,
   calculateWorkingDaysInclusive,
   compute201Completeness,
-  formatPeso,
   formatShortDateRange,
   getHr201CategoryLabel,
   getStatusLabelClass,
+  hasOfficialTrackingNumber,
   HR_201_CHECKLIST,
+  HR_LOCATOR_TYPES,
   HR_TRAVEL_FUND_SOURCES,
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
+  isApprovedForOfficialForm,
   validate201FileDataUrl,
 } from '../../utils/hrRules';
 import {
   cancelEmployeeLeave,
+  cancelEmployeeLocator,
   cancelEmployeeTravel,
   changeEmployeePassword,
   deleteEmployeeDocument,
@@ -54,10 +61,12 @@ import {
   fetchEmployeeMe,
   logoutEmployee,
   submitEmployeeLeave,
+  submitEmployeeLocator,
   submitEmployeeTravel,
   updateEmployeeProfile,
   uploadEmployeeDocument,
 } from '../../utils/employeeClient';
+import { OfficialHrFormsModal, type OfficialHrFormRecord } from './OfficialHrFormsModal';
 
 interface EmployeeSelfServiceViewProps {
   theme: AppThemeId;
@@ -66,7 +75,7 @@ interface EmployeeSelfServiceViewProps {
   onToast: (message: string) => void;
 }
 
-type PortalTab = 'vault' | 'leaves' | 'travels' | 'profile';
+type PortalTab = 'vault' | 'leaves' | 'travels' | 'locators' | 'profile';
 
 export function EmployeeSelfServiceView({
   theme,
@@ -105,9 +114,10 @@ export function EmployeeSelfServiceView({
     endDate: todayIso,
     commutation: 'Not Requested' as 'Not Requested' | 'Requested',
     locationDetail: 'Within the Philippines',
+    leaveDetailOption: '',
+    sickIllness: '',
     reason: '',
   });
-  const [printLeave, setPrintLeave] = useState<HrLeaveApplication | null>(null);
 
   // Travel modal
   const [travelModalOpen, setTravelModalOpen] = useState(false);
@@ -118,6 +128,8 @@ export function EmployeeSelfServiceView({
     travelType: 'Official Business' as HrTravelType,
     destination: '',
     venue: '',
+    permanentStation: '',
+    hostOfActivity: '',
     purpose: '',
     memoReference: '',
     startDate: todayIso,
@@ -126,7 +138,21 @@ export function EmployeeSelfServiceView({
     estimatedExpense: '0',
     itineraryNotes: '',
   });
-  const [printTravel, setPrintTravel] = useState<HrTravelAuthority | null>(null);
+
+  // Locator slip modal
+  const [locatorModalOpen, setLocatorModalOpen] = useState(false);
+  const [locatorBusy, setLocatorBusy] = useState(false);
+  const [locatorError, setLocatorError] = useState<string | null>(null);
+  const [locatorForm, setLocatorForm] = useState({
+    locatorType: 'On Official Business' as HrLocatorType,
+    locatorDate: todayIso,
+    timeRange: '08:00 AM - 05:00 PM',
+    destination: '',
+    permanentStation: '',
+    purpose: '',
+  });
+
+  const [printRecord, setPrintRecord] = useState<OfficialHrFormRecord | null>(null);
 
   // Profile self-service form
   const [profileForm, setProfileForm] = useState({
@@ -316,6 +342,8 @@ export function EmployeeSelfServiceView({
         endDate: leaveForm.endDate,
         commutation: leaveForm.commutation,
         locationDetail: leaveForm.locationDetail.trim(),
+        leaveDetailOption: leaveForm.leaveDetailOption.trim(),
+        sickIllness: leaveForm.sickIllness.trim(),
         reason: leaveForm.reason.trim(),
       });
       setData((prev) =>
@@ -323,7 +351,9 @@ export function EmployeeSelfServiceView({
       );
       setLeaveModalOpen(false);
       setTab('leaves');
-      onToast(`Submitted leave request ${item.controlNo} to HR.`);
+      onToast(
+        `Submitted leave request (${item.controlNo}) for School Head approval.`
+      );
     } catch (err) {
       setLeaveError(err instanceof Error ? err.message : 'Unable to submit leave request.');
     } finally {
@@ -368,6 +398,9 @@ export function EmployeeSelfServiceView({
         travelType: travelForm.travelType,
         destination: travelForm.destination.trim(),
         venue: travelForm.venue.trim(),
+        permanentStation:
+          travelForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
+        hostOfActivity: travelForm.hostOfActivity.trim(),
         purpose: travelForm.purpose.trim(),
         memoReference: travelForm.memoReference.trim(),
         startDate: travelForm.startDate,
@@ -381,7 +414,9 @@ export function EmployeeSelfServiceView({
       );
       setTravelModalOpen(false);
       setTab('travels');
-      onToast(`Submitted travel request ${item.controlNo} to HR.`);
+      onToast(
+        `Submitted travel request (${item.controlNo}) for School Head approval.`
+      );
     } catch (err) {
       setTravelError(err instanceof Error ? err.message : 'Unable to submit travel request.');
     } finally {
@@ -405,6 +440,58 @@ export function EmployeeSelfServiceView({
       onToast(`Cancelled ${item.controlNo}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to cancel travel request.');
+    }
+  };
+
+  const handleLocatorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocatorError(null);
+    if (!locatorForm.locatorDate || !locatorForm.destination.trim() || !locatorForm.purpose.trim()) {
+      setLocatorError('Date, destination, and purpose of travel are required.');
+      return;
+    }
+    setLocatorBusy(true);
+    try {
+      const item = await submitEmployeeLocator({
+        locatorType: locatorForm.locatorType,
+        locatorDate: locatorForm.locatorDate,
+        timeRange: locatorForm.timeRange.trim(),
+        destination: locatorForm.destination.trim(),
+        permanentStation:
+          locatorForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
+        purpose: locatorForm.purpose.trim(),
+      });
+      setData((prev) =>
+        prev ? { ...prev, locatorSlips: [item, ...(prev.locatorSlips || [])] } : prev
+      );
+      setLocatorModalOpen(false);
+      setTab('locators');
+      onToast(
+        `Submitted Locator Slip (${item.controlNo}) for School Head approval.`
+      );
+    } catch (err) {
+      setLocatorError(err instanceof Error ? err.message : 'Unable to submit locator slip.');
+    } finally {
+      setLocatorBusy(false);
+    }
+  };
+
+  const handleCancelLocator = async (item: HrLocatorSlip) => {
+    try {
+      const updated = await cancelEmployeeLocator(item.id);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              locatorSlips: (prev.locatorSlips || []).map((l) =>
+                l.id === updated.id ? updated : l
+              ),
+            }
+          : prev
+      );
+      onToast(`Cancelled ${item.controlNo}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to cancel locator slip.');
     }
   };
 
@@ -467,12 +554,13 @@ export function EmployeeSelfServiceView({
   const pendingTravels = (data?.travelAuthorities || []).filter(
     (t) => t.status === 'Pending' || t.status === 'Endorsed'
   ).length;
-
-  const isPrinting = Boolean(printLeave || printTravel);
+  const pendingLocators = (data?.locatorSlips || []).filter(
+    (l) => l.status === 'Pending' || l.status === 'Endorsed'
+  ).length;
 
   return (
     <div className="app-canvas-bg min-h-screen text-[var(--app-ink)]">
-      <div className={isPrinting ? 'print:hidden' : ''}>
+      <div>
         {/* Top Bar */}
         <header className="sticky top-0 z-20 border-b border-[var(--app-border)] bg-[var(--app-topbar)] backdrop-blur-md">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -547,7 +635,7 @@ export function EmployeeSelfServiceView({
                 {loading ? 'Loading your records...' : `Welcome, ${data?.session.employeeName}`}
               </h1>
               <p className="text-sm text-[var(--app-ink-secondary)]">
-                Upload your 201 documents, file CSC leave applications, and request authority to travel directly to your HR office.
+                Upload your 201 files or file leave, travel authority, and locator slip requests for School Head approval.
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -566,18 +654,37 @@ export function EmployeeSelfServiceView({
                 type="button"
                 onClick={() => {
                   setTravelError(null);
+                  setTravelForm((prev) => ({
+                    ...prev,
+                    permanentStation: prev.permanentStation || data?.schoolHeader.schoolName || '',
+                  }));
                   setTravelModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 whitespace-nowrap"
+              >
+                <Plane className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                Request Travel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLocatorError(null);
+                  setLocatorForm((prev) => ({
+                    ...prev,
+                    permanentStation: prev.permanentStation || data?.schoolHeader.schoolName || '',
+                  }));
+                  setLocatorModalOpen(true);
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 whitespace-nowrap"
               >
-                <Plane className="h-3.5 w-3.5" />
-                Request Travel
+                <MapPin className="h-3.5 w-3.5" />
+                Request Locator
               </button>
             </div>
           </div>
 
-          {/* 4-Column Summary Strip */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          {/* 5-Column Summary Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:gap-4">
             <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
               <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
                 <span>My 201 Readiness</span>
@@ -626,6 +733,18 @@ export function EmployeeSelfServiceView({
                 {data?.travelAuthorities.length || 0} total requests
               </div>
             </div>
+            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+              <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
+                <span>Pending Locator</span>
+                <MapPin className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
+                {loading ? '—' : pendingLocators}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                {data?.locatorSlips?.length || 0} total slips
+              </div>
+            </div>
           </div>
 
           {/* Navigation Tabs */}
@@ -635,6 +754,7 @@ export function EmployeeSelfServiceView({
                 { id: 'vault', label: `My 201 Files (${data?.documents.length || 0})`, icon: FolderOpen },
                 { id: 'leaves', label: `Leave Requests (${data?.leaveApplications.length || 0})`, icon: CalendarPlus },
                 { id: 'travels', label: `Travel Orders (${data?.travelAuthorities.length || 0})`, icon: Plane },
+                { id: 'locators', label: `Locator Slips (${data?.locatorSlips?.length || 0})`, icon: MapPin },
                 { id: 'profile', label: 'My Profile', icon: User },
               ] as const
             ).map((item) => {
@@ -825,48 +945,79 @@ export function EmployeeSelfServiceView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--app-border)]">
-                      {data.leaveApplications.map((item) => (
-                        <tr key={item.id}>
-                          <td className="px-5 py-3 font-mono font-medium tabular-nums">
-                            {item.controlNo}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="font-semibold">{item.leaveTypeLabel}</div>
-                            {item.approverRemarks && (
-                              <div className="text-[11px] text-[var(--app-ink-muted)]">
-                                HR: {item.approverRemarks}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                            {formatShortDateRange(item.startDate, item.endDate)}
-                          </td>
-                          <td className="px-4 py-3 font-mono tabular-nums">{item.workingDays}</td>
-                          <td className={`px-4 py-3 font-semibold whitespace-nowrap ${getStatusLabelClass(item.status)}`}>
-                            {item.status}
-                          </td>
-                          <td className="px-5 py-3 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setPrintLeave(item)}
-                                className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium hover:border-teal-600/50"
-                              >
-                                <Printer className="h-3 w-3" /> Print
-                              </button>
-                              {item.status === 'Pending' && (
+                      {data.leaveApplications.map((item) => {
+                        const hasTracking = hasOfficialTrackingNumber(item.controlNo);
+                        const printable = isApprovedForOfficialForm(item.status);
+                        return (
+                          <tr key={item.id}>
+                            <td className="px-5 py-3 tabular-nums">
+                              {hasTracking ? (
+                                <span className="font-mono font-semibold">{item.controlNo}</span>
+                              ) : (
+                                <div>
+                                  <span className="font-semibold text-amber-700 dark:text-amber-300">
+                                    Pending Approval
+                                  </span>
+                                  <div className="font-mono text-[10px] text-[var(--app-ink-muted)]">
+                                    Ref: {item.controlNo}
+                                  </div>
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold">{item.leaveTypeLabel}</div>
+                              {item.approverRemarks && (
+                                <div
+                                  className={`text-[11px] ${
+                                    item.status === 'Disapproved'
+                                      ? 'font-medium text-rose-700 dark:text-rose-300'
+                                      : 'text-[var(--app-ink-muted)]'
+                                  }`}
+                                >
+                                  {item.status === 'Disapproved' ? 'Reason: ' : 'Remark: '}
+                                  {item.approverRemarks}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                              {formatShortDateRange(item.startDate, item.endDate)}
+                            </td>
+                            <td className="px-4 py-3 font-mono tabular-nums">{item.workingDays}</td>
+                            <td className={`px-4 py-3 font-semibold whitespace-nowrap ${getStatusLabelClass(item.status)}`}>
+                              {item.status}
+                            </td>
+                            <td className="px-5 py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => void handleCancelLeave(item)}
-                                  className="rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                  onClick={() => setPrintRecord({ kind: 'leave', data: item })}
+                                  className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
+                                    printable
+                                      ? 'border-[var(--app-border)] hover:border-teal-600/50'
+                                      : 'border-[var(--app-border)] text-[var(--app-ink-muted)] hover:border-amber-500/50'
+                                  }`}
                                 >
-                                  Cancel
+                                  {printable ? (
+                                    <Printer className="h-3 w-3" />
+                                  ) : (
+                                    <Lock className="h-3 w-3" />
+                                  )}
+                                  {printable ? 'Official Form' : 'Form Locked'}
                                 </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                                {item.status === 'Pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCancelLeave(item)}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                  >
+                                    Cancel
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -882,6 +1033,10 @@ export function EmployeeSelfServiceView({
                   type="button"
                   onClick={() => {
                     setTravelError(null);
+                    setTravelForm((prev) => ({
+                      ...prev,
+                      permanentStation: prev.permanentStation || data?.schoolHeader.schoolName || '',
+                    }));
                     setTravelModalOpen(true);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
@@ -907,45 +1062,205 @@ export function EmployeeSelfServiceView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--app-border)]">
-                      {data.travelAuthorities.map((item) => (
-                        <tr key={item.id}>
-                          <td className="px-5 py-3 font-mono font-medium tabular-nums">
-                            {item.controlNo}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="font-semibold">{item.destination}</div>
-                            <div className="line-clamp-1 text-[11px] text-[var(--app-ink-muted)]">
-                              {item.travelScope} · {item.purpose}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                            {formatShortDateRange(item.startDate, item.endDate)}
-                          </td>
-                          <td className={`px-4 py-3 font-semibold whitespace-nowrap ${getStatusLabelClass(item.status)}`}>
-                            {item.status}
-                          </td>
-                          <td className="px-5 py-3 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setPrintTravel(item)}
-                                className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium hover:border-teal-600/50"
-                              >
-                                <Printer className="h-3 w-3" /> Print
-                              </button>
-                              {item.status === 'Pending' && (
+                      {data.travelAuthorities.map((item) => {
+                        const hasTracking = hasOfficialTrackingNumber(item.controlNo);
+                        const printable = isApprovedForOfficialForm(item.status);
+                        return (
+                          <tr key={item.id}>
+                            <td className="px-5 py-3 tabular-nums">
+                              {hasTracking ? (
+                                <span className="font-mono font-semibold">{item.controlNo}</span>
+                              ) : (
+                                <div>
+                                  <span className="font-semibold text-amber-700 dark:text-amber-300">
+                                    Pending Approval
+                                  </span>
+                                  <div className="font-mono text-[10px] text-[var(--app-ink-muted)]">
+                                    Ref: {item.controlNo}
+                                  </div>
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold">{item.destination}</div>
+                              <div className="line-clamp-1 text-[11px] text-[var(--app-ink-muted)]">
+                                {item.travelScope} · {item.purpose}
+                              </div>
+                              {item.approverRemarks && (
+                                <div
+                                  className={`mt-0.5 text-[11px] ${
+                                    item.status === 'Disapproved'
+                                      ? 'font-medium text-rose-700 dark:text-rose-300'
+                                      : 'text-[var(--app-ink-muted)]'
+                                  }`}
+                                >
+                                  {item.status === 'Disapproved' ? 'Reason: ' : 'Remark: '}
+                                  {item.approverRemarks}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                              {formatShortDateRange(item.startDate, item.endDate)}
+                            </td>
+                            <td className={`px-4 py-3 font-semibold whitespace-nowrap ${getStatusLabelClass(item.status)}`}>
+                              {item.status}
+                            </td>
+                            <td className="px-5 py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => void handleCancelTravel(item)}
-                                  className="rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                  onClick={() => setPrintRecord({ kind: 'travel', data: item })}
+                                  className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
+                                    printable
+                                      ? 'border-[var(--app-border)] hover:border-teal-600/50'
+                                      : 'border-[var(--app-border)] text-[var(--app-ink-muted)] hover:border-amber-500/50'
+                                  }`}
                                 >
-                                  Cancel
+                                  {printable ? (
+                                    <Printer className="h-3 w-3" />
+                                  ) : (
+                                    <Lock className="h-3 w-3" />
+                                  )}
+                                  {printable ? 'Official Form' : 'Form Locked'}
                                 </button>
+                                {item.status === 'Pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCancelTravel(item)}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                  >
+                                    Cancel
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'locators' && (
+            <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+              <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+                <h3 className="text-sm font-semibold">My Locator Slips</h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocatorError(null);
+                    setLocatorForm((prev) => ({
+                      ...prev,
+                      permanentStation: prev.permanentStation || data?.schoolHeader.schoolName || '',
+                    }));
+                    setLocatorModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  Request Locator
+                </button>
+              </div>
+              {!data?.locatorSlips?.length ? (
+                <div className="px-6 py-12 text-center text-xs text-[var(--app-ink-muted)]">
+                  No locator slips filed yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left text-xs">
+                    <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                      <tr>
+                        <th className="px-5 py-2.5 font-medium">Control No.</th>
+                        <th className="px-4 py-2.5 font-medium">Type &amp; Destination</th>
+                        <th className="px-4 py-2.5 font-medium">Date &amp; Time</th>
+                        <th className="px-4 py-2.5 font-medium">Status</th>
+                        <th className="px-5 py-2.5 text-right font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--app-border)]">
+                      {data.locatorSlips.map((item) => {
+                        const hasTracking = hasOfficialTrackingNumber(item.controlNo);
+                        const printable = isApprovedForOfficialForm(item.status);
+                        return (
+                          <tr key={item.id}>
+                            <td className="px-5 py-3 tabular-nums">
+                              {hasTracking ? (
+                                <span className="font-mono font-semibold">{item.controlNo}</span>
+                              ) : (
+                                <div>
+                                  <span className="font-semibold text-amber-700 dark:text-amber-300">
+                                    Pending Approval
+                                  </span>
+                                  <div className="font-mono text-[10px] text-[var(--app-ink-muted)]">
+                                    Ref: {item.controlNo}
+                                  </div>
+                                </div>
                               )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold">{item.destination}</div>
+                              <div className="line-clamp-1 text-[11px] text-[var(--app-ink-muted)]">
+                                {item.locatorType} · {item.purpose}
+                              </div>
+                              {item.approverRemarks && (
+                                <div
+                                  className={`mt-0.5 text-[11px] ${
+                                    item.status === 'Disapproved'
+                                      ? 'font-medium text-rose-700 dark:text-rose-300'
+                                      : 'text-[var(--app-ink-muted)]'
+                                  }`}
+                                >
+                                  {item.status === 'Disapproved' ? 'Reason: ' : 'Remark: '}
+                                  {item.approverRemarks}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                              <div>{formatShortDateRange(item.locatorDate, item.locatorDate)}</div>
+                              {item.timeRange && (
+                                <div className="text-[11px] text-[var(--app-ink-muted)]">
+                                  {item.timeRange}
+                                </div>
+                              )}
+                            </td>
+                            <td className={`px-4 py-3 font-semibold whitespace-nowrap ${getStatusLabelClass(item.status)}`}>
+                              {item.status}
+                            </td>
+                            <td className="px-5 py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setPrintRecord({ kind: 'locator', data: item })}
+                                  className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
+                                    printable
+                                      ? 'border-[var(--app-border)] hover:border-teal-600/50'
+                                      : 'border-[var(--app-border)] text-[var(--app-ink-muted)] hover:border-amber-500/50'
+                                  }`}
+                                >
+                                  {printable ? (
+                                    <Printer className="h-3 w-3" />
+                                  ) : (
+                                    <Lock className="h-3 w-3" />
+                                  )}
+                                  {printable ? 'Official Form' : 'Form Locked'}
+                                </button>
+                                {item.status === 'Pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCancelLocator(item)}
+                                    className="rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                  >
+                                    Cancel
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1261,15 +1576,45 @@ export function EmployeeSelfServiceView({
                 </strong>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Location / Details">
+                <Field label="CS Form 6 Option (6.B)">
+                  <select
+                    value={leaveForm.leaveDetailOption}
+                    onChange={(e) =>
+                      setLeaveForm({ ...leaveForm, leaveDetailOption: e.target.value })
+                    }
+                    className={inputCls}
+                  >
+                    <option value="">Auto-detect from Leave Type</option>
+                    <option value="within_ph">Within the Philippines</option>
+                    <option value="abroad">Abroad (Specify)</option>
+                    <option value="in_hospital">Sick: In Hospital</option>
+                    <option value="out_patient">Sick: Out Patient</option>
+                    <option value="women_special">Special Leave Benefits for Women</option>
+                    <option value="masters">Study: Completion of Master&apos;s Degree</option>
+                    <option value="bar_board">Study: BAR/Board Examination Review</option>
+                    <option value="monetization">Monetization of Leave Credits</option>
+                    <option value="terminal">Terminal Leave</option>
+                  </select>
+                </Field>
+                <Field label="Location / Destination">
                   <input
                     value={leaveForm.locationDetail}
                     onChange={(e) => setLeaveForm({ ...leaveForm, locationDetail: e.target.value })}
                     className={inputCls}
-                    placeholder="Within Philippines / Hospital..."
+                    placeholder="Within Philippines / Abroad..."
                   />
                 </Field>
-                <Field label="Commutation">
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Illness (if Sick / Women's Leave)">
+                  <input
+                    value={leaveForm.sickIllness}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, sickIllness: e.target.value })}
+                    className={inputCls}
+                    placeholder="Specify illness if applicable"
+                  />
+                </Field>
+                <Field label="Commutation (6.D)">
                   <select
                     value={leaveForm.commutation}
                     onChange={(e) =>
@@ -1381,6 +1726,28 @@ export function EmployeeSelfServiceView({
                     value={travelForm.venue}
                     onChange={(e) => setTravelForm({ ...travelForm, venue: e.target.value })}
                     className={inputCls}
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Permanent Station">
+                  <input
+                    value={travelForm.permanentStation}
+                    onChange={(e) =>
+                      setTravelForm({ ...travelForm, permanentStation: e.target.value })
+                    }
+                    className={inputCls}
+                    placeholder={data?.schoolHeader.schoolName || 'Official Station'}
+                  />
+                </Field>
+                <Field label="Host of Activity">
+                  <input
+                    value={travelForm.hostOfActivity}
+                    onChange={(e) =>
+                      setTravelForm({ ...travelForm, hostOfActivity: e.target.value })
+                    }
+                    className={inputCls}
+                    placeholder="e.g. DepEd Division Office"
                   />
                 </Field>
               </div>
@@ -1567,127 +1934,121 @@ export function EmployeeSelfServiceView({
         </div>
       )}
 
-      {/* Printable CS Form No. 6 */}
-      {printLeave && data && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-[2px] print:static print:inset-auto print:block print:overflow-visible print:bg-white print:p-0 print:backdrop-blur-none">
-          <div className="hr-print-sheet w-full max-w-2xl rounded-xl border border-[var(--app-border)] bg-white text-slate-900 shadow-2xl">
-            <div className="no-print flex items-center justify-between border-b border-slate-200 px-5 py-3">
-              <span className="text-xs font-semibold text-slate-700">
-                Print Preview — CS Form No. 6 ({printLeave.controlNo})
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  <Printer className="h-3.5 w-3.5" /> Print
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintLeave(null)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700"
-                >
-                  Close
-                </button>
-              </div>
+      {/* Locator Slip Modal */}
+      {locatorModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-[2px] print:hidden">
+          <form
+            onSubmit={handleLocatorSubmit}
+            className="w-full max-w-lg rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="text-sm font-bold">Request Locator Slip</h3>
+              <button
+                type="button"
+                onClick={() => setLocatorModalOpen(false)}
+                aria-label="Close"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <div className="space-y-4 p-8 text-xs">
-              <div className="text-center">
-                <div className="text-[11px]">Republic of the Philippines · Department of Education</div>
-                <div className="font-semibold">{data.schoolHeader.regionDivision || 'Schools Division Office'}</div>
-                <div className="text-sm font-bold">{data.schoolHeader.schoolName || 'School Name'}</div>
-                <h4 className="mt-3 text-base font-bold uppercase">Application for Leave</h4>
-                <div className="font-mono text-[11px] text-slate-600">
-                  Control No. {printLeave.controlNo} · Civil Service Form No. 6
+            <div className="space-y-3 p-5">
+              {locatorError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  {locatorError}
                 </div>
+              )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Type">
+                  <select
+                    value={locatorForm.locatorType}
+                    onChange={(e) =>
+                      setLocatorForm({ ...locatorForm, locatorType: e.target.value as HrLocatorType })
+                    }
+                    className={inputCls}
+                  >
+                    {HR_LOCATOR_TYPES.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Date *">
+                  <input
+                    type="date"
+                    required
+                    value={locatorForm.locatorDate}
+                    onChange={(e) => setLocatorForm({ ...locatorForm, locatorDate: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
               </div>
-              <div className="grid grid-cols-2 gap-3 border-y border-slate-300 py-3">
-                <div><span className="text-[10px] uppercase text-slate-500">Name</span><div className="font-semibold">{printLeave.employeeName}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Date of Filing</span><div className="font-mono font-semibold">{printLeave.dateFiled}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Position / Dept</span><div className="font-semibold">{printLeave.positionTitle || '—'} · {printLeave.department}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Employee No.</span><div className="font-mono font-semibold">{printLeave.empNo || '—'}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Leave Type</span><div className="font-semibold">{printLeave.leaveTypeLabel}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Working Days</span><div className="font-mono font-semibold">{printLeave.workingDays} day(s)</div></div>
-                <div className="col-span-2"><span className="text-[10px] uppercase text-slate-500">Inclusive Dates</span><div className="font-semibold">{formatShortDateRange(printLeave.startDate, printLeave.endDate)}</div></div>
-                {printLeave.reason && (
-                  <div className="col-span-2"><span className="text-[10px] uppercase text-slate-500">Reason</span><div>{printLeave.reason}</div></div>
-                )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Time Window">
+                  <input
+                    value={locatorForm.timeRange}
+                    onChange={(e) => setLocatorForm({ ...locatorForm, timeRange: e.target.value })}
+                    className={inputCls}
+                    placeholder="e.g. 08:00 AM - 05:00 PM"
+                  />
+                </Field>
+                <Field label="Permanent Station">
+                  <input
+                    value={locatorForm.permanentStation}
+                    onChange={(e) =>
+                      setLocatorForm({ ...locatorForm, permanentStation: e.target.value })
+                    }
+                    className={inputCls}
+                    placeholder={data?.schoolHeader.schoolName || 'Official Station'}
+                  />
+                </Field>
               </div>
-              <div className="grid grid-cols-2 gap-8 pt-6 text-center">
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">{data.schoolHeader.hrmoName || data.schoolHeader.certifiedByName || '_____________________'}</div>
-                  <div className="mt-1 text-[11px] text-slate-600">{data.schoolHeader.hrmoTitle || 'Administrative Officer / HRMO'}</div>
-                </div>
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">{printLeave.approverName || data.schoolHeader.approvedByName || '_____________________'}</div>
-                  <div className="mt-1 text-[11px] text-slate-600">{data.schoolHeader.approvedByTitle || 'Approving Official'}</div>
-                </div>
-              </div>
-              <div className="text-right text-[11px] text-slate-500">Status: <strong className="text-slate-900">{printLeave.status}</strong></div>
+              <Field label="Destination *">
+                <input
+                  required
+                  value={locatorForm.destination}
+                  onChange={(e) => setLocatorForm({ ...locatorForm, destination: e.target.value })}
+                  className={inputCls}
+                  placeholder="Office or place to visit"
+                />
+              </Field>
+              <Field label="Purpose of Travel *">
+                <textarea
+                  required
+                  rows={2}
+                  value={locatorForm.purpose}
+                  onChange={(e) => setLocatorForm({ ...locatorForm, purpose: e.target.value })}
+                  className={inputCls}
+                  placeholder="Specify official purpose (supported by attachments)"
+                />
+              </Field>
             </div>
-          </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setLocatorModalOpen(false)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={locatorBusy}
+                className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
+              >
+                {locatorBusy ? 'Submitting...' : 'Submit Locator Slip'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
-      {/* Printable Authority to Travel */}
-      {printTravel && data && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-[2px] print:static print:inset-auto print:block print:overflow-visible print:bg-white print:p-0 print:backdrop-blur-none">
-          <div className="hr-print-sheet w-full max-w-2xl rounded-xl border border-[var(--app-border)] bg-white text-slate-900 shadow-2xl">
-            <div className="no-print flex items-center justify-between border-b border-slate-200 px-5 py-3">
-              <span className="text-xs font-semibold text-slate-700">
-                Print Preview — Authority to Travel ({printTravel.controlNo})
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  <Printer className="h-3.5 w-3.5" /> Print
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintTravel(null)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-            <div className="space-y-4 p-8 text-xs">
-              <div className="text-center">
-                <div className="text-[11px]">Republic of the Philippines · Department of Education</div>
-                <div className="font-semibold">{data.schoolHeader.regionDivision || 'Schools Division Office'}</div>
-                <div className="text-sm font-bold">{data.schoolHeader.schoolName || 'School Name'}</div>
-                <h4 className="mt-3 text-base font-bold uppercase">Authority to Travel</h4>
-                <div className="font-mono text-[11px] text-slate-600">
-                  Control No. {printTravel.controlNo} · Date Filed: {printTravel.dateFiled}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3 border-y border-slate-300 py-3">
-                <div><span className="text-[10px] uppercase text-slate-500">Employee</span><div className="font-semibold">{printTravel.employeeName}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Position / Dept</span><div className="font-semibold">{printTravel.positionTitle || '—'} · {printTravel.department}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Destination</span><div className="font-semibold">{printTravel.destination}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Dates</span><div className="font-semibold">{formatShortDateRange(printTravel.startDate, printTravel.endDate)}</div></div>
-                <div className="col-span-2"><span className="text-[10px] uppercase text-slate-500">Purpose</span><div>{printTravel.purpose}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Fund Source</span><div>{printTravel.fundSource}</div></div>
-                <div><span className="text-[10px] uppercase text-slate-500">Est. Expense</span><div className="font-mono font-semibold">{formatPeso(printTravel.estimatedExpense)}</div></div>
-              </div>
-              <div className="grid grid-cols-2 gap-8 pt-6 text-center">
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">{data.schoolHeader.certifiedByName || data.schoolHeader.hrmoName || '_____________________'}</div>
-                  <div className="mt-1 text-[11px] text-slate-600">Recommending Approval</div>
-                </div>
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">{printTravel.approverName || data.schoolHeader.approvedByName || '_____________________'}</div>
-                  <div className="mt-1 text-[11px] text-slate-600">{data.schoolHeader.approvedByTitle || 'Approving Authority'}</div>
-                </div>
-              </div>
-              <div className="text-right text-[11px] text-slate-500">Status: <strong className="text-slate-900">{printTravel.status}</strong></div>
-            </div>
-          </div>
-        </div>
+      {data && (
+        <OfficialHrFormsModal
+          open={Boolean(printRecord)}
+          record={printRecord}
+          schoolHeader={data.schoolHeader}
+          onClose={() => setPrintRecord(null)}
+        />
       )}
     </div>
   );

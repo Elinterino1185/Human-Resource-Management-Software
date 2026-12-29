@@ -4,6 +4,8 @@ import type {
   Hr201Document,
   HrEmployeeAccount,
   HrLeaveApplication,
+  HrLocatorSlip,
+  HrLocatorType,
   HrPersonnelRecord,
   HrRequestStatus,
   HrSummaryPayload,
@@ -377,5 +379,69 @@ export async function importHrSyncSnapshot(
     'Unable to import HR snapshot.'
   );
 }
+
+export async function fetchHrLocatorSlips(): Promise<HrLocatorSlip[]> {
+  const res = await authFetch('/api/hr/locators', { cache: 'no-store' });
+  const data = await readJson<{ items: HrLocatorSlip[] }>(
+    res,
+    'Unable to load locator slips.'
+  );
+  return data.items;
+}
+
+export async function createHrLocatorSlip(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  permanentStation: string;
+  dateFiled: string;
+  locatorDate: string;
+  timeRange: string;
+  locatorType: HrLocatorType;
+  destination: string;
+  purpose: string;
+}): Promise<HrLocatorSlip> {
+  const res = await authFetch('/api/hr/locators', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: HrLocatorSlip }>(
+    res,
+    'Unable to create locator slip.'
+  );
+  return data.item;
+}
+
+export async function deleteHrLocatorSlip(id: number): Promise<void> {
+  const res = await authFetch(`/api/hr/locators/${id}`, { method: 'DELETE' });
+  await readJson<{ ok: boolean }>(res, 'Unable to delete locator slip.');
+}
+
+export async function updateHrLocatorStatus(
+  id: number,
+  payload: {
+    status?: HrRequestStatus;
+    approverName?: string;
+    approverRemarks?: string;
+    postedToDtr?: boolean;
+  }
+): Promise<HrLocatorSlip> {
+  const res = await authFetch(`/api/hr/locators/${id}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await readJson<{ item: HrLocatorSlip }>(
+    res,
+    'Unable to update locator status.'
+  );
+  return data.item;
+}
+
+
+
 
 

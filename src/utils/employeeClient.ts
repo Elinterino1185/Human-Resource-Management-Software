@@ -4,6 +4,8 @@ import type {
   Hr201CategoryId,
   Hr201Document,
   HrLeaveApplication,
+  HrLocatorSlip,
+  HrLocatorType,
   HrPersonnelRecord,
   HrTravelAuthority,
   HrTravelFundSource,
@@ -241,3 +243,33 @@ export async function cancelEmployeeTravel(id: number): Promise<HrTravelAuthorit
   );
   return data.item;
 }
+
+export async function submitEmployeeLocator(input: {
+  locatorType: HrLocatorType;
+  locatorDate: string;
+  timeRange: string;
+  destination: string;
+  permanentStation: string;
+  purpose: string;
+}): Promise<HrLocatorSlip> {
+  const res = await employeeFetch('/api/employee/locators', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: HrLocatorSlip }>(
+    res,
+    'Unable to submit locator slip.'
+  );
+  return data.item;
+}
+
+export async function cancelEmployeeLocator(id: number): Promise<HrLocatorSlip> {
+  const res = await employeeFetch(`/api/employee/locators/${id}/cancel`, { method: 'POST' });
+  const data = await readJson<{ item: HrLocatorSlip }>(
+    res,
+    'Unable to cancel locator slip.'
+  );
+  return data.item;
+}
+

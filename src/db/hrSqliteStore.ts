@@ -1584,3 +1584,147 @@ export async function applySyncSnapshotToSqlite(payload: {
     accountsUpserted,
   };
 }
+
+export async function listHrLocatorSlipsSqlite(): Promise<HrLocatorSlip[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(db, 'SELECT * FROM hr_locator_slips ORDER BY created_at DESC, id DESC');
+  return rows.map(mapLocator);
+}
+
+export async function listHrLocatorSlipsForEmployeeSqlite(employeeKey: string): Promise<HrLocatorSlip[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(db, 'SELECT * FROM hr_locator_slips WHERE employee_key = ? ORDER BY created_at DESC, id DESC', [employeeKey]);
+  return rows.map(mapLocator);
+}
+
+export async function getHrLocatorByIdSqlite(id: number): Promise<HrLocatorSlip | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(db, 'SELECT * FROM hr_locator_slips WHERE id = ? LIMIT 1', [id]);
+  return row ? mapLocator(row) : null;
+}
+
+export async function createHrLocatorSlipSqlite(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  permanentStation: string;
+  dateFiled: string;
+  locatorDate: string;
+  timeRange: string;
+  locatorType: HrLocatorType;
+  destination: string;
+  purpose: string;
+}): Promise<HrLocatorSlip> {
+  const db = await getSqliteDbHandle();
+  const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
+  const nowIso = new Date().toISOString();
+  let insertedId = 0;
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    runStmt(
+      db,
+      `INSERT INTO hr_locator_slips (
+         control_no, employee_key, employee_name, emp_no, department, position_title,
+         permanent_station, date_filed, locator_date, time_range, locator_type,
+         destination, purpose, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-LS-${randomUUID()}`,
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || 'JHS',
+        input.positionTitle,
+        input.permanentStation,
+        input.dateFiled,
+        input.locatorDate,
+        input.timeRange,
+        input.locatorType,
+        input.destination,
+        input.purpose,
+        nowIso,
+        nowIso,
+      ]
+    );
+    insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+    const controlNo = formatControlNumber('LS', year, insertedId);
+    runStmt(db, 'UPDATE hr_locator_slips SET control_no = ? WHERE id = ?', [
+      controlNo,
+      insertedId,
+    ]);
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db, 'SELECT * FROM hr_locator_slips WHERE id = ?', [insertedId]);
+  if (!saved) throw new Error('Failed to load created locator slip.');
+  return mapLocator(saved);
+}
+
+export async function updateHrLocatorStatusSqlite(
+  id: number,
+  params: {
+    status?: HrRequestStatus;
+    approverName?: string;
+    approverRemarks?: string;
+    postedToDtr?: boolean;
+  }
+): Promise<HrLocatorSlip | null> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id, control_no, date_filed FROM hr_locator_slips WHERE id = ?', [id]);
+  if (!existing) return null;
+
+  const nowIso = new Date().toISOString();
+  const sets: string[] = ['updated_at = ?'];
+  const vals: (string | number | null)[] = [nowIso];
+
+  if (params.status) {
+    sets.push('status = ?');
+    vals.push(params.status);
+    if (params.status !== 'Pending' && params.status !== 'Endorsed') {
+      sets.push('decided_at = ?');
+      vals.push(nowIso);
+    }
+    if ((params.status === 'Approved' || params.status === 'Completed') && !hasOfficialTrackingNumber(str(existing['control_no']))) {
+      const year = Number(str(existing['date_filed']).slice(0, 4)) || new Date().getFullYear();
+      const existingControlNos = allRows(db, 'SELECT control_no FROM hr_locator_slips').map((r) => str(r['control_no']));
+      const seq = nextTrackingSequence(str(existing['control_no']));
+      const controlNo = formatControlNumber('LS', year, seq);
+      sets.push('control_no = ?');
+      vals.push(controlNo);
+    }
+  }
+  if (params.approverName !== undefined) {
+    sets.push('approver_name = ?');
+    vals.push(params.approverName);
+  }
+  if (params.approverRemarks !== undefined) {
+    sets.push('approver_remarks = ?');
+    vals.push(params.approverRemarks);
+  }
+  if (params.postedToDtr !== undefined) {
+    sets.push('posted_to_dtr = ?');
+    vals.push(params.postedToDtr ? 1 : 0);
+  }
+
+  vals.push(id);
+  runStmt(db, `UPDATE hr_locator_slips SET ${sets.join(', ')} WHERE id = ?`, vals);
+  commitSqliteChanges();
+  const updated = oneRow(db, 'SELECT * FROM hr_locator_slips WHERE id = ?', [id]);
+  return updated ? mapLocator(updated) : null;
+}
+
+export async function deleteHrLocatorSlipSqlite(id: number): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_locator_slips WHERE id = ?', [id]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_locator_slips WHERE id = ?', [id]);
+  commitSqliteChanges();
+  return true;
+}
+

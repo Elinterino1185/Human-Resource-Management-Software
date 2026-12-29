@@ -1,6 +1,6 @@
 {
-  "appId": "ph.gov.deped.payrollreportsgenerator",
-  "productName": "Payroll Reports Generator",
+  "appId": "ph.gov.deped.humanresourcemanagementsoftware",
+  "productName": "Human Resource Management Software",
   "copyright": "Developed by Sir El Interino",
   "directories": {
     "output": "release"
@@ -36,12 +36,12 @@
     {
       "provider": "github",
       "owner": "Elinterino1185",
-      "repo": "Payroll-Report-Generator",
+      "repo": "Human-Resource-Management-Software",
       "releaseType": "release"
     }
   ],
   "win": {
-    "artifactName": "Payroll-Reports-Generator-Setup-${version}.${ext}",
+    "artifactName": "Human-Resource-Management-Software-Setup-${version}.${ext}",
     "requestedExecutionLevel": "asInvoker",
     "verifyUpdateCodeSignature": false,
     "target": [
@@ -60,6 +60,6 @@
     "runAfterFinish": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "Payroll Reports Generator"
+    "shortcutName": "Human Resource Management Software"
   }
 }

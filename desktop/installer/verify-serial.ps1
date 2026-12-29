@@ -24,9 +24,9 @@ $dpapiEntropy = [byte[]](
   0x37,0x43,0x32,0x45,0x38,0x31,0x42,0x36
 )
 
-$appDataDir = Join-Path $env:APPDATA "Payroll Reports Generator"
+$appDataDir = Join-Path $env:APPDATA "Human Resource Management Software"
 $licenseFile = Join-Path $appDataDir "license.dat"
-$regPath = "HKCU:\Software\PayrollReportsGenerator"
+$regPath = "HKCU:\Software\HumanResourceManagementSoftware"
 
 function Get-MachineFingerprint {
   $mg = ""

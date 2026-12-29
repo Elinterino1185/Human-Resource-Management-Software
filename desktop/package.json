@@ -1,8 +1,8 @@
 {
-  "name": "payroll-reports-generator-desktop",
+  "name": "human-resource-management-software-desktop",
   "version": "1.0.2",
   "private": true,
-  "description": "Standalone Windows desktop installer for Payroll Reports Generator (DTR, Form 7, MPWRS & Transmittal)",
+  "description": "Standalone Windows desktop installer for Human Resource Management Software (Personnel, 201 Files, Leave, Travel & DTR)",
   "author": "Sir El Interino",
   "main": "main.cjs",
   "scripts": {

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Building Payroll Reports Generator One-Click Installer
+title Building Human Resource Management Software One-Click Installer
 cd /d "%~dp0"
 
 where node >nul 2>nul

@@ -139,14 +139,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           if (-not $releaseExists) {
-            gh release create $tag @files --title "Payroll Reports Generator $tag" --notes $notes --latest
+            gh release create $tag @files --title "Human Resource Management Software $tag" --notes $notes --latest
           } else {
             gh release upload $tag @files --clobber
-            gh release edit $tag --title "Payroll Reports Generator $tag" --notes $notes --latest
+            gh release edit $tag --title "Human Resource Management Software $tag" --notes $notes --latest
           }
 
           "RELEASE_VERSION=$($pkg.version)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "RELEASE_TITLE=Payroll Reports Generator $tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_TITLE=Human Resource Management Software $tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "RELEASE_SUMMARY=$subject" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "RELEASE_URL=$releaseUrl" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "RELEASE_BUILT_AT=$builtAt" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -168,7 +168,7 @@ jobs:
       - name: Upload Windows One-Click Installer (.exe)
         uses: actions/upload-artifact@v4
         with:
-          name: Payroll-Reports-Generator-Windows-Installer
+          name: Human-Resource-Management-Software-Windows-Installer
           path: |
             desktop/release/*.exe
             desktop/release/SHA256SUMS.txt

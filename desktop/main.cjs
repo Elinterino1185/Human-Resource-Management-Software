@@ -173,7 +173,7 @@ function waitForServer(port, timeoutMs = 15000) {
 
     const retry = () => {
       if (Date.now() - startedAt > timeoutMs) {
-        reject(new Error('Timed out waiting for local Payroll Reports server.'));
+        reject(new Error('Timed out waiting for local Human Resource Management server.'));
         return;
       }
       setTimeout(check, 200);
@@ -222,7 +222,7 @@ async function startLocalBackend() {
       PRG_REQUIRE_DESKTOP_GATE: isPackaged ? '1' : '0',
     },
     stdio: 'ignore',
-    serviceName: 'PayrollReportsLocalServer',
+    serviceName: 'HumanResourceManagementLocalServer',
   });
 
   serverProcess.on('exit', () => {
@@ -243,7 +243,7 @@ function ensureMainWindow() {
     height: 860,
     minWidth: 1024,
     minHeight: 680,
-    title: 'Payroll Reports Generator',
+    title: 'Human Resource Management Software',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -789,7 +789,7 @@ async function runDesktopGoogleOAuth(options = {}) {
       height: 680,
       parent: parentWin,
       modal: Boolean(parentWin),
-      title: 'Sign in with Google — Payroll Reports Generator',
+      title: 'Sign in with Google — Human Resource Management Software',
       autoHideMenuBar: true,
       webPreferences: {
         contextIsolation: true,
@@ -802,7 +802,7 @@ async function runDesktopGoogleOAuth(options = {}) {
     const baseUa = authWin.webContents.getUserAgent() || '';
     const cleanUa = baseUa
       .replace(/\s*Electron\/\S+/gi, '')
-      .replace(/\s*Payroll Reports Generator\/\S+/gi, '')
+      .replace(/\s*Human Resource Management Software\/\S+/gi, '')
       .replace(/\s{2,}/g, ' ')
       .trim();
     if (cleanUa) {

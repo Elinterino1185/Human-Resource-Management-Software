@@ -144,7 +144,7 @@
       ${EndIf}
 
       StrCpy $SerialVerified "$SerialInput"
-      ${NSD_SetText} $SerialStatusLabel "Verified and bound to this PC! Installing Payroll Reports Generator..."
+      ${NSD_SetText} $SerialStatusLabel "Verified and bound to this PC! Installing Human Resource Management Software..."
     FunctionEnd
   !macroend
 
@@ -153,8 +153,8 @@
       Abort
     ${EndIf}
     ; Remove legacy plaintext registry activation keys so only DPAPI hardware-bound LicenseData is used
-    DeleteRegValue HKCU "Software\PayrollReportsGenerator" "ActivatedSerial"
-    DeleteRegValue HKCU "Software\PayrollReportsGenerator" "ActivatedSchoolName"
-    DeleteRegValue HKCU "Software\PayrollReportsGenerator" "ActivatedSchoolId"
+    DeleteRegValue HKCU "Software\HumanResourceManagementSoftware" "ActivatedSerial"
+    DeleteRegValue HKCU "Software\HumanResourceManagementSoftware" "ActivatedSchoolName"
+    DeleteRegValue HKCU "Software\HumanResourceManagementSoftware" "ActivatedSchoolId"
   !macroend
 !endif

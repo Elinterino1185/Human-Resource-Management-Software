@@ -40,7 +40,7 @@ function getLicenseStoragePaths(app) {
   return {
     appDataDir: dir,
     licenseFile: path.join(dir, 'license.dat'),
-    regPath: 'HKCU:\\Software\\PayrollReportsGenerator',
+    regPath: 'HKCU:\\Software\\HumanResourceManagementSoftware',
   };
 }
 
@@ -543,7 +543,7 @@ function buildLockPageHtml(reason, fingerprint) {
 <head>
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
-<title>Payroll Reports Generator — Single-PC Activation</title>
+<title>Human Resource Management Software — Single-PC Activation</title>
 <style>
   *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111d18;color:#eef5f1;padding:24px}

@@ -1,27 +1,25 @@
-; Temporarily bypass installation credentials (set to 0 or remove this line to re-enable Serial Number prompt)
-!define TEMP_DISABLE_INSTALL_CREDENTIALS 1
+; Temporarily bypass installation credentials (comment out this line with ';' to re-enable the Serial Number prompt)
+!define TEMP_DISABLE_INSTALL_CREDENTIALS
 
-!ifndef BUILD_UNINSTALLER
-  !include "nsDialogs.nsh"
-  !include "LogicLib.nsh"
+!ifndef TEMP_DISABLE_INSTALL_CREDENTIALS
+  !ifndef BUILD_UNINSTALLER
+    !include "nsDialogs.nsh"
+    !include "LogicLib.nsh"
 
-  Var SerialDialog
-  Var SchoolNameBox
-  Var SchoolIdBox
-  Var SerialInputBox
-  Var SerialStatusLabel
-  Var SchoolNameInput
-  Var SchoolIdInput
-  Var SerialInput
-  Var SerialVerified
+    Var SerialDialog
+    Var SchoolNameBox
+    Var SchoolIdBox
+    Var SerialInputBox
+    Var SerialStatusLabel
+    Var SchoolNameInput
+    Var SchoolIdInput
+    Var SerialInput
+    Var SerialVerified
 
-  !macro customInit
-    StrCpy $SchoolNameInput ""
-    StrCpy $SchoolIdInput ""
-    StrCpy $SerialInput ""
-    !ifdef TEMP_DISABLE_INSTALL_CREDENTIALS
-      StrCpy $SerialVerified "TEMP_BYPASS"
-    !else
+    !macro customInit
+      StrCpy $SchoolNameInput ""
+      StrCpy $SchoolIdInput ""
+      StrCpy $SerialInput ""
       StrCpy $SerialVerified ""
       ${If} ${Silent}
         InitPluginsDir
@@ -34,11 +32,9 @@
         ${EndIf}
         StrCpy $SerialVerified "SILENT_VERIFIED"
       ${EndIf}
-    !endif
-  !macroend
+    !macroend
 
-  !macro customPageAfterChangeDir
-    !ifndef TEMP_DISABLE_INSTALL_CREDENTIALS
+    !macro customPageAfterChangeDir
       Page custom SerialNumberPageCreate SerialNumberPageLeave
 
       Function SerialNumberPageCreate
@@ -154,11 +150,9 @@
         StrCpy $SerialVerified "$SerialInput"
         ${NSD_SetText} $SerialStatusLabel "Verified and bound to this PC! Installing Human Resource Management Software..."
       FunctionEnd
-    !endif
-  !macroend
+    !macroend
 
-  !macro customInstall
-    !ifndef TEMP_DISABLE_INSTALL_CREDENTIALS
+    !macro customInstall
       ${If} $SerialVerified == ""
         Abort
       ${EndIf}
@@ -166,6 +160,6 @@
       DeleteRegValue HKCU "Software\HumanResourceManagementSoftware" "ActivatedSerial"
       DeleteRegValue HKCU "Software\HumanResourceManagementSoftware" "ActivatedSchoolName"
       DeleteRegValue HKCU "Software\HumanResourceManagementSoftware" "ActivatedSchoolId"
-    !endif
-  !macroend
+    !macroend
+  !endif
 !endif

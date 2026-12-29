@@ -1,13 +1,13 @@
 import { and, eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, isCloudSqlConfigured } from './index.ts';
 import {
   hr201Documents,
   hrEmployeeAccounts,
   hrLeaveApplications,
-  hrPersonnelRecords,
   hrTravelAuthorities,
 } from './schema.ts';
 import { upsertHrPersonnel } from './hrService.ts';
+import { applySyncSnapshotToSqlite } from './hrSqliteStore.ts';
 import { isValidIsoDate, sanitizeUploadFileName, validate201FileDataUrl } from '../utils/hrRules.ts';
 import { buildDocumentSyncKey } from '../utils/hrSyncRules.ts';
 import type {
@@ -48,6 +48,9 @@ export async function applySyncSnapshotToDb(payload: {
   travelsUpserted: number;
   accountsUpserted: number;
 }> {
+  if (!isCloudSqlConfigured()) {
+    return applySyncSnapshotToSqlite(payload);
+  }
   let personnelUpserted = 0;
   for (const p of payload.personnel) {
     const key = s(p.employeeKey, 160);

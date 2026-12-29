@@ -5,8 +5,11 @@ import {
   CalendarClock,
   CheckCircle2,
   CloudDownload,
+  Download,
   FilePlus2,
+  FileSpreadsheet,
   FolderOpen,
+  Pencil,
   Plane,
   UserPlus,
   Users,
@@ -37,6 +40,8 @@ interface HrOverviewViewProps {
   onNavigate: (section: DtrAppSection) => void;
   onRetry: () => void;
   onOpenSync?: () => void;
+  onImportDataSet?: () => void;
+  onDownloadDataSetTemplate?: () => void;
 }
 
 export function HrOverviewView({
@@ -51,6 +56,8 @@ export function HrOverviewView({
   onNavigate,
   onRetry,
   onOpenSync,
+  onImportDataSet,
+  onDownloadDataSetTemplate,
 }: HrOverviewViewProps) {
   const stats = useMemo(() => {
     const knownKeys = new Set<string>([
@@ -170,7 +177,7 @@ export function HrOverviewView({
   return (
     <div className="space-y-6">
       {/* Header Band */}
-      <div className="flex flex-col justify-between gap-4 border-b border-[var(--app-border)] pb-5 sm:flex-row sm:items-end">
+      <div className="flex flex-col justify-between gap-4 border-b border-[var(--app-border)] pb-5 xl:flex-row xl:items-end">
         <div className="space-y-1">
           <div className="text-xs font-medium text-[var(--app-ink-muted)]">
             {settings.schoolName || 'School HR Office'} · Human Resource Management
@@ -178,19 +185,40 @@ export function HrOverviewView({
           <h2 className="text-2xl font-bold tracking-tight text-[var(--app-ink)]">
             HR Overview
           </h2>
-          <p className="max-w-2xl text-sm text-[var(--app-ink-secondary)]">
+          <p className="max-w-xl text-sm text-[var(--app-ink-secondary)]">
             Central hub for personnel records, Employee 201 Files, CSC leave applications, and authority to travel requests.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onImportDataSet && (
+            <button
+              type="button"
+              onClick={onImportDataSet}
+              title="Upload your Employees DataSet Excel file to load and edit employee basic data & 201 records"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+              Upload DataSet
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onNavigate('dataset')}
+            title="View and edit employee basic data, schedules, classification, and plantilla fields"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+          >
+            <Pencil className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+            Edit DataSet
+          </button>
           {onOpenSync && (
             <button
               type="button"
               onClick={onOpenSync}
+              title="Optional: pull employee 201 files, leaves, and travel requests from a hosted website portal"
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
             >
               <CloudDownload className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
-              Sync Portal
+              Cloud Sync
             </button>
           )}
           <button
@@ -225,6 +253,49 @@ export function HrOverviewView({
           >
             Retry
           </button>
+        </div>
+      )}
+
+      {!loading && stats.totalPersonnel === 0 && (
+        <div className="flex flex-col justify-between gap-4 rounded-xl border border-teal-700/25 bg-teal-50/60 px-5 py-4 dark:border-teal-500/30 dark:bg-teal-950/35 sm:flex-row sm:items-center">
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-[var(--app-ink)]">
+              Load Your Employee DataSet to Get Started
+            </h3>
+            <p className="max-w-2xl text-xs text-[var(--app-ink-secondary)]">
+              Upload your filled <span className="font-mono font-medium">Employees DataSet Template.xlsx</span> to import basic employee data, schedules, and HR/201 details in one step, or edit entries anytime in DataSet.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onImportDataSet && (
+              <button
+                type="button"
+                onClick={onImportDataSet}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Upload DataSet Excel
+              </button>
+            )}
+            {onDownloadDataSetTemplate && (
+              <button
+                type="button"
+                onClick={onDownloadDataSetTemplate}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                Download Template
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('dataset')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+            >
+              <Pencil className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+              Edit Manually
+            </button>
+          </div>
         </div>
       )}
 
@@ -464,6 +535,30 @@ export function HrOverviewView({
               Quick HR Tasks
             </h3>
             <div className="mt-3 space-y-2">
+              {onImportDataSet && (
+                <button
+                  type="button"
+                  onClick={onImportDataSet}
+                  className="flex w-full items-center justify-between rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--app-ink)] transition-colors hover:border-teal-600/50"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                    Upload DataSet Excel (.xlsx)
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 text-[var(--app-ink-muted)]" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('dataset')}
+                className="flex w-full items-center justify-between rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--app-ink)] transition-colors hover:border-teal-600/50"
+              >
+                <span className="flex items-center gap-2">
+                  <Pencil className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                  Edit Employee DataSet
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-[var(--app-ink-muted)]" />
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate('hr-personnel')}

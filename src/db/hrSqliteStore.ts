@@ -1,0 +1,1586 @@
+import { randomUUID } from 'node:crypto';
+import type { Database } from 'sql.js';
+import { commitSqliteChanges, getSqliteDbHandle } from '../../serverSqlite.ts';
+import {
+  compute201Completeness,
+  formatControlNumber,
+  isValidIsoDate,
+  sanitizeUploadFileName,
+  validate201FileDataUrl,
+} from '../utils/hrRules.ts';
+import { buildDocumentSyncKey } from '../utils/hrSyncRules.ts';
+import type {
+  Hr201Document,
+  HrEmployeeAccount,
+  HrLeaveApplication,
+  HrPersonnelRecord,
+  HrRequestStatus,
+  HrSummaryPayload,
+  HrTravelAccompanyingPerson,
+  HrTravelAuthority,
+  HrTravelFundSource,
+  HrTravelScope,
+  HrTravelType,
+} from '../types/hr.ts';
+
+export interface SqliteEmployeeAccountRow {
+  id: number;
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  username: string;
+  passwordHash: string;
+  googleEmail: string;
+  active: boolean;
+  mustChangePassword: boolean;
+  lastLoginAt: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+type SqlRow = Record<string, unknown>;
+
+function allRows(db: Database, sql: string, params: (string | number | null)[] = []): SqlRow[] {
+  const stmt = db.prepare(sql);
+  const rows: SqlRow[] = [];
+  try {
+    if (params.length > 0) stmt.bind(params);
+    while (stmt.step()) {
+      rows.push(stmt.getAsObject() as SqlRow);
+    }
+    return rows;
+  } finally {
+    stmt.free();
+  }
+}
+
+function oneRow(db: Database, sql: string, params: (string | number | null)[] = []): SqlRow | null {
+  const stmt = db.prepare(sql);
+  try {
+    if (params.length > 0) stmt.bind(params);
+    if (!stmt.step()) return null;
+    return stmt.getAsObject() as SqlRow;
+  } finally {
+    stmt.free();
+  }
+}
+
+function runStmt(db: Database, sql: string, params: (string | number | null)[] = []): void {
+  const stmt = db.prepare(sql);
+  try {
+    stmt.run(params);
+  } finally {
+    stmt.free();
+  }
+}
+
+function s(v: unknown, max = 400): string {
+  return String(v ?? '').trim().slice(0, max);
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : v == null ? '' : String(v);
+}
+
+function mapPersonnel(row: SqlRow): HrPersonnelRecord {
+  return {
+    id: Number(row['id']),
+    employeeKey: str(row['employee_key']),
+    empNo: str(row['emp_no']),
+    fullName: str(row['full_name']),
+    department: str(row['department']) || 'JHS',
+    positionTitle: str(row['position_title']),
+    plantillaItemNo: str(row['plantilla_item_no']),
+    employmentStatus: str(row['employment_status']) || 'Permanent',
+    salaryGrade: str(row['salary_grade']),
+    stepIncrement: str(row['step_increment']) || 'Step 1',
+    dateOfOriginalAppointment: str(row['date_of_original_appointment']),
+    dateOfLastPromotion: str(row['date_of_last_promotion']),
+    tin: str(row['tin']),
+    gsisNo: str(row['gsis_no']),
+    philhealthNo: str(row['philhealth_no']),
+    pagibigNo: str(row['pagibig_no']),
+    prcLicenseNo: str(row['prc_license_no']),
+    prcExpiryDate: str(row['prc_expiry_date']),
+    highestEducation: str(row['highest_education']),
+    eligibility: str(row['eligibility']),
+    bloodType: str(row['blood_type']),
+    mobileNumber: str(row['mobile_number']),
+    email: str(row['email']),
+    residentialAddress: str(row['residential_address']),
+    emergencyContactName: str(row['emergency_contact_name']),
+    emergencyContactRelation: str(row['emergency_contact_relation']),
+    emergencyContactPhone: str(row['emergency_contact_phone']),
+    notes: str(row['notes']),
+    updatedAt: str(row['updated_at']) || undefined,
+  };
+}
+
+function mapDoc(row: SqlRow): Hr201Document {
+  const status = str(row['verification_status']);
+  const fileUrl = str(row['file_data_url']);
+  const hasFileCol = row['has_file'];
+  return {
+    id: Number(row['id']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    category: str(row['category']) as Hr201Document['category'],
+    documentTitle: str(row['document_title']),
+    documentNumber: str(row['document_number']),
+    dateIssued: str(row['date_issued']),
+    expiryDate: str(row['expiry_date']),
+    fileName: str(row['file_name']),
+    mimeType: str(row['mime_type']),
+    fileSizeBytes: Number(row['file_size_bytes'] || 0),
+    hasFile: hasFileCol !== undefined ? Boolean(Number(hasFileCol)) : fileUrl.length > 0,
+    verificationStatus: (['Pending', 'Verified', 'Needs Renewal'].includes(status)
+      ? status
+      : 'Pending') as Hr201Document['verificationStatus'],
+    remarks: str(row['remarks']),
+    uploadedBy: str(row['uploaded_by']),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+  };
+}
+
+function mapLeave(row: SqlRow): HrLeaveApplication {
+  return {
+    id: Number(row['id']),
+    controlNo: str(row['control_no']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    empNo: str(row['emp_no']),
+    department: str(row['department']) || 'JHS',
+    positionTitle: str(row['position_title']),
+    monthlySalary: Number(row['monthly_salary'] || 0),
+    leaveTypeId: str(row['leave_type_id']),
+    leaveTypeLabel: str(row['leave_type_label']),
+    withPay: Boolean(Number(row['with_pay'])),
+    dateFiled: str(row['date_filed']),
+    startDate: str(row['start_date']),
+    endDate: str(row['end_date']),
+    workingDays: Number(row['working_days'] || 1),
+    commutation: str(row['commutation']) === 'Requested' ? 'Requested' : 'Not Requested',
+    locationDetail: str(row['location_detail']),
+    reason: str(row['reason']),
+    creditBalanceAtFiling: Number(row['credit_balance_at_filing'] || 0),
+    status: str(row['status']) as HrRequestStatus,
+    approverName: str(row['approver_name']),
+    approverRemarks: str(row['approver_remarks']),
+    decidedAt: str(row['decided_at']),
+    postedToDtr: Boolean(Number(row['posted_to_dtr'])),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+    updatedAt: str(row['updated_at']) || new Date().toISOString(),
+  };
+}
+
+function mapTravel(row: SqlRow): HrTravelAuthority {
+  let accompanying: HrTravelAccompanyingPerson[] = [];
+  try {
+    const parsed = JSON.parse(str(row['accompanying_personnel_json']) || '[]');
+    if (Array.isArray(parsed)) accompanying = parsed as HrTravelAccompanyingPerson[];
+  } catch {
+    accompanying = [];
+  }
+  return {
+    id: Number(row['id']),
+    controlNo: str(row['control_no']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    empNo: str(row['emp_no']),
+    department: str(row['department']) || 'JHS',
+    positionTitle: str(row['position_title']),
+    accompanyingPersonnel: accompanying,
+    dateFiled: str(row['date_filed']),
+    travelScope: str(row['travel_scope']) as HrTravelScope,
+    travelType: str(row['travel_type']) as HrTravelType,
+    destination: str(row['destination']),
+    venue: str(row['venue']),
+    purpose: str(row['purpose']),
+    memoReference: str(row['memo_reference']),
+    startDate: str(row['start_date']),
+    endDate: str(row['end_date']),
+    estimatedDays: Number(row['estimated_days'] || 1),
+    fundSource: str(row['fund_source']) as HrTravelFundSource,
+    estimatedExpense: Number(row['estimated_expense'] || 0),
+    itineraryNotes: str(row['itinerary_notes']),
+    status: str(row['status']) as HrRequestStatus,
+    approverName: str(row['approver_name']),
+    approverRemarks: str(row['approver_remarks']),
+    decidedAt: str(row['decided_at']),
+    postedToDtr: Boolean(Number(row['posted_to_dtr'])),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+    updatedAt: str(row['updated_at']) || new Date().toISOString(),
+  };
+}
+
+function mapInternalAccount(row: SqlRow): SqliteEmployeeAccountRow {
+  const createdStr = str(row['created_at']) || new Date().toISOString();
+  const updatedStr = str(row['updated_at']) || new Date().toISOString();
+  return {
+    id: Number(row['id']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    empNo: str(row['emp_no']),
+    department: str(row['department']) || 'JHS',
+    positionTitle: str(row['position_title']),
+    username: str(row['username']),
+    passwordHash: str(row['password_hash']),
+    googleEmail: str(row['google_email']),
+    active: Boolean(Number(row['active'])),
+    mustChangePassword: Boolean(Number(row['must_change_password'])),
+    lastLoginAt: str(row['last_login_at']),
+    createdAt: new Date(createdStr),
+    updatedAt: new Date(updatedStr),
+  };
+}
+
+function mapPublicAccount(row: SqlRow): HrEmployeeAccount {
+  const passwordHash = str(row['password_hash']);
+  return {
+    id: Number(row['id']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    empNo: str(row['emp_no']),
+    department: str(row['department']) || 'JHS',
+    positionTitle: str(row['position_title']),
+    username: str(row['username']),
+    hasPassword: passwordHash.length > 0,
+    googleEmail: str(row['google_email']),
+    active: Boolean(Number(row['active'])),
+    mustChangePassword: Boolean(Number(row['must_change_password'])),
+    lastLoginAt: str(row['last_login_at']),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+    updatedAt: str(row['updated_at']) || new Date().toISOString(),
+  };
+}
+
+function upsertPersonnelStmt(
+  db: Database,
+  record: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>,
+  nowIso: string
+): HrPersonnelRecord {
+  runStmt(
+    db,
+    `INSERT INTO hr_personnel_records (
+       employee_key, emp_no, full_name, department, position_title,
+       plantilla_item_no, employment_status, salary_grade, step_increment,
+       date_of_original_appointment, date_of_last_promotion,
+       tin, gsis_no, philhealth_no, pagibig_no,
+       prc_license_no, prc_expiry_date, highest_education, eligibility,
+       blood_type, mobile_number, email, residential_address,
+       emergency_contact_name, emergency_contact_relation, emergency_contact_phone,
+       notes, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(employee_key) DO UPDATE SET
+       emp_no = excluded.emp_no,
+       full_name = excluded.full_name,
+       department = excluded.department,
+       position_title = excluded.position_title,
+       plantilla_item_no = excluded.plantilla_item_no,
+       employment_status = excluded.employment_status,
+       salary_grade = excluded.salary_grade,
+       step_increment = excluded.step_increment,
+       date_of_original_appointment = excluded.date_of_original_appointment,
+       date_of_last_promotion = excluded.date_of_last_promotion,
+       tin = excluded.tin,
+       gsis_no = excluded.gsis_no,
+       philhealth_no = excluded.philhealth_no,
+       pagibig_no = excluded.pagibig_no,
+       prc_license_no = excluded.prc_license_no,
+       prc_expiry_date = excluded.prc_expiry_date,
+       highest_education = excluded.highest_education,
+       eligibility = excluded.eligibility,
+       blood_type = excluded.blood_type,
+       mobile_number = excluded.mobile_number,
+       email = excluded.email,
+       residential_address = excluded.residential_address,
+       emergency_contact_name = excluded.emergency_contact_name,
+       emergency_contact_relation = excluded.emergency_contact_relation,
+       emergency_contact_phone = excluded.emergency_contact_phone,
+       notes = excluded.notes,
+       updated_at = excluded.updated_at`,
+    [
+      record.employeeKey,
+      record.empNo,
+      record.fullName,
+      record.department || 'JHS',
+      record.positionTitle,
+      record.plantillaItemNo,
+      record.employmentStatus || 'Permanent',
+      record.salaryGrade,
+      record.stepIncrement || 'Step 1',
+      record.dateOfOriginalAppointment,
+      record.dateOfLastPromotion,
+      record.tin,
+      record.gsisNo,
+      record.philhealthNo,
+      record.pagibigNo,
+      record.prcLicenseNo,
+      record.prcExpiryDate,
+      record.highestEducation,
+      record.eligibility,
+      record.bloodType,
+      record.mobileNumber,
+      record.email,
+      record.residentialAddress,
+      record.emergencyContactName,
+      record.emergencyContactRelation,
+      record.emergencyContactPhone,
+      record.notes,
+      nowIso,
+    ]
+  );
+  const saved = oneRow(db, 'SELECT * FROM hr_personnel_records WHERE employee_key = ?', [
+    record.employeeKey,
+  ]);
+  if (!saved) throw new Error('Failed to persist personnel record in SQLite.');
+  return mapPersonnel(saved);
+}
+
+export async function getHrSummarySqlite(): Promise<HrSummaryPayload> {
+  const db = await getSqliteDbHandle();
+  const personnelRows = allRows(db, 'SELECT employee_key FROM hr_personnel_records');
+  const docCats = allRows(
+    db,
+    'SELECT employee_key, category, verification_status FROM hr_201_documents'
+  );
+  const leaves = allRows(db, 'SELECT status FROM hr_leave_applications');
+  const travels = allRows(db, 'SELECT status FROM hr_travel_authorities');
+
+  const docsByEmp = new Map<string, { category: Hr201Document['category'] }[]>();
+  let verifiedDocuments = 0;
+  for (const d of docCats) {
+    if (str(d['verification_status']) === 'Verified') verifiedDocuments += 1;
+    const key = str(d['employee_key']);
+    const list = docsByEmp.get(key) || [];
+    list.push({ category: str(d['category']) as Hr201Document['category'] });
+    docsByEmp.set(key, list);
+  }
+
+  const allKeys = new Set<string>([
+    ...personnelRows.map((p) => str(p['employee_key'])),
+    ...docsByEmp.keys(),
+  ]);
+  let complete201Count = 0;
+  for (const key of allKeys) {
+    const comp = compute201Completeness(docsByEmp.get(key) || []);
+    if (comp.percentage === 100) complete201Count += 1;
+  }
+
+  return {
+    personnelCount: personnelRows.length,
+    complete201Count,
+    totalDocuments: docCats.length,
+    verifiedDocuments,
+    pendingLeaves: leaves.filter((l) => {
+      const st = str(l['status']);
+      return st === 'Pending' || st === 'Endorsed';
+    }).length,
+    approvedLeaves: leaves.filter((l) => str(l['status']) === 'Approved').length,
+    pendingTravels: travels.filter((t) => {
+      const st = str(t['status']);
+      return st === 'Pending' || st === 'Endorsed';
+    }).length,
+    approvedTravels: travels.filter((t) => {
+      const st = str(t['status']);
+      return st === 'Approved' || st === 'Completed';
+    }).length,
+  };
+}
+
+export async function listHrPersonnelSqlite(): Promise<HrPersonnelRecord[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(db, 'SELECT * FROM hr_personnel_records ORDER BY full_name ASC');
+  return rows.map(mapPersonnel);
+}
+
+export async function upsertHrPersonnelSqlite(
+  record: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>
+): Promise<HrPersonnelRecord> {
+  const db = await getSqliteDbHandle();
+  const saved = upsertPersonnelStmt(db, record, new Date().toISOString());
+  commitSqliteChanges();
+  return saved;
+}
+
+export async function bulkUpsertHrPersonnelSqlite(
+  records: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>[]
+): Promise<HrPersonnelRecord[]> {
+  if (records.length === 0) return [];
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+  const savedItems: HrPersonnelRecord[] = [];
+  db.run('BEGIN TRANSACTION');
+  try {
+    for (const record of records) {
+      savedItems.push(upsertPersonnelStmt(db, record, nowIso));
+    }
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  return savedItems;
+}
+
+export async function listHr201DocumentsSqlite(employeeKey?: string): Promise<Hr201Document[]> {
+  const db = await getSqliteDbHandle();
+  const baseSql = `SELECT id, employee_key, employee_name, category, document_title,
+       document_number, date_issued, expiry_date, file_name, mime_type,
+       file_size_bytes, (length(file_data_url) > 0) AS has_file,
+       verification_status, remarks, uploaded_by, created_at
+     FROM hr_201_documents`;
+  const rows = employeeKey
+    ? allRows(db, `${baseSql} WHERE employee_key = ? ORDER BY created_at DESC, id DESC`, [
+        employeeKey,
+      ])
+    : allRows(db, `${baseSql} ORDER BY created_at DESC, id DESC`);
+  return rows.map(mapDoc);
+}
+
+export async function createHr201DocumentSqlite(input: {
+  employeeKey: string;
+  employeeName: string;
+  category: string;
+  documentTitle: string;
+  documentNumber: string;
+  dateIssued: string;
+  expiryDate: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  fileDataUrl: string;
+  remarks: string;
+  uploadedBy: string;
+}): Promise<Hr201Document> {
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+  db.run('BEGIN TRANSACTION');
+  let newId = 0;
+  try {
+    runStmt(
+      db,
+      `INSERT INTO hr_201_documents (
+         employee_key, employee_name, category, document_title, document_number,
+         date_issued, expiry_date, file_name, mime_type, file_size_bytes,
+         file_data_url, verification_status, remarks, uploaded_by, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)`,
+      [
+        input.employeeKey,
+        input.employeeName,
+        input.category,
+        input.documentTitle,
+        input.documentNumber,
+        input.dateIssued,
+        input.expiryDate,
+        input.fileName,
+        input.mimeType,
+        input.fileSizeBytes,
+        input.fileDataUrl,
+        input.remarks,
+        input.uploadedBy,
+        nowIso,
+      ]
+    );
+    newId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  const row = oneRow(db, 'SELECT * FROM hr_201_documents WHERE id = ?', [newId]);
+  if (!row) throw new Error('Failed to load created 201 document.');
+  return mapDoc(row);
+}
+
+export async function getHr201DocumentFileSqlite(id: number): Promise<{
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+} | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(
+    db,
+    'SELECT file_name, mime_type, file_data_url FROM hr_201_documents WHERE id = ? LIMIT 1',
+    [id]
+  );
+  if (!row) return null;
+  return {
+    fileName: str(row['file_name']),
+    mimeType: str(row['mime_type']),
+    fileDataUrl: str(row['file_data_url']),
+  };
+}
+
+export async function updateHr201DocumentStatusSqlite(
+  id: number,
+  verificationStatus: 'Pending' | 'Verified' | 'Needs Renewal',
+  remarks?: string
+): Promise<Hr201Document | null> {
+  const db = await getSqliteDbHandle();
+  if (remarks !== undefined) {
+    runStmt(
+      db,
+      'UPDATE hr_201_documents SET verification_status = ?, remarks = ? WHERE id = ?',
+      [verificationStatus, remarks, id]
+    );
+  } else {
+    runStmt(db, 'UPDATE hr_201_documents SET verification_status = ? WHERE id = ?', [
+      verificationStatus,
+      id,
+    ]);
+  }
+  const updated = oneRow(db, 'SELECT * FROM hr_201_documents WHERE id = ?', [id]);
+  if (!updated) return null;
+  commitSqliteChanges();
+  return mapDoc(updated);
+}
+
+export async function deleteHr201DocumentSqlite(id: number): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_201_documents WHERE id = ?', [id]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_201_documents WHERE id = ?', [id]);
+  commitSqliteChanges();
+  return true;
+}
+
+export async function listHrLeaveApplicationsSqlite(): Promise<HrLeaveApplication[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(db, 'SELECT * FROM hr_leave_applications ORDER BY created_at DESC, id DESC');
+  return rows.map(mapLeave);
+}
+
+export async function createHrLeaveApplicationSqlite(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  monthlySalary: number;
+  leaveTypeId: string;
+  leaveTypeLabel: string;
+  withPay: boolean;
+  dateFiled: string;
+  startDate: string;
+  endDate: string;
+  workingDays: number;
+  commutation: 'Not Requested' | 'Requested';
+  locationDetail: string;
+  reason: string;
+  creditBalanceAtFiling: number;
+}): Promise<HrLeaveApplication> {
+  const db = await getSqliteDbHandle();
+  const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
+  const nowIso = new Date().toISOString();
+  let insertedId = 0;
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    runStmt(
+      db,
+      `INSERT INTO hr_leave_applications (
+         control_no, employee_key, employee_name, emp_no, department, position_title,
+         monthly_salary, leave_type_id, leave_type_label, with_pay, date_filed,
+         start_date, end_date, working_days, commutation, location_detail, reason,
+         credit_balance_at_filing, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-LA-${randomUUID()}`,
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || 'JHS',
+        input.positionTitle,
+        input.monthlySalary,
+        input.leaveTypeId,
+        input.leaveTypeLabel,
+        input.withPay ? 1 : 0,
+        input.dateFiled,
+        input.startDate,
+        input.endDate,
+        input.workingDays,
+        input.commutation,
+        input.locationDetail,
+        input.reason,
+        input.creditBalanceAtFiling,
+        nowIso,
+        nowIso,
+      ]
+    );
+    insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+    const controlNo = formatControlNumber('LA', year, insertedId);
+    runStmt(db, 'UPDATE hr_leave_applications SET control_no = ? WHERE id = ?', [
+      controlNo,
+      insertedId,
+    ]);
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db, 'SELECT * FROM hr_leave_applications WHERE id = ?', [insertedId]);
+  if (!saved) throw new Error('Failed to load created leave application.');
+  return mapLeave(saved);
+}
+
+export async function updateHrLeaveStatusSqlite(
+  id: number,
+  params: {
+    status?: HrRequestStatus;
+    approverName?: string;
+    approverRemarks?: string;
+    postedToDtr?: boolean;
+  }
+): Promise<HrLeaveApplication | null> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_leave_applications WHERE id = ?', [id]);
+  if (!existing) return null;
+
+  const nowIso = new Date().toISOString();
+  const sets: string[] = ['updated_at = ?'];
+  const vals: (string | number | null)[] = [nowIso];
+
+  if (params.status) {
+    sets.push('status = ?');
+    vals.push(params.status);
+    if (params.status !== 'Pending') {
+      sets.push('decided_at = ?');
+      vals.push(nowIso);
+    }
+  }
+  if (params.approverName !== undefined) {
+    sets.push('approver_name = ?');
+    vals.push(params.approverName);
+  }
+  if (params.approverRemarks !== undefined) {
+    sets.push('approver_remarks = ?');
+    vals.push(params.approverRemarks);
+  }
+  if (params.postedToDtr !== undefined) {
+    sets.push('posted_to_dtr = ?');
+    vals.push(params.postedToDtr ? 1 : 0);
+  }
+
+  vals.push(id);
+  runStmt(db, `UPDATE hr_leave_applications SET ${sets.join(', ')} WHERE id = ?`, vals);
+  commitSqliteChanges();
+  const updated = oneRow(db, 'SELECT * FROM hr_leave_applications WHERE id = ?', [id]);
+  return updated ? mapLeave(updated) : null;
+}
+
+export async function deleteHrLeaveApplicationSqlite(id: number): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_leave_applications WHERE id = ?', [id]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_leave_applications WHERE id = ?', [id]);
+  commitSqliteChanges();
+  return true;
+}
+
+export async function listHrTravelAuthoritiesSqlite(): Promise<HrTravelAuthority[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(db, 'SELECT * FROM hr_travel_authorities ORDER BY created_at DESC, id DESC');
+  return rows.map(mapTravel);
+}
+
+export async function createHrTravelAuthoritySqlite(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  accompanyingPersonnel: HrTravelAccompanyingPerson[];
+  dateFiled: string;
+  travelScope: HrTravelScope;
+  travelType: HrTravelType;
+  destination: string;
+  venue: string;
+  purpose: string;
+  memoReference: string;
+  startDate: string;
+  endDate: string;
+  estimatedDays: number;
+  fundSource: HrTravelFundSource;
+  estimatedExpense: number;
+  itineraryNotes: string;
+}): Promise<HrTravelAuthority> {
+  const db = await getSqliteDbHandle();
+  const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
+  const nowIso = new Date().toISOString();
+  let insertedId = 0;
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    runStmt(
+      db,
+      `INSERT INTO hr_travel_authorities (
+         control_no, employee_key, employee_name, emp_no, department, position_title,
+         accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
+         venue, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
+         estimated_expense, itinerary_notes, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-AT-${randomUUID()}`,
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || 'JHS',
+        input.positionTitle,
+        JSON.stringify(input.accompanyingPersonnel || []),
+        input.dateFiled,
+        input.travelScope,
+        input.travelType,
+        input.destination,
+        input.venue,
+        input.purpose,
+        input.memoReference,
+        input.startDate,
+        input.endDate,
+        input.estimatedDays,
+        input.fundSource,
+        input.estimatedExpense,
+        input.itineraryNotes,
+        nowIso,
+        nowIso,
+      ]
+    );
+    insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+    const controlNo = formatControlNumber('AT', year, insertedId);
+    runStmt(db, 'UPDATE hr_travel_authorities SET control_no = ? WHERE id = ?', [
+      controlNo,
+      insertedId,
+    ]);
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db, 'SELECT * FROM hr_travel_authorities WHERE id = ?', [insertedId]);
+  if (!saved) throw new Error('Failed to load created travel authority.');
+  return mapTravel(saved);
+}
+
+export async function updateHrTravelStatusSqlite(
+  id: number,
+  params: {
+    status?: HrRequestStatus;
+    approverName?: string;
+    approverRemarks?: string;
+    postedToDtr?: boolean;
+  }
+): Promise<HrTravelAuthority | null> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_travel_authorities WHERE id = ?', [id]);
+  if (!existing) return null;
+
+  const nowIso = new Date().toISOString();
+  const sets: string[] = ['updated_at = ?'];
+  const vals: (string | number | null)[] = [nowIso];
+
+  if (params.status) {
+    sets.push('status = ?');
+    vals.push(params.status);
+    if (params.status !== 'Pending') {
+      sets.push('decided_at = ?');
+      vals.push(nowIso);
+    }
+  }
+  if (params.approverName !== undefined) {
+    sets.push('approver_name = ?');
+    vals.push(params.approverName);
+  }
+  if (params.approverRemarks !== undefined) {
+    sets.push('approver_remarks = ?');
+    vals.push(params.approverRemarks);
+  }
+  if (params.postedToDtr !== undefined) {
+    sets.push('posted_to_dtr = ?');
+    vals.push(params.postedToDtr ? 1 : 0);
+  }
+
+  vals.push(id);
+  runStmt(db, `UPDATE hr_travel_authorities SET ${sets.join(', ')} WHERE id = ?`, vals);
+  commitSqliteChanges();
+  const updated = oneRow(db, 'SELECT * FROM hr_travel_authorities WHERE id = ?', [id]);
+  return updated ? mapTravel(updated) : null;
+}
+
+export async function deleteHrTravelAuthoritySqlite(id: number): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_travel_authorities WHERE id = ?', [id]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_travel_authorities WHERE id = ?', [id]);
+  commitSqliteChanges();
+  return true;
+}
+
+export async function getHrPersonnelByKeySqlite(
+  employeeKey: string
+): Promise<HrPersonnelRecord | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(db, 'SELECT * FROM hr_personnel_records WHERE employee_key = ? LIMIT 1', [
+    employeeKey,
+  ]);
+  return row ? mapPersonnel(row) : null;
+}
+
+export async function findHrPersonnelByEmailSqlite(email: string): Promise<HrPersonnelRecord[]> {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return [];
+  const db = await getSqliteDbHandle();
+  const rows = allRows(db, 'SELECT * FROM hr_personnel_records WHERE lower(email) = ?', [clean]);
+  return rows.map(mapPersonnel);
+}
+
+export async function updateHrPersonnelSelfServiceSqlite(
+  employeeKey: string,
+  fallbackMeta: { fullName: string; empNo: string; department: string; positionTitle: string },
+  updates: Partial<{
+    bloodType: string;
+    mobileNumber: string;
+    email: string;
+    residentialAddress: string;
+    emergencyContactName: string;
+    emergencyContactRelation: string;
+    emergencyContactPhone: string;
+  }>
+): Promise<HrPersonnelRecord> {
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+  const existing = oneRow(db, 'SELECT * FROM hr_personnel_records WHERE employee_key = ? LIMIT 1', [
+    employeeKey,
+  ]);
+
+  if (existing) {
+    const sets: string[] = ['updated_at = ?'];
+    const vals: (string | number | null)[] = [nowIso];
+    const mapField: [keyof typeof updates, string][] = [
+      ['bloodType', 'blood_type'],
+      ['mobileNumber', 'mobile_number'],
+      ['email', 'email'],
+      ['residentialAddress', 'residential_address'],
+      ['emergencyContactName', 'emergency_contact_name'],
+      ['emergencyContactRelation', 'emergency_contact_relation'],
+      ['emergencyContactPhone', 'emergency_contact_phone'],
+    ];
+    for (const [prop, col] of mapField) {
+      if (updates[prop] !== undefined) {
+        sets.push(`${col} = ?`);
+        vals.push(updates[prop] ?? '');
+      }
+    }
+    vals.push(employeeKey);
+    runStmt(
+      db,
+      `UPDATE hr_personnel_records SET ${sets.join(', ')} WHERE employee_key = ?`,
+      vals
+    );
+    commitSqliteChanges();
+    const saved = oneRow(db, 'SELECT * FROM hr_personnel_records WHERE employee_key = ?', [
+      employeeKey,
+    ]);
+    if (!saved) throw new Error('Failed to load updated personnel record.');
+    return mapPersonnel(saved);
+  }
+
+  runStmt(
+    db,
+    `INSERT INTO hr_personnel_records (
+       employee_key, emp_no, full_name, department, position_title,
+       blood_type, mobile_number, email, residential_address,
+       emergency_contact_name, emergency_contact_relation, emergency_contact_phone,
+       updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      employeeKey,
+      fallbackMeta.empNo,
+      fallbackMeta.fullName,
+      fallbackMeta.department || 'JHS',
+      fallbackMeta.positionTitle,
+      updates.bloodType ?? '',
+      updates.mobileNumber ?? '',
+      updates.email ?? '',
+      updates.residentialAddress ?? '',
+      updates.emergencyContactName ?? '',
+      updates.emergencyContactRelation ?? '',
+      updates.emergencyContactPhone ?? '',
+      nowIso,
+    ]
+  );
+  commitSqliteChanges();
+  const inserted = oneRow(db, 'SELECT * FROM hr_personnel_records WHERE employee_key = ?', [
+    employeeKey,
+  ]);
+  if (!inserted) throw new Error('Failed to insert personnel record.');
+  return mapPersonnel(inserted);
+}
+
+export async function getHr201DocumentByIdSqlite(id: number): Promise<{
+  id: number;
+  employeeKey: string;
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+  verificationStatus: string;
+} | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(
+    db,
+    `SELECT id, employee_key, file_name, mime_type, file_data_url, verification_status
+     FROM hr_201_documents WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  if (!row) return null;
+  return {
+    id: Number(row['id']),
+    employeeKey: str(row['employee_key']),
+    fileName: str(row['file_name']),
+    mimeType: str(row['mime_type']),
+    fileDataUrl: str(row['file_data_url']),
+    verificationStatus: str(row['verification_status']),
+  };
+}
+
+export async function listHrLeaveApplicationsForEmployeeSqlite(
+  employeeKey: string
+): Promise<HrLeaveApplication[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(
+    db,
+    'SELECT * FROM hr_leave_applications WHERE employee_key = ? ORDER BY created_at DESC, id DESC',
+    [employeeKey]
+  );
+  return rows.map(mapLeave);
+}
+
+export async function getHrLeaveByIdSqlite(id: number): Promise<HrLeaveApplication | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(db, 'SELECT * FROM hr_leave_applications WHERE id = ? LIMIT 1', [id]);
+  return row ? mapLeave(row) : null;
+}
+
+export async function listHrTravelAuthoritiesForEmployeeSqlite(
+  employeeKey: string
+): Promise<HrTravelAuthority[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(
+    db,
+    'SELECT * FROM hr_travel_authorities WHERE employee_key = ? ORDER BY created_at DESC, id DESC',
+    [employeeKey]
+  );
+  return rows.map(mapTravel);
+}
+
+export async function getHrTravelByIdSqlite(id: number): Promise<HrTravelAuthority | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(db, 'SELECT * FROM hr_travel_authorities WHERE id = ? LIMIT 1', [id]);
+  return row ? mapTravel(row) : null;
+}
+
+export async function listHrEmployeeAccountsSqlite(): Promise<HrEmployeeAccount[]> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(db, 'SELECT * FROM hr_employee_accounts ORDER BY employee_name ASC');
+  return rows.map(mapPublicAccount);
+}
+
+export async function getHrEmployeeAccountByKeySqlite(
+  employeeKey: string
+): Promise<SqliteEmployeeAccountRow | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(db, 'SELECT * FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1', [
+    employeeKey,
+  ]);
+  return row ? mapInternalAccount(row) : null;
+}
+
+export async function getHrEmployeeAccountByLoginSqlite(
+  identifier: string
+): Promise<SqliteEmployeeAccountRow | null> {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return null;
+  const db = await getSqliteDbHandle();
+  const row = oneRow(
+    db,
+    `SELECT * FROM hr_employee_accounts
+     WHERE lower(username) = ?
+        OR (length(emp_no) > 0 AND lower(emp_no) = ?)
+     LIMIT 1`,
+    [clean, clean]
+  );
+  return row ? mapInternalAccount(row) : null;
+}
+
+export async function getHrEmployeeAccountByGoogleEmailSqlite(
+  email: string
+): Promise<SqliteEmployeeAccountRow | null> {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return null;
+  const db = await getSqliteDbHandle();
+  const row = oneRow(
+    db,
+    `SELECT * FROM hr_employee_accounts
+     WHERE length(google_email) > 0 AND lower(google_email) = ?
+     LIMIT 1`,
+    [clean]
+  );
+  return row ? mapInternalAccount(row) : null;
+}
+
+export async function upsertHrEmployeeAccountSqlite(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  username: string;
+  passwordHash?: string;
+  googleEmail: string;
+  active: boolean;
+  mustChangePassword?: boolean;
+}): Promise<HrEmployeeAccount> {
+  const db = await getSqliteDbHandle();
+  const cleanUsername = input.username.toLowerCase();
+  const conflict = oneRow(
+    db,
+    'SELECT employee_key FROM hr_employee_accounts WHERE lower(username) = ? AND employee_key != ? LIMIT 1',
+    [cleanUsername, input.employeeKey]
+  );
+  if (conflict) {
+    throw new Error('That login username is already assigned to another employee.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const existing = oneRow(db, 'SELECT * FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1', [
+    input.employeeKey,
+  ]);
+  if (existing) {
+    const sets = [
+      'employee_name = ?',
+      'emp_no = ?',
+      'department = ?',
+      'position_title = ?',
+      'username = ?',
+      'google_email = ?',
+      'active = ?',
+      'updated_at = ?',
+    ];
+    const vals: (string | number | null)[] = [
+      input.employeeName,
+      input.empNo,
+      input.department || 'JHS',
+      input.positionTitle,
+      cleanUsername,
+      input.googleEmail.toLowerCase(),
+      input.active ? 1 : 0,
+      nowIso,
+    ];
+    if (input.passwordHash !== undefined) {
+      sets.push('password_hash = ?');
+      vals.push(input.passwordHash);
+    }
+    if (input.mustChangePassword !== undefined) {
+      sets.push('must_change_password = ?');
+      vals.push(input.mustChangePassword ? 1 : 0);
+    }
+    vals.push(input.employeeKey);
+    runStmt(
+      db,
+      `UPDATE hr_employee_accounts SET ${sets.join(', ')} WHERE employee_key = ?`,
+      vals
+    );
+  } else {
+    runStmt(
+      db,
+      `INSERT INTO hr_employee_accounts (
+         employee_key, employee_name, emp_no, department, position_title,
+         username, password_hash, google_email, active, must_change_password,
+         last_login_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+      [
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || 'JHS',
+        input.positionTitle,
+        cleanUsername,
+        input.passwordHash || '',
+        input.googleEmail.toLowerCase(),
+        input.active ? 1 : 0,
+        input.mustChangePassword ? 1 : 0,
+        nowIso,
+        nowIso,
+      ]
+    );
+  }
+
+  commitSqliteChanges();
+  const saved = oneRow(db, 'SELECT * FROM hr_employee_accounts WHERE employee_key = ?', [
+    input.employeeKey,
+  ]);
+  if (!saved) throw new Error('Failed to load saved employee portal account.');
+  return mapPublicAccount(saved);
+}
+
+export async function updateHrEmployeePasswordSqlite(
+  employeeKey: string,
+  passwordHash: string,
+  mustChangePassword = false
+): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1', [
+    employeeKey,
+  ]);
+  if (!existing) return false;
+  runStmt(
+    db,
+    `UPDATE hr_employee_accounts
+     SET password_hash = ?, must_change_password = ?, updated_at = ?
+     WHERE employee_key = ?`,
+    [passwordHash, mustChangePassword ? 1 : 0, new Date().toISOString(), employeeKey]
+  );
+  commitSqliteChanges();
+  return true;
+}
+
+export async function touchHrEmployeeLastLoginSqlite(employeeKey: string): Promise<void> {
+  try {
+    const db = await getSqliteDbHandle();
+    runStmt(db, 'UPDATE hr_employee_accounts SET last_login_at = ? WHERE employee_key = ?', [
+      new Date().toISOString(),
+      employeeKey,
+    ]);
+    commitSqliteChanges();
+  } catch (err) {
+    console.error('Unable to update employee last login (SQLite):', err);
+  }
+}
+
+export async function deleteHrEmployeeAccountSqlite(employeeKey: string): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1', [
+    employeeKey,
+  ]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_employee_accounts WHERE employee_key = ?', [employeeKey]);
+  commitSqliteChanges();
+  return true;
+}
+
+const VALID_REQUEST_STATUSES = new Set<string>([
+  'Pending',
+  'Endorsed',
+  'Approved',
+  'Disapproved',
+  'Cancelled',
+  'Completed',
+]);
+
+const VALID_DOC_STATUSES = new Set<string>(['Pending', 'Verified', 'Needs Renewal']);
+
+export async function applySyncSnapshotToSqlite(payload: {
+  personnel: HrPersonnelRecord[];
+  documents: (Hr201Document & { fileDataUrl?: string })[];
+  leaves: HrLeaveApplication[];
+  travels: HrTravelAuthority[];
+  accounts: HrEmployeeAccount[];
+}): Promise<{
+  personnelUpserted: number;
+  documentsUpserted: number;
+  leavesUpserted: number;
+  travelsUpserted: number;
+  accountsUpserted: number;
+}> {
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+
+  let personnelUpserted = 0;
+  let documentsUpserted = 0;
+  let leavesUpserted = 0;
+  let travelsUpserted = 0;
+  let accountsUpserted = 0;
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    for (const p of payload.personnel) {
+      const key = s(p.employeeKey, 160);
+      const fullName = s(p.fullName, 180);
+      if (!key || !fullName) continue;
+      upsertPersonnelStmt(
+        db,
+        {
+          employeeKey: key,
+          empNo: s(p.empNo, 80),
+          fullName,
+          department: s(p.department, 40) || 'JHS',
+          positionTitle: s(p.positionTitle, 140),
+          plantillaItemNo: s(p.plantillaItemNo, 100),
+          employmentStatus: s(p.employmentStatus, 60) || 'Permanent',
+          salaryGrade: s(p.salaryGrade, 40),
+          stepIncrement: s(p.stepIncrement, 30) || 'Step 1',
+          dateOfOriginalAppointment: isValidIsoDate(s(p.dateOfOriginalAppointment, 20))
+            ? s(p.dateOfOriginalAppointment, 20)
+            : '',
+          dateOfLastPromotion: isValidIsoDate(s(p.dateOfLastPromotion, 20))
+            ? s(p.dateOfLastPromotion, 20)
+            : '',
+          tin: s(p.tin, 60),
+          gsisNo: s(p.gsisNo, 60),
+          philhealthNo: s(p.philhealthNo, 60),
+          pagibigNo: s(p.pagibigNo, 60),
+          prcLicenseNo: s(p.prcLicenseNo, 60),
+          prcExpiryDate: isValidIsoDate(s(p.prcExpiryDate, 20)) ? s(p.prcExpiryDate, 20) : '',
+          highestEducation: s(p.highestEducation, 160),
+          eligibility: s(p.eligibility, 160),
+          bloodType: s(p.bloodType, 20),
+          mobileNumber: s(p.mobileNumber, 40),
+          email: s(p.email, 160),
+          residentialAddress: s(p.residentialAddress, 300),
+          emergencyContactName: s(p.emergencyContactName, 140),
+          emergencyContactRelation: s(p.emergencyContactRelation, 80),
+          emergencyContactPhone: s(p.emergencyContactPhone, 40),
+          notes: s(p.notes, 1000),
+        },
+        nowIso
+      );
+      personnelUpserted += 1;
+    }
+
+    const existingDocs = allRows(
+      db,
+      'SELECT id, employee_key, category, document_title, document_number, created_at FROM hr_201_documents'
+    );
+    const existingDocByKey = new Map<string, number>();
+    for (const row of existingDocs) {
+      existingDocByKey.set(
+        buildDocumentSyncKey({
+          employeeKey: str(row['employee_key']),
+          category: str(row['category']),
+          documentTitle: str(row['document_title']),
+          documentNumber: str(row['document_number']),
+          createdAt: str(row['created_at']),
+        }),
+        Number(row['id'])
+      );
+    }
+
+    for (const d of payload.documents) {
+      const employeeKey = s(d.employeeKey, 160);
+      const employeeName = s(d.employeeName, 180);
+      const documentTitle = s(d.documentTitle, 180);
+      if (!employeeKey || !employeeName || !documentTitle) continue;
+      const rawDataUrl = typeof d.fileDataUrl === 'string' ? d.fileDataUrl.trim() : '';
+      const validFile = rawDataUrl
+        ? validate201FileDataUrl(rawDataUrl)
+        : { ok: true, mimeType: s(d.mimeType, 80), approxBytes: Number(d.fileSizeBytes) || 0 };
+      const safeDataUrl = validFile.ok ? rawDataUrl : '';
+      const status = VALID_DOC_STATUSES.has(s(d.verificationStatus, 40))
+        ? s(d.verificationStatus, 40)
+        : 'Pending';
+      const syncKey = buildDocumentSyncKey({
+        employeeKey,
+        category: s(d.category, 60),
+        documentTitle,
+        documentNumber: s(d.documentNumber, 100),
+        createdAt: s(d.createdAt, 40),
+      });
+      const existingId = existingDocByKey.get(syncKey);
+      if (existingId) {
+        if (safeDataUrl) {
+          runStmt(
+            db,
+            `UPDATE hr_201_documents
+             SET verification_status = ?, remarks = ?, file_data_url = ?, mime_type = ?, file_size_bytes = ?
+             WHERE id = ?`,
+            [
+              status,
+              s(d.remarks, 500),
+              safeDataUrl,
+              validFile.mimeType || s(d.mimeType, 80),
+              validFile.approxBytes || Number(d.fileSizeBytes) || 0,
+              existingId,
+            ]
+          );
+        } else {
+          runStmt(
+            db,
+            'UPDATE hr_201_documents SET verification_status = ?, remarks = ? WHERE id = ?',
+            [status, s(d.remarks, 500), existingId]
+          );
+        }
+      } else {
+        const createdIso =
+          d.createdAt && !Number.isNaN(Date.parse(d.createdAt))
+            ? new Date(d.createdAt).toISOString()
+            : nowIso;
+        runStmt(
+          db,
+          `INSERT INTO hr_201_documents (
+             employee_key, employee_name, category, document_title, document_number,
+             date_issued, expiry_date, file_name, mime_type, file_size_bytes,
+             file_data_url, verification_status, remarks, uploaded_by, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            employeeKey,
+            employeeName,
+            s(d.category, 60) || 'other',
+            documentTitle,
+            s(d.documentNumber, 100),
+            isValidIsoDate(s(d.dateIssued, 20)) ? s(d.dateIssued, 20) : '',
+            isValidIsoDate(s(d.expiryDate, 20)) ? s(d.expiryDate, 20) : '',
+            sanitizeUploadFileName(s(d.fileName, 140)),
+            validFile.mimeType || s(d.mimeType, 80),
+            safeDataUrl ? validFile.approxBytes : Number(d.fileSizeBytes) || 0,
+            safeDataUrl,
+            status,
+            s(d.remarks, 500),
+            s(d.uploadedBy, 100) || 'Cloud Sync',
+            createdIso,
+          ]
+        );
+        const insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+        existingDocByKey.set(syncKey, insertedId);
+      }
+      documentsUpserted += 1;
+    }
+
+    for (const l of payload.leaves) {
+      const controlNo = s(l.controlNo, 60);
+      const employeeKey = s(l.employeeKey, 160);
+      if (!controlNo || !employeeKey) continue;
+      const status = (
+        VALID_REQUEST_STATUSES.has(s(l.status, 40)) ? s(l.status, 40) : 'Pending'
+      ) as HrRequestStatus;
+      const updatedIso =
+        l.updatedAt && !Number.isNaN(Date.parse(l.updatedAt))
+          ? new Date(l.updatedAt).toISOString()
+          : nowIso;
+      const existing = oneRow(db, 'SELECT id FROM hr_leave_applications WHERE control_no = ? LIMIT 1', [
+        controlNo,
+      ]);
+      if (existing) {
+        runStmt(
+          db,
+          `UPDATE hr_leave_applications
+           SET status = ?, approver_name = ?, approver_remarks = ?, decided_at = ?, posted_to_dtr = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            status,
+            s(l.approverName, 140),
+            s(l.approverRemarks, 500),
+            s(l.decidedAt, 40),
+            l.postedToDtr ? 1 : 0,
+            updatedIso,
+            Number(existing['id']),
+          ]
+        );
+      } else {
+        const createdIso =
+          l.createdAt && !Number.isNaN(Date.parse(l.createdAt))
+            ? new Date(l.createdAt).toISOString()
+            : updatedIso;
+        runStmt(
+          db,
+          `INSERT INTO hr_leave_applications (
+             control_no, employee_key, employee_name, emp_no, department, position_title,
+             monthly_salary, leave_type_id, leave_type_label, with_pay, date_filed,
+             start_date, end_date, working_days, commutation, location_detail, reason,
+             credit_balance_at_filing, status, approver_name, approver_remarks,
+             decided_at, posted_to_dtr, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            controlNo,
+            employeeKey,
+            s(l.employeeName, 180) || employeeKey,
+            s(l.empNo, 80),
+            s(l.department, 40) || 'JHS',
+            s(l.positionTitle, 140),
+            Number(l.monthlySalary) || 0,
+            s(l.leaveTypeId, 60) || 'sl_paid',
+            s(l.leaveTypeLabel, 120) || 'Leave',
+            l.withPay ? 1 : 0,
+            isValidIsoDate(s(l.dateFiled, 20)) ? s(l.dateFiled, 20) : nowIso.slice(0, 10),
+            isValidIsoDate(s(l.startDate, 20)) ? s(l.startDate, 20) : nowIso.slice(0, 10),
+            isValidIsoDate(s(l.endDate, 20)) ? s(l.endDate, 20) : nowIso.slice(0, 10),
+            Number(l.workingDays) || 1,
+            l.commutation === 'Requested' ? 'Requested' : 'Not Requested',
+            s(l.locationDetail, 200),
+            s(l.reason, 800),
+            Number(l.creditBalanceAtFiling) || 0,
+            status,
+            s(l.approverName, 140),
+            s(l.approverRemarks, 500),
+            s(l.decidedAt, 40),
+            l.postedToDtr ? 1 : 0,
+            createdIso,
+            updatedIso,
+          ]
+        );
+      }
+      leavesUpserted += 1;
+    }
+
+    for (const t of payload.travels) {
+      const controlNo = s(t.controlNo, 60);
+      const employeeKey = s(t.employeeKey, 160);
+      if (!controlNo || !employeeKey) continue;
+      const status = (
+        VALID_REQUEST_STATUSES.has(s(t.status, 40)) ? s(t.status, 40) : 'Pending'
+      ) as HrRequestStatus;
+      const updatedIso =
+        t.updatedAt && !Number.isNaN(Date.parse(t.updatedAt))
+          ? new Date(t.updatedAt).toISOString()
+          : nowIso;
+      const existing = oneRow(db, 'SELECT id FROM hr_travel_authorities WHERE control_no = ? LIMIT 1', [
+        controlNo,
+      ]);
+      if (existing) {
+        runStmt(
+          db,
+          `UPDATE hr_travel_authorities
+           SET status = ?, approver_name = ?, approver_remarks = ?, decided_at = ?, posted_to_dtr = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            status,
+            s(t.approverName, 140),
+            s(t.approverRemarks, 500),
+            s(t.decidedAt, 40),
+            t.postedToDtr ? 1 : 0,
+            updatedIso,
+            Number(existing['id']),
+          ]
+        );
+      } else {
+        const accompanying: HrTravelAccompanyingPerson[] = Array.isArray(t.accompanyingPersonnel)
+          ? t.accompanyingPersonnel.slice(0, 50).map((p) => ({
+              employeeKey: s(p?.employeeKey, 160),
+              name: s(p?.name, 180),
+              positionTitle: s(p?.positionTitle, 140),
+            }))
+          : [];
+        const createdIso =
+          t.createdAt && !Number.isNaN(Date.parse(t.createdAt))
+            ? new Date(t.createdAt).toISOString()
+            : updatedIso;
+        runStmt(
+          db,
+          `INSERT INTO hr_travel_authorities (
+             control_no, employee_key, employee_name, emp_no, department, position_title,
+             accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
+             venue, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
+             estimated_expense, itinerary_notes, status, approver_name, approver_remarks,
+             decided_at, posted_to_dtr, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            controlNo,
+            employeeKey,
+            s(t.employeeName, 180) || employeeKey,
+            s(t.empNo, 80),
+            s(t.department, 40) || 'JHS',
+            s(t.positionTitle, 140),
+            JSON.stringify(accompanying),
+            isValidIsoDate(s(t.dateFiled, 20)) ? s(t.dateFiled, 20) : nowIso.slice(0, 10),
+            s(t.travelScope, 60) || 'Within Division',
+            s(t.travelType, 60) || 'Official Business',
+            s(t.destination, 200),
+            s(t.venue, 200),
+            s(t.purpose, 800),
+            s(t.memoReference, 140),
+            isValidIsoDate(s(t.startDate, 20)) ? s(t.startDate, 20) : nowIso.slice(0, 10),
+            isValidIsoDate(s(t.endDate, 20)) ? s(t.endDate, 20) : nowIso.slice(0, 10),
+            Number(t.estimatedDays) || 1,
+            s(t.fundSource, 80) || 'School MOOE',
+            Number(t.estimatedExpense) || 0,
+            s(t.itineraryNotes, 600),
+            status,
+            s(t.approverName, 140),
+            s(t.approverRemarks, 500),
+            s(t.decidedAt, 40),
+            t.postedToDtr ? 1 : 0,
+            createdIso,
+            updatedIso,
+          ]
+        );
+      }
+      travelsUpserted += 1;
+    }
+
+    for (const a of payload.accounts) {
+      const employeeKey = s(a.employeeKey, 160);
+      const username = s(a.username, 60).toLowerCase();
+      if (!employeeKey || !username) continue;
+      const existing = oneRow(db, 'SELECT id FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1', [
+        employeeKey,
+      ]);
+      if (existing) {
+        runStmt(
+          db,
+          `UPDATE hr_employee_accounts
+           SET employee_name = ?, emp_no = ?, department = ?, position_title = ?,
+               google_email = ?, active = ?, last_login_at = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            s(a.employeeName, 180) || employeeKey,
+            s(a.empNo, 80),
+            s(a.department, 40) || 'JHS',
+            s(a.positionTitle, 140),
+            s(a.googleEmail, 180).toLowerCase(),
+            a.active ? 1 : 0,
+            s(a.lastLoginAt, 40),
+            nowIso,
+            Number(existing['id']),
+          ]
+        );
+      } else {
+        const taken = oneRow(db, 'SELECT id FROM hr_employee_accounts WHERE lower(username) = ? LIMIT 1', [
+          username,
+        ]);
+        if (!taken) {
+          runStmt(
+            db,
+            `INSERT INTO hr_employee_accounts (
+               employee_key, employee_name, emp_no, department, position_title,
+               username, password_hash, google_email, active, must_change_password,
+               last_login_at, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+            [
+              employeeKey,
+              s(a.employeeName, 180) || employeeKey,
+              s(a.empNo, 80),
+              s(a.department, 40) || 'JHS',
+              s(a.positionTitle, 140),
+              username,
+              s(a.googleEmail, 180).toLowerCase(),
+              a.active ? 1 : 0,
+              a.mustChangePassword ? 1 : 0,
+              s(a.lastLoginAt, 40),
+              nowIso,
+              nowIso,
+            ]
+          );
+        }
+      }
+      accountsUpserted += 1;
+    }
+
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+
+  commitSqliteChanges();
+  return {
+    personnelUpserted,
+    documentsUpserted,
+    leavesUpserted,
+    travelsUpserted,
+    accountsUpserted,
+  };
+}

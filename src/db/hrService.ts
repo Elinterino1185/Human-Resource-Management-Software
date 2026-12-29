@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, or, sql } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, isCloudSqlConfigured } from './index.ts';
 import {
   hr201Documents,
   hrEmployeeAccounts,
@@ -12,6 +12,41 @@ import {
   compute201Completeness,
   formatControlNumber,
 } from '../utils/hrRules.ts';
+import {
+  bulkUpsertHrPersonnelSqlite,
+  createHr201DocumentSqlite,
+  createHrLeaveApplicationSqlite,
+  createHrTravelAuthoritySqlite,
+  deleteHr201DocumentSqlite,
+  deleteHrEmployeeAccountSqlite,
+  deleteHrLeaveApplicationSqlite,
+  deleteHrTravelAuthoritySqlite,
+  findHrPersonnelByEmailSqlite,
+  getHr201DocumentByIdSqlite,
+  getHr201DocumentFileSqlite,
+  getHrEmployeeAccountByGoogleEmailSqlite,
+  getHrEmployeeAccountByKeySqlite,
+  getHrEmployeeAccountByLoginSqlite,
+  getHrLeaveByIdSqlite,
+  getHrPersonnelByKeySqlite,
+  getHrSummarySqlite,
+  getHrTravelByIdSqlite,
+  listHr201DocumentsSqlite,
+  listHrEmployeeAccountsSqlite,
+  listHrLeaveApplicationsForEmployeeSqlite,
+  listHrLeaveApplicationsSqlite,
+  listHrPersonnelSqlite,
+  listHrTravelAuthoritiesForEmployeeSqlite,
+  listHrTravelAuthoritiesSqlite,
+  touchHrEmployeeLastLoginSqlite,
+  updateHr201DocumentStatusSqlite,
+  updateHrEmployeePasswordSqlite,
+  updateHrLeaveStatusSqlite,
+  updateHrPersonnelSelfServiceSqlite,
+  updateHrTravelStatusSqlite,
+  upsertHrEmployeeAccountSqlite,
+  upsertHrPersonnelSqlite,
+} from './hrSqliteStore.ts';
 import type {
   Hr201Document,
   HrEmployeeAccount,
@@ -140,6 +175,13 @@ function mapTravelRow(row: typeof hrTravelAuthorities.$inferSelect): HrTravelAut
 }
 
 export async function getHrSummary(): Promise<HrSummaryPayload> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrSummarySqlite();
+    } catch (err) {
+      wrapDbError('getHrSummary:sqlite', err);
+    }
+  }
   try {
     const [personnelRows, docCats, leaves, travels] = await Promise.all([
       db.select({ employeeKey: hrPersonnelRecords.employeeKey }).from(hrPersonnelRecords),
@@ -189,6 +231,13 @@ export async function getHrSummary(): Promise<HrSummaryPayload> {
 }
 
 export async function listHrPersonnel(): Promise<HrPersonnelRecord[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrPersonnelSqlite();
+    } catch (err) {
+      wrapDbError('listHrPersonnel:sqlite', err);
+    }
+  }
   try {
     const rows = await db
       .select()
@@ -206,6 +255,13 @@ export async function listHrPersonnel(): Promise<HrPersonnelRecord[]> {
 export async function upsertHrPersonnel(
   record: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>
 ): Promise<HrPersonnelRecord> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await upsertHrPersonnelSqlite(record);
+    } catch (err) {
+      wrapDbError('upsertHrPersonnel:sqlite', err);
+    }
+  }
   try {
     const now = new Date();
     const [saved] = await db
@@ -287,6 +343,13 @@ export async function bulkUpsertHrPersonnel(
   records: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>[]
 ): Promise<HrPersonnelRecord[]> {
   if (records.length === 0) return [];
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await bulkUpsertHrPersonnelSqlite(records);
+    } catch (err) {
+      wrapDbError('bulkUpsertHrPersonnel:sqlite', err);
+    }
+  }
   try {
     const savedItems: HrPersonnelRecord[] = [];
     for (const record of records) {
@@ -300,6 +363,13 @@ export async function bulkUpsertHrPersonnel(
 }
 
 export async function listHr201Documents(employeeKey?: string): Promise<Hr201Document[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHr201DocumentsSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError('listHr201Documents:sqlite', err);
+    }
+  }
   try {
     const query = db
       .select({
@@ -349,6 +419,13 @@ export async function createHr201Document(input: {
   remarks: string;
   uploadedBy: string;
 }): Promise<Hr201Document> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHr201DocumentSqlite(input);
+    } catch (err) {
+      wrapDbError('createHr201Document:sqlite', err);
+    }
+  }
   try {
     const [inserted] = await db
       .insert(hr201Documents)
@@ -380,6 +457,13 @@ export async function getHr201DocumentFile(id: number): Promise<{
   mimeType: string;
   fileDataUrl: string;
 } | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHr201DocumentFileSqlite(id);
+    } catch (err) {
+      wrapDbError('getHr201DocumentFile:sqlite', err);
+    }
+  }
   try {
     const [row] = await db
       .select({
@@ -401,6 +485,13 @@ export async function updateHr201DocumentStatus(
   verificationStatus: 'Pending' | 'Verified' | 'Needs Renewal',
   remarks?: string
 ): Promise<Hr201Document | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHr201DocumentStatusSqlite(id, verificationStatus, remarks);
+    } catch (err) {
+      wrapDbError('updateHr201DocumentStatus:sqlite', err);
+    }
+  }
   try {
     const [updated] = await db
       .update(hr201Documents)
@@ -417,6 +508,13 @@ export async function updateHr201DocumentStatus(
 }
 
 export async function deleteHr201Document(id: number): Promise<boolean> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHr201DocumentSqlite(id);
+    } catch (err) {
+      wrapDbError('deleteHr201Document:sqlite', err);
+    }
+  }
   try {
     const deleted = await db
       .delete(hr201Documents)
@@ -429,6 +527,13 @@ export async function deleteHr201Document(id: number): Promise<boolean> {
 }
 
 export async function listHrLeaveApplications(): Promise<HrLeaveApplication[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLeaveApplicationsSqlite();
+    } catch (err) {
+      wrapDbError('listHrLeaveApplications:sqlite', err);
+    }
+  }
   try {
     const rows = await db
       .select()
@@ -459,6 +564,13 @@ export async function createHrLeaveApplication(input: {
   reason: string;
   creditBalanceAtFiling: number;
 }): Promise<HrLeaveApplication> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHrLeaveApplicationSqlite(input);
+    } catch (err) {
+      wrapDbError('createHrLeaveApplication:sqlite', err);
+    }
+  }
   try {
     const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
     const updated = await db.transaction(async (tx) => {
@@ -494,6 +606,13 @@ export async function updateHrLeaveStatus(
     postedToDtr?: boolean;
   }
 ): Promise<HrLeaveApplication | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrLeaveStatusSqlite(id, params);
+    } catch (err) {
+      wrapDbError('updateHrLeaveStatus:sqlite', err);
+    }
+  }
   try {
     const now = new Date();
     const updates: Partial<typeof hrLeaveApplications.$inferInsert> = {
@@ -521,6 +640,13 @@ export async function updateHrLeaveStatus(
 }
 
 export async function deleteHrLeaveApplication(id: number): Promise<boolean> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrLeaveApplicationSqlite(id);
+    } catch (err) {
+      wrapDbError('deleteHrLeaveApplication:sqlite', err);
+    }
+  }
   try {
     const deleted = await db
       .delete(hrLeaveApplications)
@@ -533,6 +659,13 @@ export async function deleteHrLeaveApplication(id: number): Promise<boolean> {
 }
 
 export async function listHrTravelAuthorities(): Promise<HrTravelAuthority[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrTravelAuthoritiesSqlite();
+    } catch (err) {
+      wrapDbError('listHrTravelAuthorities:sqlite', err);
+    }
+  }
   try {
     const rows = await db
       .select()
@@ -565,6 +698,13 @@ export async function createHrTravelAuthority(input: {
   estimatedExpense: number;
   itineraryNotes: string;
 }): Promise<HrTravelAuthority> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHrTravelAuthoritySqlite(input);
+    } catch (err) {
+      wrapDbError('createHrTravelAuthority:sqlite', err);
+    }
+  }
   try {
     const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
     const updated = await db.transaction(async (tx) => {
@@ -600,6 +740,13 @@ export async function updateHrTravelStatus(
     postedToDtr?: boolean;
   }
 ): Promise<HrTravelAuthority | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrTravelStatusSqlite(id, params);
+    } catch (err) {
+      wrapDbError('updateHrTravelStatus:sqlite', err);
+    }
+  }
   try {
     const now = new Date();
     const updates: Partial<typeof hrTravelAuthorities.$inferInsert> = {
@@ -627,6 +774,13 @@ export async function updateHrTravelStatus(
 }
 
 export async function deleteHrTravelAuthority(id: number): Promise<boolean> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrTravelAuthoritySqlite(id);
+    } catch (err) {
+      wrapDbError('deleteHrTravelAuthority:sqlite', err);
+    }
+  }
   try {
     const deleted = await db
       .delete(hrTravelAuthorities)
@@ -660,6 +814,13 @@ function mapAccountRow(row: typeof hrEmployeeAccounts.$inferSelect): HrEmployeeA
 }
 
 export async function getHrPersonnelByKey(employeeKey: string): Promise<HrPersonnelRecord | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrPersonnelByKeySqlite(employeeKey);
+    } catch (err) {
+      wrapDbError('getHrPersonnelByKey:sqlite', err);
+    }
+  }
   try {
     const [row] = await db
       .select()
@@ -677,6 +838,13 @@ export async function getHrPersonnelByKey(employeeKey: string): Promise<HrPerson
 }
 
 export async function findHrPersonnelByEmail(email: string): Promise<HrPersonnelRecord[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await findHrPersonnelByEmailSqlite(email);
+    } catch (err) {
+      wrapDbError('findHrPersonnelByEmail:sqlite', err);
+    }
+  }
   try {
     const clean = email.trim().toLowerCase();
     if (!clean) return [];
@@ -706,6 +874,13 @@ export async function updateHrPersonnelSelfService(
     emergencyContactPhone: string;
   }>
 ): Promise<HrPersonnelRecord> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrPersonnelSelfServiceSqlite(employeeKey, fallbackMeta, updates);
+    } catch (err) {
+      wrapDbError('updateHrPersonnelSelfService:sqlite', err);
+    }
+  }
   try {
     const now = new Date();
     const existing = await getHrPersonnelByKey(employeeKey);
@@ -749,6 +924,13 @@ export async function getHr201DocumentById(id: number): Promise<{
   fileDataUrl: string;
   verificationStatus: string;
 } | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHr201DocumentByIdSqlite(id);
+    } catch (err) {
+      wrapDbError('getHr201DocumentById:sqlite', err);
+    }
+  }
   try {
     const [row] = await db
       .select({
@@ -771,6 +953,13 @@ export async function getHr201DocumentById(id: number): Promise<{
 export async function listHrLeaveApplicationsForEmployee(
   employeeKey: string
 ): Promise<HrLeaveApplication[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLeaveApplicationsForEmployeeSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError('listHrLeaveApplicationsForEmployee:sqlite', err);
+    }
+  }
   try {
     const rows = await db
       .select()
@@ -784,6 +973,13 @@ export async function listHrLeaveApplicationsForEmployee(
 }
 
 export async function getHrLeaveById(id: number): Promise<HrLeaveApplication | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrLeaveByIdSqlite(id);
+    } catch (err) {
+      wrapDbError('getHrLeaveById:sqlite', err);
+    }
+  }
   try {
     const [row] = await db
       .select()
@@ -799,6 +995,13 @@ export async function getHrLeaveById(id: number): Promise<HrLeaveApplication | n
 export async function listHrTravelAuthoritiesForEmployee(
   employeeKey: string
 ): Promise<HrTravelAuthority[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrTravelAuthoritiesForEmployeeSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError('listHrTravelAuthoritiesForEmployee:sqlite', err);
+    }
+  }
   try {
     const rows = await db
       .select()
@@ -812,6 +1015,13 @@ export async function listHrTravelAuthoritiesForEmployee(
 }
 
 export async function getHrTravelById(id: number): Promise<HrTravelAuthority | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrTravelByIdSqlite(id);
+    } catch (err) {
+      wrapDbError('getHrTravelById:sqlite', err);
+    }
+  }
   try {
     const [row] = await db
       .select()
@@ -825,6 +1035,13 @@ export async function getHrTravelById(id: number): Promise<HrTravelAuthority | n
 }
 
 export async function listHrEmployeeAccounts(): Promise<HrEmployeeAccount[]> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrEmployeeAccountsSqlite();
+    } catch (err) {
+      wrapDbError('listHrEmployeeAccounts:sqlite', err);
+    }
+  }
   try {
     const rows = await db
       .select()
@@ -839,6 +1056,13 @@ export async function listHrEmployeeAccounts(): Promise<HrEmployeeAccount[]> {
 export async function getHrEmployeeAccountByKey(
   employeeKey: string
 ): Promise<(typeof hrEmployeeAccounts.$inferSelect) | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrEmployeeAccountByKeySqlite(employeeKey);
+    } catch (err) {
+      wrapDbError('getHrEmployeeAccountByKey:sqlite', err);
+    }
+  }
   try {
     const [row] = await db
       .select()
@@ -854,6 +1078,13 @@ export async function getHrEmployeeAccountByKey(
 export async function getHrEmployeeAccountByLogin(
   identifier: string
 ): Promise<(typeof hrEmployeeAccounts.$inferSelect) | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrEmployeeAccountByLoginSqlite(identifier);
+    } catch (err) {
+      wrapDbError('getHrEmployeeAccountByLogin:sqlite', err);
+    }
+  }
   try {
     const clean = identifier.trim().toLowerCase();
     if (!clean) return null;
@@ -879,6 +1110,13 @@ export async function getHrEmployeeAccountByLogin(
 export async function getHrEmployeeAccountByGoogleEmail(
   email: string
 ): Promise<(typeof hrEmployeeAccounts.$inferSelect) | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrEmployeeAccountByGoogleEmailSqlite(email);
+    } catch (err) {
+      wrapDbError('getHrEmployeeAccountByGoogleEmail:sqlite', err);
+    }
+  }
   try {
     const clean = email.trim().toLowerCase();
     if (!clean) return null;
@@ -910,6 +1148,16 @@ export async function upsertHrEmployeeAccount(input: {
   active: boolean;
   mustChangePassword?: boolean;
 }): Promise<HrEmployeeAccount> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await upsertHrEmployeeAccountSqlite(input);
+    } catch (err) {
+      if (err instanceof Error && /already assigned/i.test(err.message)) {
+        throw err;
+      }
+      wrapDbError('upsertHrEmployeeAccount:sqlite', err);
+    }
+  }
   try {
     const now = new Date();
     const existing = await getHrEmployeeAccountByKey(input.employeeKey);
@@ -967,6 +1215,13 @@ export async function updateHrEmployeePassword(
   passwordHash: string,
   mustChangePassword = false
 ): Promise<boolean> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrEmployeePasswordSqlite(employeeKey, passwordHash, mustChangePassword);
+    } catch (err) {
+      wrapDbError('updateHrEmployeePassword:sqlite', err);
+    }
+  }
   try {
     const updated = await db
       .update(hrEmployeeAccounts)
@@ -984,6 +1239,10 @@ export async function updateHrEmployeePassword(
 }
 
 export async function touchHrEmployeeLastLogin(employeeKey: string): Promise<void> {
+  if (!isCloudSqlConfigured()) {
+    await touchHrEmployeeLastLoginSqlite(employeeKey);
+    return;
+  }
   try {
     await db
       .update(hrEmployeeAccounts)
@@ -995,6 +1254,13 @@ export async function touchHrEmployeeLastLogin(employeeKey: string): Promise<voi
 }
 
 export async function deleteHrEmployeeAccount(employeeKey: string): Promise<boolean> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrEmployeeAccountSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError('deleteHrEmployeeAccount:sqlite', err);
+    }
+  }
   try {
     const deleted = await db
       .delete(hrEmployeeAccounts)

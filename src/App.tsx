@@ -424,7 +424,7 @@ export default function App() {
       setHrAccounts(accounts);
     } catch (err) {
       setHrError(
-        err instanceof Error ? err.message : 'Unable to load HR Portal data from Cloud SQL.'
+        err instanceof Error ? err.message : 'Unable to load HR Portal data from database.'
       );
     } finally {
       setHrLoading(false);
@@ -1347,7 +1347,7 @@ export default function App() {
       setActiveWorksheetEmployeeId(alignedEmployees[0]?.id || '');
 
       let hrSyncDetail = '';
-      if (effectiveOnline && browserOnline && hrPayload.length > 0) {
+      if (hrPayload.length > 0) {
         try {
           const synced = await saveHrPersonnelBulk(hrPayload);
           setHrPersonnel((prev) => {
@@ -1365,11 +1365,8 @@ export default function App() {
               : `Synced ${synced.count} HR personnel record${synced.count === 1 ? '' : 's'} to Personnel & 201 Files.`;
         } catch {
           hrSyncDetail =
-            'DataSet roster loaded; HR profile sync to Cloud SQL will be available once connected (use Sync Roster in Personnel & 201).';
+            'DataSet roster loaded; click Sync Roster in Personnel & 201 if HR records need re-syncing.';
         }
-      } else if (hrPayload.length > 0) {
-        hrSyncDetail =
-          'Offline Mode active — roster loaded locally. Click Sync Roster in Personnel & 201 when back online.';
       }
 
       const msg = `Loaded ${alignedEmployees.length} employees from "${result.sheetFound}" (rows ${result.startRowUsed}–${result.endRowUsed})`;
@@ -2656,8 +2653,8 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden print:overflow-visible">
-        <header className="no-print flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--app-border)] bg-[var(--app-topbar)] px-4 backdrop-blur-md sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="no-print flex h-14 shrink-0 items-center justify-between gap-2.5 border-b border-[var(--app-border)] bg-[var(--app-topbar)] px-4 backdrop-blur-md sm:px-5 lg:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -2667,10 +2664,10 @@ export default function App() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex min-w-0 items-center gap-2 text-sm whitespace-nowrap">
-              <span className="hidden text-[var(--app-ink-muted)] sm:inline">
+              <span className="hidden text-[var(--app-ink-muted)] 2xl:inline">
                 {currentGroup.title}
               </span>
-              <span className="hidden text-[var(--app-ink-muted)] opacity-50 sm:inline">
+              <span className="hidden text-[var(--app-ink-muted)] opacity-50 2xl:inline">
                 /
               </span>
               <h1 className="truncate font-semibold text-[var(--app-ink)]">
@@ -2679,7 +2676,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-1 justify-center px-1 min-w-0">
+          <div className="flex shrink-0 items-center">
             <button
               type="button"
               onClick={() => {
@@ -2701,7 +2698,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="hidden font-mono text-xs font-medium text-[var(--app-ink-muted)] tabular-nums md:inline">
               {MONTH_NAMES[month - 1]} {year}
             </span>
@@ -2987,6 +2984,19 @@ export default function App() {
                 }}
                 onRetry={() => void loadHrPortalData()}
                 onOpenSync={() => setHrSyncOpen(true)}
+                onImportDataSet={() => {
+                  dataSetStayOnHrRef.current = false;
+                  dataSetInputRef.current?.click();
+                }}
+                onDownloadDataSetTemplate={() => {
+                  void exportDataSetTemplateExcel()
+                    .then(() => {
+                      showToast('Downloaded updated Employees DataSet Template.xlsx (includes HR/201 columns AM–BG)');
+                    })
+                    .catch(() => {
+                      showToast('Unable to generate the DataSet template right now.');
+                    });
+                }}
               />
             )}
 

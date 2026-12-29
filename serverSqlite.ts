@@ -58,6 +58,140 @@ function ensureSchema(db: Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_report_history_period
       ON report_history(year DESC, month DESC, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_personnel_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_key TEXT NOT NULL UNIQUE,
+      emp_no TEXT NOT NULL DEFAULT '',
+      full_name TEXT NOT NULL,
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      plantilla_item_no TEXT NOT NULL DEFAULT '',
+      employment_status TEXT NOT NULL DEFAULT 'Permanent',
+      salary_grade TEXT NOT NULL DEFAULT '',
+      step_increment TEXT NOT NULL DEFAULT 'Step 1',
+      date_of_original_appointment TEXT NOT NULL DEFAULT '',
+      date_of_last_promotion TEXT NOT NULL DEFAULT '',
+      tin TEXT NOT NULL DEFAULT '',
+      gsis_no TEXT NOT NULL DEFAULT '',
+      philhealth_no TEXT NOT NULL DEFAULT '',
+      pagibig_no TEXT NOT NULL DEFAULT '',
+      prc_license_no TEXT NOT NULL DEFAULT '',
+      prc_expiry_date TEXT NOT NULL DEFAULT '',
+      highest_education TEXT NOT NULL DEFAULT '',
+      eligibility TEXT NOT NULL DEFAULT '',
+      blood_type TEXT NOT NULL DEFAULT '',
+      mobile_number TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      residential_address TEXT NOT NULL DEFAULT '',
+      emergency_contact_name TEXT NOT NULL DEFAULT '',
+      emergency_contact_relation TEXT NOT NULL DEFAULT '',
+      emergency_contact_phone TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_201_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      document_title TEXT NOT NULL,
+      document_number TEXT NOT NULL DEFAULT '',
+      date_issued TEXT NOT NULL DEFAULT '',
+      expiry_date TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT '',
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      file_data_url TEXT NOT NULL DEFAULT '',
+      verification_status TEXT NOT NULL DEFAULT 'Pending',
+      remarks TEXT NOT NULL DEFAULT '',
+      uploaded_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_201_docs_emp
+      ON hr_201_documents(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_leave_applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      monthly_salary REAL NOT NULL DEFAULT 0,
+      leave_type_id TEXT NOT NULL,
+      leave_type_label TEXT NOT NULL,
+      with_pay INTEGER NOT NULL DEFAULT 1,
+      date_filed TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      working_days REAL NOT NULL DEFAULT 1,
+      commutation TEXT NOT NULL DEFAULT 'Not Requested',
+      location_detail TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      credit_balance_at_filing REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Pending',
+      approver_name TEXT NOT NULL DEFAULT '',
+      approver_remarks TEXT NOT NULL DEFAULT '',
+      decided_at TEXT NOT NULL DEFAULT '',
+      posted_to_dtr INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_leaves_emp
+      ON hr_leave_applications(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_travel_authorities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      accompanying_personnel_json TEXT NOT NULL DEFAULT '[]',
+      date_filed TEXT NOT NULL,
+      travel_scope TEXT NOT NULL DEFAULT 'Within Division',
+      travel_type TEXT NOT NULL DEFAULT 'Official Business',
+      destination TEXT NOT NULL,
+      venue TEXT NOT NULL DEFAULT '',
+      purpose TEXT NOT NULL,
+      memo_reference TEXT NOT NULL DEFAULT '',
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      estimated_days REAL NOT NULL DEFAULT 1,
+      fund_source TEXT NOT NULL DEFAULT 'School MOOE',
+      estimated_expense REAL NOT NULL DEFAULT 0,
+      itinerary_notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending',
+      approver_name TEXT NOT NULL DEFAULT '',
+      approver_remarks TEXT NOT NULL DEFAULT '',
+      decided_at TEXT NOT NULL DEFAULT '',
+      posted_to_dtr INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_travels_emp
+      ON hr_travel_authorities(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_employee_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_key TEXT NOT NULL UNIQUE,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL DEFAULT '',
+      google_email TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
+      last_login_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 }
 
@@ -122,6 +256,16 @@ async function getDb(): Promise<Database> {
     throw new Error('Failed to open SQLite database.');
   }
   return dbInstance;
+}
+
+export async function getSqliteDbHandle(): Promise<Database> {
+  const db = await getDb();
+  ensureSchema(db);
+  return db;
+}
+
+export function commitSqliteChanges(): void {
+  persistDbAtomic();
 }
 
 function queryScalarInt(db: Database, sql: string): number {

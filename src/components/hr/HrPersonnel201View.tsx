@@ -598,7 +598,7 @@ export function HrPersonnel201View({
             Personnel &amp; 201 Files
           </h2>
           <p className="mt-1 text-sm text-[var(--app-ink-secondary)]">
-            Keep complete PDS/plantilla records, government ID numbers, and verified Employee 201 File documents in Cloud SQL — or import them in bulk from your DataSet Excel.
+            Keep complete PDS/plantilla records, government ID numbers, and verified Employee 201 File documents — or import them in bulk from your DataSet Excel.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">

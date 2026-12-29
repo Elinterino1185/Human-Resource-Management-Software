@@ -9,7 +9,7 @@
   "asarUnpack": [
     "node_modules/sql.js/**"
   ],
-  "compression": "maximum",
+  "compression": "normal",
   "files": [
     {
       "from": "build",

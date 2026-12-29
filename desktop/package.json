@@ -1,0 +1,25 @@
+{
+  "name": "payroll-reports-generator-desktop",
+  "version": "1.0.2",
+  "private": true,
+  "description": "Standalone Windows desktop installer for Payroll Reports Generator (DTR, Form 7, MPWRS & Transmittal)",
+  "author": "Sir El Interino",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "npm --prefix .. run build && node build-desktop.mjs && electron-builder --win nsis --config electron-builder.json --publish never"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "dotenv": "^17.2.3",
+    "drizzle-orm": "^0.45.4",
+    "electron-updater": "^6.8.11",
+    "express": "^4.21.2",
+    "pg": "^8.23.1",
+    "sql.js": "^1.17.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
+  }
+}

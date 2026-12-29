@@ -1,0 +1,504 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isValidSerialId(id) {
+      return id is string
+        && id.size() == 18
+        && id.matches('^PRG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$');
+    }
+    function isValidAdminId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidQueryId(id) {
+      return id is string
+        && id.size() >= 8
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidTrackingKey(key) {
+      return key is string
+        && key.size() >= 32
+        && key.size() <= 64
+        && key.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidReleaseId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidSchoolName(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 150;
+    }
+    function isValidSchoolId(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 30
+        && val.matches('^[A-Za-z0-9\\-]+$');
+    }
+    function isSafeOptionalUrl(val) {
+      return val is string
+        && val.size() <= 300
+        && (val == '' || val.matches('^https?://[^\\s]+$'));
+    }
+    function isSafeOptionalScreenshot(val) {
+      return val is string
+        && val.size() <= 350000
+        && (val == '' || val.matches('^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$'));
+    }
+    function isValidOptionalMachineFingerprint(val) {
+      return val is string
+        && val.size() <= 64
+        && (val == '' || val.matches('^[a-f0-9]{64}$'));
+    }
+    function isValidOptionalActivationToken(val) {
+      return val is string
+        && val.size() <= 64
+        && (val == '' || val.matches('^[A-Za-z0-9]{32,64}$'));
+    }
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'lino.interino3rd@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidSerialKey(data) {
+      return data.keys().hasAll([
+          'code',
+          'status',
+          'note',
+          'usedMachine',
+          'activationCount',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'schoolName',
+          'schoolId',
+          'status',
+          'note',
+          'usedMachine',
+          'activationCount',
+          'createdBy',
+          'createdAt',
+          'updatedAt',
+          'usedAt',
+          'machineFingerprint',
+          'activationToken'
+        ])
+        && data.code is string
+        && data.code.size() == 18
+        && data.code.matches('^PRG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$')
+        && (!('schoolName' in data) || isValidSchoolName(data.schoolName))
+        && (!('schoolId' in data) || isValidSchoolId(data.schoolId))
+        && data.status is string
+        && data.status in ['available', 'used', 'revoked']
+        && data.note is string
+        && data.note.size() <= 120
+        && data.usedMachine is string
+        && data.usedMachine.size() <= 80
+        && data.activationCount is int
+        && data.activationCount >= 0
+        && data.activationCount <= 10000
+        && data.createdBy is string
+        && data.createdBy.size() >= 1
+        && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('usedAt' in data) || data.usedAt == null || data.usedAt is timestamp)
+        && (!('machineFingerprint' in data) || isValidOptionalMachineFingerprint(data.machineFingerprint))
+        && (!('activationToken' in data) || isValidOptionalActivationToken(data.activationToken));
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['role', 'createdAt'])
+        && data.keys().hasOnly(['role', 'createdAt'])
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupportQuery(data) {
+      return data.keys().hasAll([
+          'queryId',
+          'trackingKey',
+          'category',
+          'subject',
+          'message',
+          'senderName',
+          'senderEmail',
+          'schoolName',
+          'appVersion',
+          'status',
+          'ownerReply',
+          'repliedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'queryId',
+          'trackingKey',
+          'category',
+          'subject',
+          'message',
+          'senderName',
+          'senderEmail',
+          'schoolName',
+          'appVersion',
+          'status',
+          'ownerReply',
+          'repliedBy',
+          'createdAt',
+          'updatedAt',
+          'repliedAt',
+          'screenshotDataUrl',
+          'screenshotName'
+        ])
+        && isValidQueryId(data.queryId)
+        && isValidTrackingKey(data.trackingKey)
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 80
+        && data.subject is string
+        && data.subject.size() <= 150
+        && data.message is string
+        && data.message.size() >= 1
+        && data.message.size() <= 3000
+        && data.senderName is string
+        && data.senderName.size() <= 120
+        && data.senderEmail is string
+        && data.senderEmail.size() <= 254
+        && data.schoolName is string
+        && data.schoolName.size() <= 150
+        && data.appVersion is string
+        && data.appVersion.size() <= 32
+        && data.status is string
+        && data.status in ['open', 'replied', 'closed']
+        && data.ownerReply is string
+        && data.ownerReply.size() <= 3000
+        && data.repliedBy is string
+        && data.repliedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('repliedAt' in data) || data.repliedAt == null || data.repliedAt is timestamp)
+        && (!('screenshotDataUrl' in data) || isSafeOptionalScreenshot(data.screenshotDataUrl))
+        && (!('screenshotName' in data) || (data.screenshotName is string && data.screenshotName.size() <= 120));
+    }
+
+    function isValidQueryReply(data) {
+      return data.keys().hasAll([
+          'trackingKey',
+          'category',
+          'subject',
+          'status',
+          'ownerReply',
+          'repliedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trackingKey',
+          'category',
+          'subject',
+          'status',
+          'ownerReply',
+          'repliedBy',
+          'repliedAt',
+          'updatedAt'
+        ])
+        && isValidTrackingKey(data.trackingKey)
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 80
+        && data.subject is string
+        && data.subject.size() <= 150
+        && data.status is string
+        && data.status in ['open', 'replied', 'closed']
+        && data.ownerReply is string
+        && data.ownerReply.size() <= 3000
+        && data.repliedBy is string
+        && data.repliedBy.size() <= 128
+        && data.updatedAt is timestamp
+        && (!('repliedAt' in data) || data.repliedAt == null || data.repliedAt is timestamp);
+    }
+
+    function isValidHighlightItem(list, idx) {
+      return list.size() <= idx || (list[idx] is string && list[idx].size() <= 200);
+    }
+
+    function isValidReleaseNote(data) {
+      return data.keys().hasAll([
+          'id',
+          'version',
+          'title',
+          'summary',
+          'highlights',
+          'updateUrl',
+          'active',
+          'publishedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'version',
+          'title',
+          'summary',
+          'highlights',
+          'updateUrl',
+          'active',
+          'publishedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidReleaseId(data.id)
+        && data.version is string
+        && data.version.size() >= 1
+        && data.version.size() <= 32
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 600
+        && data.highlights is list
+        && data.highlights.size() <= 12
+        && isValidHighlightItem(data.highlights, 0)
+        && isValidHighlightItem(data.highlights, 1)
+        && isValidHighlightItem(data.highlights, 2)
+        && isValidHighlightItem(data.highlights, 3)
+        && isValidHighlightItem(data.highlights, 4)
+        && isValidHighlightItem(data.highlights, 5)
+        && isValidHighlightItem(data.highlights, 6)
+        && isValidHighlightItem(data.highlights, 7)
+        && isValidHighlightItem(data.highlights, 8)
+        && isValidHighlightItem(data.highlights, 9)
+        && isValidHighlightItem(data.highlights, 10)
+        && isValidHighlightItem(data.highlights, 11)
+        && isSafeOptionalUrl(data.updateUrl)
+        && data.active is bool
+        && data.publishedBy is string
+        && data.publishedBy.size() >= 1
+        && data.publishedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isOneTimeInstallerActivation(serialId) {
+      return existing().status == 'available'
+        && incoming().status == 'used'
+        && ('schoolName' in existing())
+        && isValidSchoolName(existing().schoolName)
+        && ('schoolId' in existing())
+        && isValidSchoolId(existing().schoolId)
+        && (!('machineFingerprint' in existing()) || existing().machineFingerprint == '')
+        && (!('activationToken' in existing()) || existing().activationToken == '')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'usedMachine',
+          'machineFingerprint',
+          'activationToken',
+          'activationCount',
+          'usedAt',
+          'updatedAt'
+        ])
+        && incoming().code == serialId
+        && incoming().code == existing().code
+        && incoming().schoolName == existing().schoolName
+        && incoming().schoolId == existing().schoolId
+        && incoming().note == existing().note
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().activationCount == existing().activationCount + 1
+        && incoming().usedMachine.size() >= 1
+        && incoming().machineFingerprint is string
+        && incoming().machineFingerprint.matches('^[a-f0-9]{64}$')
+        && incoming().activationToken is string
+        && incoming().activationToken.matches('^[A-Za-z0-9]{32,64}$')
+        && incoming().usedAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    // Collection: /serial_keys/{serialId}
+    match /serial_keys/{serialId} {
+      allow get: if isValidSerialId(serialId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidSerialId(serialId)
+        && isValidSerialKey(incoming())
+        && ('schoolName' in incoming())
+        && isValidSchoolName(incoming().schoolName)
+        && ('schoolId' in incoming())
+        && isValidSchoolId(incoming().schoolId)
+        && incoming().code == serialId
+        && incoming().status == 'available'
+        && incoming().activationCount == 0
+        && incoming().usedMachine == ''
+        && (!('machineFingerprint' in incoming()) || incoming().machineFingerprint == '')
+        && (!('activationToken' in incoming()) || incoming().activationToken == '')
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('usedAt' in incoming()) || incoming().usedAt == null);
+
+      allow update: if isValidSerialId(serialId)
+        && isValidSerialKey(incoming())
+        && (
+          (
+            isAdmin()
+            && incoming().code == existing().code
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'schoolName',
+              'schoolId',
+              'status',
+              'note',
+              'usedMachine',
+              'machineFingerprint',
+              'activationToken',
+              'updatedAt'
+            ])
+          )
+          || isOneTimeInstallerActivation(serialId)
+        );
+
+      allow delete: if isAdmin() && isValidSerialId(serialId);
+    }
+
+    // Collection: /admins/{adminId}
+    match /admins/{adminId} {
+      allow get: if isAdmin() && isValidAdminId(adminId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidAdminId(adminId)
+        && isValidAdminRecord(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidAdminId(adminId);
+    }
+
+    // Collection: /support_queries/{queryId} (contains sender PII — admin read/list/update/delete only)
+    match /support_queries/{queryId} {
+      allow get: if isAdmin() && isValidQueryId(queryId);
+      allow list: if isAdmin();
+
+      allow create: if isValidQueryId(queryId)
+        && isValidSupportQuery(incoming())
+        && incoming().queryId == queryId
+        && incoming().status == 'open'
+        && incoming().ownerReply == ''
+        && incoming().repliedBy == ''
+        && (!('repliedAt' in incoming()) || incoming().repliedAt == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidQueryId(queryId)
+        && isValidSupportQuery(incoming())
+        && incoming().queryId == existing().queryId
+        && incoming().trackingKey == existing().trackingKey
+        && incoming().createdAt == existing().createdAt
+        && (incoming().repliedBy == '' || incoming().repliedBy == request.auth.uid)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'ownerReply',
+          'repliedBy',
+          'repliedAt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidQueryId(queryId);
+    }
+
+    // Collection: /query_replies/{trackingKey} (PII-free reply capability doc — exact get only, no list)
+    match /query_replies/{trackingKey} {
+      allow get: if isValidTrackingKey(trackingKey);
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && isValidTrackingKey(trackingKey)
+        && isValidQueryReply(incoming())
+        && incoming().trackingKey == trackingKey
+        && (incoming().repliedBy == '' || incoming().repliedBy == request.auth.uid)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidTrackingKey(trackingKey)
+        && isValidQueryReply(incoming())
+        && incoming().trackingKey == existing().trackingKey
+        && (incoming().repliedBy == '' || incoming().repliedBy == request.auth.uid)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category',
+          'subject',
+          'status',
+          'ownerReply',
+          'repliedBy',
+          'repliedAt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidTrackingKey(trackingKey);
+    }
+
+    // Collection: /release_notes/{releaseId} (active notes readable online; drafts/writes admin-only)
+    match /release_notes/{releaseId} {
+      allow get: if isValidReleaseId(releaseId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidReleaseId(releaseId)
+        && isValidReleaseNote(incoming())
+        && incoming().id == releaseId
+        && incoming().publishedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidReleaseId(releaseId)
+        && isValidReleaseNote(incoming())
+        && incoming().id == existing().id
+        && incoming().publishedBy == existing().publishedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'version',
+          'title',
+          'summary',
+          'highlights',
+          'updateUrl',
+          'active',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidReleaseId(releaseId);
+    }
+  }
+}

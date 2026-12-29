@@ -1,0 +1,992 @@
+import { randomUUID } from 'node:crypto';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { db } from './index.ts';
+import {
+  hr201Documents,
+  hrEmployeeAccounts,
+  hrLeaveApplications,
+  hrPersonnelRecords,
+  hrTravelAuthorities,
+} from './schema.ts';
+import {
+  compute201Completeness,
+  formatControlNumber,
+} from '../utils/hrRules.ts';
+import type {
+  Hr201Document,
+  HrEmployeeAccount,
+  HrLeaveApplication,
+  HrPersonnelRecord,
+  HrRequestStatus,
+  HrSummaryPayload,
+  HrTravelAccompanyingPerson,
+  HrTravelAuthority,
+  HrTravelFundSource,
+  HrTravelScope,
+  HrTravelType,
+} from '../types/hr.ts';
+
+function wrapDbError(context: string, error: unknown): never {
+  console.error(`HR database error (${context}):`, error);
+  throw new Error('Database operation failed. Please try again later.', { cause: error });
+}
+
+function mapDocRow(row: {
+  id: number;
+  employeeKey: string;
+  employeeName: string;
+  category: string;
+  documentTitle: string;
+  documentNumber: string;
+  dateIssued: string;
+  expiryDate: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  hasFile?: boolean;
+  fileDataUrl?: string;
+  verificationStatus: string;
+  remarks: string;
+  uploadedBy: string;
+  createdAt: Date;
+}): Hr201Document {
+  return {
+    id: row.id,
+    employeeKey: row.employeeKey,
+    employeeName: row.employeeName,
+    category: row.category as Hr201Document['category'],
+    documentTitle: row.documentTitle,
+    documentNumber: row.documentNumber,
+    dateIssued: row.dateIssued,
+    expiryDate: row.expiryDate,
+    fileName: row.fileName,
+    mimeType: row.mimeType,
+    fileSizeBytes: row.fileSizeBytes,
+    hasFile: typeof row.hasFile === 'boolean' ? row.hasFile : Boolean(row.fileDataUrl && row.fileDataUrl.length > 0),
+    verificationStatus: (['Pending', 'Verified', 'Needs Renewal'].includes(row.verificationStatus)
+      ? row.verificationStatus
+      : 'Pending') as Hr201Document['verificationStatus'],
+    remarks: row.remarks,
+    uploadedBy: row.uploadedBy,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : new Date().toISOString(),
+  };
+}
+
+function mapLeaveRow(row: typeof hrLeaveApplications.$inferSelect): HrLeaveApplication {
+  return {
+    id: row.id,
+    controlNo: row.controlNo,
+    employeeKey: row.employeeKey,
+    employeeName: row.employeeName,
+    empNo: row.empNo,
+    department: row.department,
+    positionTitle: row.positionTitle,
+    monthlySalary: row.monthlySalary,
+    leaveTypeId: row.leaveTypeId,
+    leaveTypeLabel: row.leaveTypeLabel,
+    withPay: row.withPay,
+    dateFiled: row.dateFiled,
+    startDate: row.startDate,
+    endDate: row.endDate,
+    workingDays: row.workingDays,
+    commutation: row.commutation === 'Requested' ? 'Requested' : 'Not Requested',
+    locationDetail: row.locationDetail,
+    reason: row.reason,
+    creditBalanceAtFiling: row.creditBalanceAtFiling,
+    status: row.status as HrRequestStatus,
+    approverName: row.approverName,
+    approverRemarks: row.approverRemarks,
+    decidedAt: row.decidedAt,
+    postedToDtr: row.postedToDtr,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : new Date().toISOString(),
+    updatedAt: row.updatedAt ? row.updatedAt.toISOString() : new Date().toISOString(),
+  };
+}
+
+function mapTravelRow(row: typeof hrTravelAuthorities.$inferSelect): HrTravelAuthority {
+  const accompanying = Array.isArray(row.accompanyingPersonnel)
+    ? (row.accompanyingPersonnel as HrTravelAccompanyingPerson[])
+    : [];
+  return {
+    id: row.id,
+    controlNo: row.controlNo,
+    employeeKey: row.employeeKey,
+    employeeName: row.employeeName,
+    empNo: row.empNo,
+    department: row.department,
+    positionTitle: row.positionTitle,
+    accompanyingPersonnel: accompanying,
+    dateFiled: row.dateFiled,
+    travelScope: row.travelScope as HrTravelScope,
+    travelType: row.travelType as HrTravelType,
+    destination: row.destination,
+    venue: row.venue,
+    purpose: row.purpose,
+    memoReference: row.memoReference,
+    startDate: row.startDate,
+    endDate: row.endDate,
+    estimatedDays: row.estimatedDays,
+    fundSource: row.fundSource as HrTravelFundSource,
+    estimatedExpense: row.estimatedExpense,
+    itineraryNotes: row.itineraryNotes,
+    status: row.status as HrRequestStatus,
+    approverName: row.approverName,
+    approverRemarks: row.approverRemarks,
+    decidedAt: row.decidedAt,
+    postedToDtr: row.postedToDtr,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : new Date().toISOString(),
+    updatedAt: row.updatedAt ? row.updatedAt.toISOString() : new Date().toISOString(),
+  };
+}
+
+export async function getHrSummary(): Promise<HrSummaryPayload> {
+  try {
+    const [personnelRows, docCats, leaves, travels] = await Promise.all([
+      db.select({ employeeKey: hrPersonnelRecords.employeeKey }).from(hrPersonnelRecords),
+      db
+        .select({
+          employeeKey: hr201Documents.employeeKey,
+          category: hr201Documents.category,
+          verificationStatus: hr201Documents.verificationStatus,
+        })
+        .from(hr201Documents),
+      db.select({ status: hrLeaveApplications.status }).from(hrLeaveApplications),
+      db.select({ status: hrTravelAuthorities.status }).from(hrTravelAuthorities),
+    ]);
+
+    const docsByEmp = new Map<string, { category: Hr201Document['category'] }[]>();
+    let verifiedDocuments = 0;
+    for (const d of docCats) {
+      if (d.verificationStatus === 'Verified') verifiedDocuments += 1;
+      const list = docsByEmp.get(d.employeeKey) || [];
+      list.push({ category: d.category as Hr201Document['category'] });
+      docsByEmp.set(d.employeeKey, list);
+    }
+
+    const allKeys = new Set<string>([
+      ...personnelRows.map((p) => p.employeeKey),
+      ...docsByEmp.keys(),
+    ]);
+    let complete201Count = 0;
+    for (const key of allKeys) {
+      const comp = compute201Completeness(docsByEmp.get(key) || []);
+      if (comp.percentage === 100) complete201Count += 1;
+    }
+
+    return {
+      personnelCount: personnelRows.length,
+      complete201Count,
+      totalDocuments: docCats.length,
+      verifiedDocuments,
+      pendingLeaves: leaves.filter((l) => l.status === 'Pending' || l.status === 'Endorsed').length,
+      approvedLeaves: leaves.filter((l) => l.status === 'Approved').length,
+      pendingTravels: travels.filter((t) => t.status === 'Pending' || t.status === 'Endorsed').length,
+      approvedTravels: travels.filter((t) => t.status === 'Approved' || t.status === 'Completed').length,
+    };
+  } catch (err) {
+    wrapDbError('getHrSummary', err);
+  }
+}
+
+export async function listHrPersonnel(): Promise<HrPersonnelRecord[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(hrPersonnelRecords)
+      .orderBy(hrPersonnelRecords.fullName);
+    return rows.map((r) => ({
+      ...r,
+      updatedAt: r.updatedAt ? r.updatedAt.toISOString() : undefined,
+    }));
+  } catch (err) {
+    wrapDbError('listHrPersonnel', err);
+  }
+}
+
+export async function upsertHrPersonnel(
+  record: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>
+): Promise<HrPersonnelRecord> {
+  try {
+    const now = new Date();
+    const [saved] = await db
+      .insert(hrPersonnelRecords)
+      .values({
+        employeeKey: record.employeeKey,
+        empNo: record.empNo,
+        fullName: record.fullName,
+        department: record.department,
+        positionTitle: record.positionTitle,
+        plantillaItemNo: record.plantillaItemNo,
+        employmentStatus: record.employmentStatus,
+        salaryGrade: record.salaryGrade,
+        stepIncrement: record.stepIncrement,
+        dateOfOriginalAppointment: record.dateOfOriginalAppointment,
+        dateOfLastPromotion: record.dateOfLastPromotion,
+        tin: record.tin,
+        gsisNo: record.gsisNo,
+        philhealthNo: record.philhealthNo,
+        pagibigNo: record.pagibigNo,
+        prcLicenseNo: record.prcLicenseNo,
+        prcExpiryDate: record.prcExpiryDate,
+        highestEducation: record.highestEducation,
+        eligibility: record.eligibility,
+        bloodType: record.bloodType,
+        mobileNumber: record.mobileNumber,
+        email: record.email,
+        residentialAddress: record.residentialAddress,
+        emergencyContactName: record.emergencyContactName,
+        emergencyContactRelation: record.emergencyContactRelation,
+        emergencyContactPhone: record.emergencyContactPhone,
+        notes: record.notes,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: hrPersonnelRecords.employeeKey,
+        set: {
+          empNo: record.empNo,
+          fullName: record.fullName,
+          department: record.department,
+          positionTitle: record.positionTitle,
+          plantillaItemNo: record.plantillaItemNo,
+          employmentStatus: record.employmentStatus,
+          salaryGrade: record.salaryGrade,
+          stepIncrement: record.stepIncrement,
+          dateOfOriginalAppointment: record.dateOfOriginalAppointment,
+          dateOfLastPromotion: record.dateOfLastPromotion,
+          tin: record.tin,
+          gsisNo: record.gsisNo,
+          philhealthNo: record.philhealthNo,
+          pagibigNo: record.pagibigNo,
+          prcLicenseNo: record.prcLicenseNo,
+          prcExpiryDate: record.prcExpiryDate,
+          highestEducation: record.highestEducation,
+          eligibility: record.eligibility,
+          bloodType: record.bloodType,
+          mobileNumber: record.mobileNumber,
+          email: record.email,
+          residentialAddress: record.residentialAddress,
+          emergencyContactName: record.emergencyContactName,
+          emergencyContactRelation: record.emergencyContactRelation,
+          emergencyContactPhone: record.emergencyContactPhone,
+          notes: record.notes,
+          updatedAt: now,
+        },
+      })
+      .returning();
+
+    return {
+      ...saved,
+      updatedAt: saved.updatedAt ? saved.updatedAt.toISOString() : undefined,
+    };
+  } catch (err) {
+    wrapDbError('upsertHrPersonnel', err);
+  }
+}
+
+export async function listHr201Documents(employeeKey?: string): Promise<Hr201Document[]> {
+  try {
+    const query = db
+      .select({
+        id: hr201Documents.id,
+        employeeKey: hr201Documents.employeeKey,
+        employeeName: hr201Documents.employeeName,
+        category: hr201Documents.category,
+        documentTitle: hr201Documents.documentTitle,
+        documentNumber: hr201Documents.documentNumber,
+        dateIssued: hr201Documents.dateIssued,
+        expiryDate: hr201Documents.expiryDate,
+        fileName: hr201Documents.fileName,
+        mimeType: hr201Documents.mimeType,
+        fileSizeBytes: hr201Documents.fileSizeBytes,
+        hasFile: sql<boolean>`length(${hr201Documents.fileDataUrl}) > 0`,
+        verificationStatus: hr201Documents.verificationStatus,
+        remarks: hr201Documents.remarks,
+        uploadedBy: hr201Documents.uploadedBy,
+        createdAt: hr201Documents.createdAt,
+      })
+      .from(hr201Documents);
+
+    const rows = employeeKey
+      ? await query
+          .where(eq(hr201Documents.employeeKey, employeeKey))
+          .orderBy(desc(hr201Documents.createdAt))
+      : await query.orderBy(desc(hr201Documents.createdAt));
+
+    return rows.map((r) => mapDocRow(r));
+  } catch (err) {
+    wrapDbError('listHr201Documents', err);
+  }
+}
+
+export async function createHr201Document(input: {
+  employeeKey: string;
+  employeeName: string;
+  category: string;
+  documentTitle: string;
+  documentNumber: string;
+  dateIssued: string;
+  expiryDate: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  fileDataUrl: string;
+  remarks: string;
+  uploadedBy: string;
+}): Promise<Hr201Document> {
+  try {
+    const [inserted] = await db
+      .insert(hr201Documents)
+      .values({
+        employeeKey: input.employeeKey,
+        employeeName: input.employeeName,
+        category: input.category,
+        documentTitle: input.documentTitle,
+        documentNumber: input.documentNumber,
+        dateIssued: input.dateIssued,
+        expiryDate: input.expiryDate,
+        fileName: input.fileName,
+        mimeType: input.mimeType,
+        fileSizeBytes: input.fileSizeBytes,
+        fileDataUrl: input.fileDataUrl,
+        verificationStatus: 'Pending',
+        remarks: input.remarks,
+        uploadedBy: input.uploadedBy,
+      })
+      .returning();
+    return mapDocRow(inserted);
+  } catch (err) {
+    wrapDbError('createHr201Document', err);
+  }
+}
+
+export async function getHr201DocumentFile(id: number): Promise<{
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+} | null> {
+  try {
+    const [row] = await db
+      .select({
+        fileName: hr201Documents.fileName,
+        mimeType: hr201Documents.mimeType,
+        fileDataUrl: hr201Documents.fileDataUrl,
+      })
+      .from(hr201Documents)
+      .where(eq(hr201Documents.id, id))
+      .limit(1);
+    return row || null;
+  } catch (err) {
+    wrapDbError('getHr201DocumentFile', err);
+  }
+}
+
+export async function updateHr201DocumentStatus(
+  id: number,
+  verificationStatus: 'Pending' | 'Verified' | 'Needs Renewal',
+  remarks?: string
+): Promise<Hr201Document | null> {
+  try {
+    const [updated] = await db
+      .update(hr201Documents)
+      .set({
+        verificationStatus,
+        ...(remarks !== undefined ? { remarks } : {}),
+      })
+      .where(eq(hr201Documents.id, id))
+      .returning();
+    return updated ? mapDocRow(updated) : null;
+  } catch (err) {
+    wrapDbError('updateHr201DocumentStatus', err);
+  }
+}
+
+export async function deleteHr201Document(id: number): Promise<boolean> {
+  try {
+    const deleted = await db
+      .delete(hr201Documents)
+      .where(eq(hr201Documents.id, id))
+      .returning({ id: hr201Documents.id });
+    return deleted.length > 0;
+  } catch (err) {
+    wrapDbError('deleteHr201Document', err);
+  }
+}
+
+export async function listHrLeaveApplications(): Promise<HrLeaveApplication[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(hrLeaveApplications)
+      .orderBy(desc(hrLeaveApplications.createdAt));
+    return rows.map(mapLeaveRow);
+  } catch (err) {
+    wrapDbError('listHrLeaveApplications', err);
+  }
+}
+
+export async function createHrLeaveApplication(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  monthlySalary: number;
+  leaveTypeId: string;
+  leaveTypeLabel: string;
+  withPay: boolean;
+  dateFiled: string;
+  startDate: string;
+  endDate: string;
+  workingDays: number;
+  commutation: 'Not Requested' | 'Requested';
+  locationDetail: string;
+  reason: string;
+  creditBalanceAtFiling: number;
+}): Promise<HrLeaveApplication> {
+  try {
+    const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
+    const updated = await db.transaction(async (tx) => {
+      const tempControl = `TMP-LA-${randomUUID()}`;
+      const [inserted] = await tx
+        .insert(hrLeaveApplications)
+        .values({
+          controlNo: tempControl,
+          ...input,
+          status: 'Pending',
+        })
+        .returning();
+      const controlNo = formatControlNumber('LA', year, inserted.id);
+      const [finalized] = await tx
+        .update(hrLeaveApplications)
+        .set({ controlNo })
+        .where(eq(hrLeaveApplications.id, inserted.id))
+        .returning();
+      return finalized;
+    });
+    return mapLeaveRow(updated);
+  } catch (err) {
+    wrapDbError('createHrLeaveApplication', err);
+  }
+}
+
+export async function updateHrLeaveStatus(
+  id: number,
+  params: {
+    status?: HrRequestStatus;
+    approverName?: string;
+    approverRemarks?: string;
+    postedToDtr?: boolean;
+  }
+): Promise<HrLeaveApplication | null> {
+  try {
+    const now = new Date();
+    const updates: Partial<typeof hrLeaveApplications.$inferInsert> = {
+      updatedAt: now,
+    };
+    if (params.status) {
+      updates.status = params.status;
+      if (params.status !== 'Pending') {
+        updates.decidedAt = now.toISOString();
+      }
+    }
+    if (params.approverName !== undefined) updates.approverName = params.approverName;
+    if (params.approverRemarks !== undefined) updates.approverRemarks = params.approverRemarks;
+    if (params.postedToDtr !== undefined) updates.postedToDtr = params.postedToDtr;
+
+    const [updated] = await db
+      .update(hrLeaveApplications)
+      .set(updates)
+      .where(eq(hrLeaveApplications.id, id))
+      .returning();
+    return updated ? mapLeaveRow(updated) : null;
+  } catch (err) {
+    wrapDbError('updateHrLeaveStatus', err);
+  }
+}
+
+export async function deleteHrLeaveApplication(id: number): Promise<boolean> {
+  try {
+    const deleted = await db
+      .delete(hrLeaveApplications)
+      .where(eq(hrLeaveApplications.id, id))
+      .returning({ id: hrLeaveApplications.id });
+    return deleted.length > 0;
+  } catch (err) {
+    wrapDbError('deleteHrLeaveApplication', err);
+  }
+}
+
+export async function listHrTravelAuthorities(): Promise<HrTravelAuthority[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(hrTravelAuthorities)
+      .orderBy(desc(hrTravelAuthorities.createdAt));
+    return rows.map(mapTravelRow);
+  } catch (err) {
+    wrapDbError('listHrTravelAuthorities', err);
+  }
+}
+
+export async function createHrTravelAuthority(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  accompanyingPersonnel: HrTravelAccompanyingPerson[];
+  dateFiled: string;
+  travelScope: HrTravelScope;
+  travelType: HrTravelType;
+  destination: string;
+  venue: string;
+  purpose: string;
+  memoReference: string;
+  startDate: string;
+  endDate: string;
+  estimatedDays: number;
+  fundSource: HrTravelFundSource;
+  estimatedExpense: number;
+  itineraryNotes: string;
+}): Promise<HrTravelAuthority> {
+  try {
+    const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
+    const updated = await db.transaction(async (tx) => {
+      const tempControl = `TMP-AT-${randomUUID()}`;
+      const [inserted] = await tx
+        .insert(hrTravelAuthorities)
+        .values({
+          controlNo: tempControl,
+          ...input,
+          status: 'Pending',
+        })
+        .returning();
+      const controlNo = formatControlNumber('AT', year, inserted.id);
+      const [finalized] = await tx
+        .update(hrTravelAuthorities)
+        .set({ controlNo })
+        .where(eq(hrTravelAuthorities.id, inserted.id))
+        .returning();
+      return finalized;
+    });
+    return mapTravelRow(updated);
+  } catch (err) {
+    wrapDbError('createHrTravelAuthority', err);
+  }
+}
+
+export async function updateHrTravelStatus(
+  id: number,
+  params: {
+    status?: HrRequestStatus;
+    approverName?: string;
+    approverRemarks?: string;
+    postedToDtr?: boolean;
+  }
+): Promise<HrTravelAuthority | null> {
+  try {
+    const now = new Date();
+    const updates: Partial<typeof hrTravelAuthorities.$inferInsert> = {
+      updatedAt: now,
+    };
+    if (params.status) {
+      updates.status = params.status;
+      if (params.status !== 'Pending') {
+        updates.decidedAt = now.toISOString();
+      }
+    }
+    if (params.approverName !== undefined) updates.approverName = params.approverName;
+    if (params.approverRemarks !== undefined) updates.approverRemarks = params.approverRemarks;
+    if (params.postedToDtr !== undefined) updates.postedToDtr = params.postedToDtr;
+
+    const [updated] = await db
+      .update(hrTravelAuthorities)
+      .set(updates)
+      .where(eq(hrTravelAuthorities.id, id))
+      .returning();
+    return updated ? mapTravelRow(updated) : null;
+  } catch (err) {
+    wrapDbError('updateHrTravelStatus', err);
+  }
+}
+
+export async function deleteHrTravelAuthority(id: number): Promise<boolean> {
+  try {
+    const deleted = await db
+      .delete(hrTravelAuthorities)
+      .where(eq(hrTravelAuthorities.id, id))
+      .returning({ id: hrTravelAuthorities.id });
+    return deleted.length > 0;
+  } catch (err) {
+    wrapDbError('deleteHrTravelAuthority', err);
+  }
+}
+
+// ---- Employee Self-Service Accounts & Scoped Queries ----
+
+function mapAccountRow(row: typeof hrEmployeeAccounts.$inferSelect): HrEmployeeAccount {
+  return {
+    id: row.id,
+    employeeKey: row.employeeKey,
+    employeeName: row.employeeName,
+    empNo: row.empNo,
+    department: row.department,
+    positionTitle: row.positionTitle,
+    username: row.username,
+    hasPassword: Boolean(row.passwordHash && row.passwordHash.length > 0),
+    googleEmail: row.googleEmail,
+    active: row.active,
+    mustChangePassword: row.mustChangePassword,
+    lastLoginAt: row.lastLoginAt,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : new Date().toISOString(),
+    updatedAt: row.updatedAt ? row.updatedAt.toISOString() : new Date().toISOString(),
+  };
+}
+
+export async function getHrPersonnelByKey(employeeKey: string): Promise<HrPersonnelRecord | null> {
+  try {
+    const [row] = await db
+      .select()
+      .from(hrPersonnelRecords)
+      .where(eq(hrPersonnelRecords.employeeKey, employeeKey))
+      .limit(1);
+    if (!row) return null;
+    return {
+      ...row,
+      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : undefined,
+    };
+  } catch (err) {
+    wrapDbError('getHrPersonnelByKey', err);
+  }
+}
+
+export async function findHrPersonnelByEmail(email: string): Promise<HrPersonnelRecord[]> {
+  try {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return [];
+    const rows = await db
+      .select()
+      .from(hrPersonnelRecords)
+      .where(sql`lower(${hrPersonnelRecords.email}) = ${clean}`);
+    return rows.map((row) => ({
+      ...row,
+      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : undefined,
+    }));
+  } catch (err) {
+    wrapDbError('findHrPersonnelByEmail', err);
+  }
+}
+
+export async function updateHrPersonnelSelfService(
+  employeeKey: string,
+  fallbackMeta: { fullName: string; empNo: string; department: string; positionTitle: string },
+  updates: Partial<{
+    bloodType: string;
+    mobileNumber: string;
+    email: string;
+    residentialAddress: string;
+    emergencyContactName: string;
+    emergencyContactRelation: string;
+    emergencyContactPhone: string;
+  }>
+): Promise<HrPersonnelRecord> {
+  try {
+    const now = new Date();
+    const existing = await getHrPersonnelByKey(employeeKey);
+    if (existing) {
+      const [saved] = await db
+        .update(hrPersonnelRecords)
+        .set({ ...updates, updatedAt: now })
+        .where(eq(hrPersonnelRecords.employeeKey, employeeKey))
+        .returning();
+      return {
+        ...saved,
+        updatedAt: saved.updatedAt ? saved.updatedAt.toISOString() : undefined,
+      };
+    }
+    const [inserted] = await db
+      .insert(hrPersonnelRecords)
+      .values({
+        employeeKey,
+        empNo: fallbackMeta.empNo,
+        fullName: fallbackMeta.fullName,
+        department: fallbackMeta.department || 'JHS',
+        positionTitle: fallbackMeta.positionTitle,
+        ...updates,
+        updatedAt: now,
+      })
+      .returning();
+    return {
+      ...inserted,
+      updatedAt: inserted.updatedAt ? inserted.updatedAt.toISOString() : undefined,
+    };
+  } catch (err) {
+    wrapDbError('updateHrPersonnelSelfService', err);
+  }
+}
+
+export async function getHr201DocumentById(id: number): Promise<{
+  id: number;
+  employeeKey: string;
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+  verificationStatus: string;
+} | null> {
+  try {
+    const [row] = await db
+      .select({
+        id: hr201Documents.id,
+        employeeKey: hr201Documents.employeeKey,
+        fileName: hr201Documents.fileName,
+        mimeType: hr201Documents.mimeType,
+        fileDataUrl: hr201Documents.fileDataUrl,
+        verificationStatus: hr201Documents.verificationStatus,
+      })
+      .from(hr201Documents)
+      .where(eq(hr201Documents.id, id))
+      .limit(1);
+    return row || null;
+  } catch (err) {
+    wrapDbError('getHr201DocumentById', err);
+  }
+}
+
+export async function listHrLeaveApplicationsForEmployee(
+  employeeKey: string
+): Promise<HrLeaveApplication[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(hrLeaveApplications)
+      .where(eq(hrLeaveApplications.employeeKey, employeeKey))
+      .orderBy(desc(hrLeaveApplications.createdAt));
+    return rows.map(mapLeaveRow);
+  } catch (err) {
+    wrapDbError('listHrLeaveApplicationsForEmployee', err);
+  }
+}
+
+export async function getHrLeaveById(id: number): Promise<HrLeaveApplication | null> {
+  try {
+    const [row] = await db
+      .select()
+      .from(hrLeaveApplications)
+      .where(eq(hrLeaveApplications.id, id))
+      .limit(1);
+    return row ? mapLeaveRow(row) : null;
+  } catch (err) {
+    wrapDbError('getHrLeaveById', err);
+  }
+}
+
+export async function listHrTravelAuthoritiesForEmployee(
+  employeeKey: string
+): Promise<HrTravelAuthority[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(hrTravelAuthorities)
+      .where(eq(hrTravelAuthorities.employeeKey, employeeKey))
+      .orderBy(desc(hrTravelAuthorities.createdAt));
+    return rows.map(mapTravelRow);
+  } catch (err) {
+    wrapDbError('listHrTravelAuthoritiesForEmployee', err);
+  }
+}
+
+export async function getHrTravelById(id: number): Promise<HrTravelAuthority | null> {
+  try {
+    const [row] = await db
+      .select()
+      .from(hrTravelAuthorities)
+      .where(eq(hrTravelAuthorities.id, id))
+      .limit(1);
+    return row ? mapTravelRow(row) : null;
+  } catch (err) {
+    wrapDbError('getHrTravelById', err);
+  }
+}
+
+export async function listHrEmployeeAccounts(): Promise<HrEmployeeAccount[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(hrEmployeeAccounts)
+      .orderBy(hrEmployeeAccounts.employeeName);
+    return rows.map(mapAccountRow);
+  } catch (err) {
+    wrapDbError('listHrEmployeeAccounts', err);
+  }
+}
+
+export async function getHrEmployeeAccountByKey(
+  employeeKey: string
+): Promise<(typeof hrEmployeeAccounts.$inferSelect) | null> {
+  try {
+    const [row] = await db
+      .select()
+      .from(hrEmployeeAccounts)
+      .where(eq(hrEmployeeAccounts.employeeKey, employeeKey))
+      .limit(1);
+    return row || null;
+  } catch (err) {
+    wrapDbError('getHrEmployeeAccountByKey', err);
+  }
+}
+
+export async function getHrEmployeeAccountByLogin(
+  identifier: string
+): Promise<(typeof hrEmployeeAccounts.$inferSelect) | null> {
+  try {
+    const clean = identifier.trim().toLowerCase();
+    if (!clean) return null;
+    const [row] = await db
+      .select()
+      .from(hrEmployeeAccounts)
+      .where(
+        or(
+          sql`lower(${hrEmployeeAccounts.username}) = ${clean}`,
+          and(
+            sql`length(${hrEmployeeAccounts.empNo}) > 0`,
+            sql`lower(${hrEmployeeAccounts.empNo}) = ${clean}`
+          )
+        )
+      )
+      .limit(1);
+    return row || null;
+  } catch (err) {
+    wrapDbError('getHrEmployeeAccountByLogin', err);
+  }
+}
+
+export async function getHrEmployeeAccountByGoogleEmail(
+  email: string
+): Promise<(typeof hrEmployeeAccounts.$inferSelect) | null> {
+  try {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return null;
+    const [row] = await db
+      .select()
+      .from(hrEmployeeAccounts)
+      .where(
+        and(
+          sql`length(${hrEmployeeAccounts.googleEmail}) > 0`,
+          sql`lower(${hrEmployeeAccounts.googleEmail}) = ${clean}`
+        )
+      )
+      .limit(1);
+    return row || null;
+  } catch (err) {
+    wrapDbError('getHrEmployeeAccountByGoogleEmail', err);
+  }
+}
+
+export async function upsertHrEmployeeAccount(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  username: string;
+  passwordHash?: string;
+  googleEmail: string;
+  active: boolean;
+  mustChangePassword?: boolean;
+}): Promise<HrEmployeeAccount> {
+  try {
+    const now = new Date();
+    const existing = await getHrEmployeeAccountByKey(input.employeeKey);
+    if (existing) {
+      const [updated] = await db
+        .update(hrEmployeeAccounts)
+        .set({
+          employeeName: input.employeeName,
+          empNo: input.empNo,
+          department: input.department || 'JHS',
+          positionTitle: input.positionTitle,
+          username: input.username.toLowerCase(),
+          ...(input.passwordHash !== undefined ? { passwordHash: input.passwordHash } : {}),
+          googleEmail: input.googleEmail.toLowerCase(),
+          active: input.active,
+          ...(input.mustChangePassword !== undefined
+            ? { mustChangePassword: input.mustChangePassword }
+            : {}),
+          updatedAt: now,
+        })
+        .where(eq(hrEmployeeAccounts.employeeKey, input.employeeKey))
+        .returning();
+      return mapAccountRow(updated);
+    }
+
+    const [inserted] = await db
+      .insert(hrEmployeeAccounts)
+      .values({
+        employeeKey: input.employeeKey,
+        employeeName: input.employeeName,
+        empNo: input.empNo,
+        department: input.department || 'JHS',
+        positionTitle: input.positionTitle,
+        username: input.username.toLowerCase(),
+        passwordHash: input.passwordHash || '',
+        googleEmail: input.googleEmail.toLowerCase(),
+        active: input.active,
+        mustChangePassword: Boolean(input.mustChangePassword),
+        updatedAt: now,
+      })
+      .returning();
+    return mapAccountRow(inserted);
+  } catch (err) {
+    const pgErr = err as { code?: string; cause?: { code?: string } };
+    const code = pgErr?.code || pgErr?.cause?.code;
+    if (code === '23505') {
+      throw new Error('That login username is already assigned to another employee.');
+    }
+    wrapDbError('upsertHrEmployeeAccount', err);
+  }
+}
+
+export async function updateHrEmployeePassword(
+  employeeKey: string,
+  passwordHash: string,
+  mustChangePassword = false
+): Promise<boolean> {
+  try {
+    const updated = await db
+      .update(hrEmployeeAccounts)
+      .set({
+        passwordHash,
+        mustChangePassword,
+        updatedAt: new Date(),
+      })
+      .where(eq(hrEmployeeAccounts.employeeKey, employeeKey))
+      .returning({ id: hrEmployeeAccounts.id });
+    return updated.length > 0;
+  } catch (err) {
+    wrapDbError('updateHrEmployeePassword', err);
+  }
+}
+
+export async function touchHrEmployeeLastLogin(employeeKey: string): Promise<void> {
+  try {
+    await db
+      .update(hrEmployeeAccounts)
+      .set({ lastLoginAt: new Date().toISOString() })
+      .where(eq(hrEmployeeAccounts.employeeKey, employeeKey));
+  } catch (err) {
+    console.error('Unable to update employee last login:', err);
+  }
+}
+
+export async function deleteHrEmployeeAccount(employeeKey: string): Promise<boolean> {
+  try {
+    const deleted = await db
+      .delete(hrEmployeeAccounts)
+      .where(eq(hrEmployeeAccounts.employeeKey, employeeKey))
+      .returning({ id: hrEmployeeAccounts.id });
+    return deleted.length > 0;
+  } catch (err) {
+    wrapDbError('deleteHrEmployeeAccount', err);
+  }
+}
+

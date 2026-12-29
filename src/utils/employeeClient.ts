@@ -1,0 +1,243 @@
+import type {
+  EmployeeSelfServicePayload,
+  EmployeeSessionInfo,
+  Hr201CategoryId,
+  Hr201Document,
+  HrLeaveApplication,
+  HrPersonnelRecord,
+  HrTravelAuthority,
+  HrTravelFundSource,
+  HrTravelScope,
+  HrTravelType,
+} from '../types/hr';
+
+// Keep employee session tokens strictly in JS memory (never in localStorage/sessionStorage).
+let employeeSessionToken = '';
+
+export function clearEmployeeSessionToken(): void {
+  employeeSessionToken = '';
+}
+
+export function hasEmployeeSessionToken(): boolean {
+  return employeeSessionToken.length > 0;
+}
+
+async function employeeFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (employeeSessionToken) {
+    headers.set('Authorization', `Bearer ${employeeSessionToken}`);
+  }
+  return fetch(input, { ...init, headers });
+}
+
+async function readJson<T>(res: Response, fallback: string): Promise<T> {
+  let payload: (T & { error?: string }) | null = null;
+  try {
+    payload = (await res.json()) as T & { error?: string };
+  } catch {
+    payload = null;
+  }
+  if (!res.ok || !payload) {
+    throw new Error(payload?.error || fallback);
+  }
+  return payload;
+}
+
+export async function loginEmployeePassword(
+  username: string,
+  password: string
+): Promise<EmployeeSessionInfo> {
+  const res = await fetch('/api/employee/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await readJson<{ token: string; session: EmployeeSessionInfo }>(
+    res,
+    'Unable to sign in.'
+  );
+  employeeSessionToken = data.token;
+  return data.session;
+}
+
+export async function loginEmployeeGoogle(idToken: string): Promise<EmployeeSessionInfo> {
+  const res = await fetch('/api/employee/auth/google', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken }),
+  });
+  const data = await readJson<{ token: string; session: EmployeeSessionInfo }>(
+    res,
+    'Unable to verify Google sign-in.'
+  );
+  employeeSessionToken = data.token;
+  return data.session;
+}
+
+export async function logoutEmployee(): Promise<void> {
+  try {
+    if (employeeSessionToken) {
+      await employeeFetch('/api/employee/auth/logout', { method: 'POST' });
+    }
+  } finally {
+    employeeSessionToken = '';
+  }
+}
+
+export async function changeEmployeePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const res = await employeeFetch('/api/employee/auth/change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+  await readJson<{ ok: boolean }>(res, 'Unable to change password.');
+}
+
+export async function fetchEmployeeMe(): Promise<EmployeeSelfServicePayload> {
+  const res = await employeeFetch('/api/employee/me', { cache: 'no-store' });
+  return readJson<EmployeeSelfServicePayload>(res, 'Unable to load your employee portal.');
+}
+
+export async function updateEmployeeProfile(
+  updates: Partial<
+    Pick<
+      HrPersonnelRecord,
+      | 'bloodType'
+      | 'mobileNumber'
+      | 'email'
+      | 'residentialAddress'
+      | 'emergencyContactName'
+      | 'emergencyContactRelation'
+      | 'emergencyContactPhone'
+    >
+  >
+): Promise<HrPersonnelRecord> {
+  const res = await employeeFetch('/api/employee/profile', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(updates),
+  });
+  const data = await readJson<{ profile: HrPersonnelRecord }>(
+    res,
+    'Unable to save contact details.'
+  );
+  return data.profile;
+}
+
+export async function uploadEmployeeDocument(input: {
+  category: Hr201CategoryId;
+  documentTitle: string;
+  documentNumber?: string;
+  dateIssued?: string;
+  expiryDate?: string;
+  fileName: string;
+  fileDataUrl: string;
+  remarks?: string;
+}): Promise<Hr201Document> {
+  const res = await employeeFetch('/api/employee/documents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: Hr201Document }>(
+    res,
+    'Unable to upload 201 document.'
+  );
+  return data.item;
+}
+
+export async function downloadEmployeeDocument(doc: Hr201Document): Promise<void> {
+  const res = await employeeFetch(`/api/employee/documents/${doc.id}/download`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    let msg = 'Unable to download document.';
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data.error) msg = data.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = doc.fileName || `${doc.documentTitle}.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function deleteEmployeeDocument(id: number): Promise<void> {
+  const res = await employeeFetch(`/api/employee/documents/${id}`, { method: 'DELETE' });
+  await readJson<{ ok: boolean }>(res, 'Unable to delete document.');
+}
+
+export async function submitEmployeeLeave(input: {
+  leaveTypeId: string;
+  leaveTypeLabel: string;
+  withPay: boolean;
+  startDate: string;
+  endDate: string;
+  commutation: 'Not Requested' | 'Requested';
+  locationDetail: string;
+  reason: string;
+}): Promise<HrLeaveApplication> {
+  const res = await employeeFetch('/api/employee/leaves', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: HrLeaveApplication }>(
+    res,
+    'Unable to submit leave application.'
+  );
+  return data.item;
+}
+
+export async function cancelEmployeeLeave(id: number): Promise<HrLeaveApplication> {
+  const res = await employeeFetch(`/api/employee/leaves/${id}/cancel`, { method: 'POST' });
+  const data = await readJson<{ item: HrLeaveApplication }>(
+    res,
+    'Unable to cancel leave application.'
+  );
+  return data.item;
+}
+
+export async function submitEmployeeTravel(input: {
+  travelScope: HrTravelScope;
+  travelType: HrTravelType;
+  destination: string;
+  venue: string;
+  purpose: string;
+  memoReference: string;
+  startDate: string;
+  endDate: string;
+  fundSource: HrTravelFundSource;
+  estimatedExpense: number;
+  itineraryNotes: string;
+}): Promise<HrTravelAuthority> {
+  const res = await employeeFetch('/api/employee/travels', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: HrTravelAuthority }>(
+    res,
+    'Unable to submit travel request.'
+  );
+  return data.item;
+}
+
+export async function cancelEmployeeTravel(id: number): Promise<HrTravelAuthority> {
+  const res = await employeeFetch(`/api/employee/travels/${id}/cancel`, { method: 'POST' });
+  const data = await readJson<{ item: HrTravelAuthority }>(
+    res,
+    'Unable to cancel travel request.'
+  );
+  return data.item;
+}

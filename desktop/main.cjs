@@ -22,6 +22,9 @@ try {
 const APP_VERSION = app.getVersion() || '1.0.2';
 process.env.APP_VERSION = APP_VERSION;
 
+// Temporarily disable single-PC license / credential prompt until re-enabled
+const TEMP_DISABLE_LICENSE_CHECK = true;
+
 // Block debugging flags, NODE_OPTIONS injection, or unpacked execution in packaged builds
 function enforceRuntimeIntegrity() {
   if (!app.isPackaged) return true;
@@ -412,6 +415,7 @@ async function bootLicensedWorkspace(licenseCheck) {
 
 let updateAvailableVersion = null;
 let updateDownloadedVersion = null;
+let updateDownloading = false;
 let updateBootTimer = null;
 let updatePeriodicTimer = null;
 
@@ -440,49 +444,56 @@ function sendUpdateStatus(payload) {
 }
 
 if (autoUpdater) {
-  autoUpdater.autoDownload = false;
+  autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.allowDowngrade = false;
 
   autoUpdater.on('checking-for-update', () => {
     sendUpdateStatus({
       status: 'checking',
-      message: `Checking new updates releases (current: v${APP_VERSION})...`,
+      message: `Checking for new patches (current: v${APP_VERSION})...`,
     });
   });
 
   autoUpdater.on('update-available', (info) => {
     const nextVersion = info?.version || 'latest';
     updateAvailableVersion = nextVersion;
+    updateDownloading = true;
     sendUpdateStatus({
-      status: 'available',
+      status: 'downloading',
       version: nextVersion,
-      message: `Update v${nextVersion} is available. Would you like to download it now?`,
+      percent: 0,
+      message: `Update v${nextVersion} found — downloading patch silently in the background...`,
     });
   });
 
   autoUpdater.on('download-progress', (progress) => {
+    updateDownloading = true;
     const pct = Math.max(0, Math.min(100, Math.round(progress?.percent || 0)));
     sendUpdateStatus({
       status: 'downloading',
+      version: updateAvailableVersion || undefined,
       percent: pct,
-      message: `Downloading update (${pct}%)...`,
+      message: `Downloading patch${updateAvailableVersion ? ` v${updateAvailableVersion}` : ''} in background (${pct}%)...`,
     });
   });
 
   autoUpdater.on('update-downloaded', (info) => {
     const nextVersion = info?.version || 'latest';
     updateAvailableVersion = null;
+    updateDownloading = false;
     updateDownloadedVersion = nextVersion;
     sendUpdateStatus({
       status: 'downloaded',
       version: nextVersion,
       downloaded: true,
-      message: `Build update v${nextVersion} downloaded. Click Restart & Apply Build Update to update cleanly without reinstalling.`,
+      message: `Patch v${nextVersion} is ready. Restart now to apply it, or it will install automatically when you close the app.`,
     });
   });
 
   autoUpdater.on('update-not-available', () => {
     updateAvailableVersion = null;
+    updateDownloading = false;
     sendUpdateStatus({
       status: 'not-available',
       version: APP_VERSION,
@@ -492,6 +503,7 @@ if (autoUpdater) {
 
   autoUpdater.on('error', (err) => {
     updateAvailableVersion = null;
+    updateDownloading = false;
     const raw = err instanceof Error ? err.message : String(err || 'Update check failed.');
     const friendly = /404|releases feed|Cannot find latest\.yml/i.test(raw)
       ? 'No public update release found on GitHub yet. Make sure the GitHub repository is Public and a newer release has finished building.'
@@ -504,7 +516,7 @@ if (autoUpdater) {
 }
 
 ipcMain.handle('license:status', () => {
-  if (!app.isPackaged && process.platform !== 'win32') {
+  if (TEMP_DISABLE_LICENSE_CHECK || (!app.isPackaged && process.platform !== 'win32')) {
     return { licensed: true, devBypass: true };
   }
   const check = verifyLocalLicense(app);
@@ -616,7 +628,15 @@ ipcMain.handle('app:check-for-updates', async () => {
       available: false,
       error: true,
       version: APP_VERSION,
-      message: `Running standalone desktop v${APP_VERSION}. Automatic desktop updates are not configured in this build — install Setup v1.0.1+ once to enable direct in-app updates.`,
+      message: `Running standalone desktop v${APP_VERSION}. Automatic in-app patching is enabled in installed builds (Human Resource Management Software Setup v1.0.2+).`,
+    };
+  }
+  if (updateDownloading) {
+    return {
+      available: true,
+      downloaded: false,
+      version: updateAvailableVersion || 'latest',
+      message: `Patch${updateAvailableVersion ? ` v${updateAvailableVersion}` : ''} is already downloading silently in the background...`,
     };
   }
   try {
@@ -629,8 +649,8 @@ ipcMain.handle('app:check-for-updates', async () => {
         downloaded: Boolean(updateDownloadedVersion),
         version: nextVersion,
         message: updateDownloadedVersion
-          ? `Update v${nextVersion} is downloaded and ready to install.`
-          : `Update v${nextVersion} is available. Would you like to download it now?`,
+          ? `Patch v${nextVersion} is ready. Restart now to apply it, or it will install automatically when you close the app.`
+          : `Update v${nextVersion} found — downloading patch silently in the background...`,
       };
     }
     updateAvailableVersion = null;
@@ -936,6 +956,11 @@ app.whenReady().then(async () => {
       const port = await startLocalBackend();
       const win = ensureMainWindow();
       await win.loadURL(`http://localhost:${port}`);
+      return;
+    }
+
+    if (TEMP_DISABLE_LICENSE_CHECK) {
+      await bootLicensedWorkspace({ valid: true, receipt: null, fingerprint: '' });
       return;
     }
 

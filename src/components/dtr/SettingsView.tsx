@@ -1286,8 +1286,8 @@ export function SettingsView({
         {!isDesktopShell && !isInstalled && !isInstallable && (
           <div className="mt-3 text-[11px] text-[var(--app-ink-muted)]">
             {isIOS
-              ? 'On iPhone/iPad Safari, tap Share → Add to Home Screen to launch Payroll Reports Generator standalone.'
-              : 'Tip: Use your browser menu → Install Payroll Reports Generator for a standalone desktop window, or build the Windows .exe installer inside the desktop/ folder.'}
+              ? 'On iPhone/iPad Safari, tap Share → Add to Home Screen to launch Human Resource Management Software standalone.'
+              : 'Tip: Use your browser menu → Install Human Resource Management Software for a standalone window, or install the Windows .exe once to receive automatic background patches without reinstalling.'}
           </div>
         )}
 

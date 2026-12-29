@@ -26,7 +26,7 @@ export const SAFE_SCREENSHOT_DATA_URL_REGEX =
   /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 export const MAX_SCREENSHOT_DATA_URL_LEN = 350000;
 export const GITHUB_LATEST_RELEASE_API =
-  'https://api.github.com/repos/Elinterino1185/Payroll-Report-Generator/releases/latest';
+  'https://api.github.com/repos/Elinterino1185/Human-Resource-Management-Software/releases/latest';
 
 export type SupportQueryStatus = 'open' | 'replied' | 'closed';
 

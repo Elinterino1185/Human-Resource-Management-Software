@@ -25,6 +25,15 @@ import {
 } from './dtrEngine';
 import { loadDepEdSealDataUrl } from './depedSeal';
 import { isSafeRasterLogoDataUrl } from './logoImage';
+import {
+  DATASET_HR_COLUMNS,
+  DATASET_HR_END_COL,
+  DATASET_HR_HEADER_PATTERNS,
+  DATASET_HR_START_COL,
+  type DataSetHrFieldKey,
+  normalizeDataSetHrField,
+  type PartialDataSetHrRow,
+} from './datasetHrRules';
 
 /**
  * Import the user's existing DataSet sheet (or full Form 7 workbook) directly into the app roster.
@@ -44,6 +53,8 @@ export async function importDataSetFromExcel(
   options: DataSetImportOptions = {}
 ): Promise<{
   employees: SchoolEmployee[];
+  hrRows: PartialDataSetHrRow[];
+  hrColumnsDetected: number;
   sheetFound: string;
   importedLogsCount: number;
   startRowUsed: number;
@@ -220,6 +231,16 @@ export async function importDataSetFromExcel(
   const wellnessCol = findColIdx([/\bwellness\b/, /\bwl\s*credit/]);
   const splCol = findColIdx([/\bspl\b/, /special\s*privilege/]);
 
+  // Detect optional HR Personnel & 201 columns (Columns AM–BG in the updated template)
+  const hrColIndices: Partial<Record<DataSetHrFieldKey, number>> = {};
+  for (const colDef of DATASET_HR_COLUMNS) {
+    const found = findColIdx(DATASET_HR_HEADER_PATTERNS[colDef.key]);
+    if (found >= 0) {
+      hrColIndices[colDef.key] = found;
+    }
+  }
+  const hrColumnsDetected = Object.keys(hrColIndices).length;
+
   const hasNewSoloParentLayout =
     soloParentCol === 9 || emailCol === 10 || dayStartCols.mon === 11;
   const hasNewClassificationLayout =
@@ -388,6 +409,7 @@ export async function importDataSetFromExcel(
 
   const existingTabs = new Set<string>();
   const employees: SchoolEmployee[] = [];
+  const hrRows: PartialDataSetHrRow[] = [];
 
   let lastEmployeeRow1Based = startRow1Based;
 
@@ -534,6 +556,36 @@ export async function importDataSetFromExcel(
       ...(scheduleType === 'flextime' ? FLEX_DEFAULTS : {}),
       schedule,
     });
+
+    const hrFields: Partial<Record<DataSetHrFieldKey, string>> = {};
+    for (const colDef of DATASET_HR_COLUMNS) {
+      const cIdx = hrColIndices[colDef.key];
+      if (cIdx === undefined || cIdx < 0) continue;
+      const meta = getCellMeta(r, cIdx);
+      let rawVal: unknown = meta.v !== '' ? meta.v : meta.w || row[cIdx];
+      if (
+        colDef.key === 'dateOfOriginalAppointment' ||
+        colDef.key === 'dateOfLastPromotion' ||
+        colDef.key === 'prcExpiryDate'
+      ) {
+        rawVal = formatExcelDate(rawVal);
+      } else if (colDef.textFormat && meta.w && typeof meta.v === 'number') {
+        rawVal = meta.w;
+      }
+      const normalized = normalizeDataSetHrField(colDef.key, rawVal);
+      if (normalized) {
+        hrFields[colDef.key] = normalized;
+      }
+    }
+
+    hrRows.push({
+      empNo,
+      fullName: name,
+      department,
+      positionTitle,
+      email,
+      fields: hrFields,
+    });
   }
 
   if (employees.length === 0) {
@@ -547,6 +599,8 @@ export async function importDataSetFromExcel(
 
   return {
     employees,
+    hrRows,
+    hrColumnsDetected,
     sheetFound: dataSetName,
     importedLogsCount: 0,
     startRowUsed: startRow1Based,
@@ -2026,17 +2080,21 @@ export function exportBothTransmittalsExcel(
  * A: NAME | B: Emp. No. | C: Position Title | D: Classification | E: Dept. |
  * F: Basic Monthly Salary | G: DOB | H: Sex | I: Civil Status | J: Solo Parent (Yes/No) |
  * K: Email Address | L-AE: Mon-Fri Teaching Schedule | AF: Schedule Type |
- * AG: VSC | AH: VL | AI: SL | AJ: Wellness Leave | AK: SPL | AL: Solo Parent Leave
+ * AG: VSC | AH: VL | AI: SL | AJ: Wellness Leave | AK: SPL | AL: Solo Parent Leave |
+ * AM-BG: HR Personnel & 201 Profile (Plantilla, Status, SG, Step, Appointment Dates,
+ * TIN, GSIS, PhilHealth, Pag-IBIG, PRC, Education, Eligibility, Blood Type, Contact, Emergency, Notes)
  */
 export async function exportDataSetTemplateExcel(): Promise<void> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Payroll Reports Generator';
+  wb.creator = 'Human Resource Management Software';
   wb.created = new Date();
 
   const ws = wb.addWorksheet('DataSet', {
     views: [{ state: 'frozen', xSplit: 1, ySplit: 4, showGridLines: true }],
   });
   applyFolioLandscapeSetup(ws, false);
+
+  const totalCols = DATASET_HR_END_COL; // 59 (A..BG)
 
   ws.columns = [
     { width: 28 }, // A: NAME
@@ -2058,34 +2116,37 @@ export async function exportDataSetTemplateExcel(): Promise<void> {
     { width: 15 }, // AJ: Wellness Leave (All · 5/yr)
     { width: 14 }, // AK: SPL Credits (Non-Teaching · 3/yr)
     { width: 17 }, // AL: Solo Parent Leave (If Yes · 7/yr)
+    ...DATASET_HR_COLUMNS.map((col) => ({ width: col.width })), // AM..BG: HR Personnel & 201 Profile
   ];
 
-  // Row 1: Top banner + Teaching Schedule group header + CSC Leave Credits group header
-  const row1 = ws.addRow([
-    'EMPLOYEES DATASET TEMPLATE — Type your school staff starting at Row 5, save this file, then upload it in Step 01 (DataSet).',
-    '', '', '', '', '', '', '', '', '', '',
-    'Teaching Schedule',
-    '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '',
-    'CSC Leave Credits (Optional Balances — Defaults Apply if Blank)',
-    '', '', '', '', '', '',
-  ]);
+  // Row 1: Top banner + Teaching Schedule + CSC Leave Credits + HR Personnel & 201 group headers
+  const row1Values = new Array(totalCols).fill('');
+  row1Values[0] =
+    'EMPLOYEES DATASET TEMPLATE — Type your school staff starting at Row 5, save this file, then upload it in DataSet or Personnel & 201 Files.';
+  row1Values[11] = 'Teaching Schedule';
+  row1Values[31] = 'CSC Leave Credits (Optional Balances — Defaults Apply if Blank)';
+  row1Values[DATASET_HR_START_COL - 1] =
+    'HR Personnel & 201 Profile (Optional — Auto-Syncs to Personnel & 201 Files)';
+  const row1 = ws.addRow(row1Values);
   ws.mergeCells(1, 1, 1, 11);
   ws.mergeCells(1, 12, 1, 31);
   ws.mergeCells(1, 32, 1, 38);
+  ws.mergeCells(1, DATASET_HR_START_COL, 1, totalCols);
   row1.height = 24;
   row1.font = { name: REPORT_FONT, size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
   row1.getCell(1).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
   row1.getCell(12).alignment = { horizontal: 'center', vertical: 'middle' };
   row1.getCell(32).alignment = { horizontal: 'center', vertical: 'middle' };
-  for (let c = 1; c <= 38; c++) {
+  row1.getCell(DATASET_HR_START_COL).alignment = { horizontal: 'center', vertical: 'middle' };
+  for (let c = 1; c <= totalCols; c++) {
     row1.getCell(c).fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FF115E59' },
+      fgColor: { argb: c >= DATASET_HR_START_COL ? 'FF0F4C5C' : 'FF115E59' },
     };
   }
 
-  // Row 2: Helpful column hints (A..K, AF..AL) + Weekday names (L..AE)
+  // Row 2: Helpful column hints (A..K, AF..AL, AM..BG) + Weekday names (L..AE)
   const row2 = ws.addRow([
     'LAST, FIRST M.',
     '7-digit ID',
@@ -2110,13 +2171,15 @@ export async function exportDataSetTemplateExcel(): Promise<void> {
     'All · Max 5/yr',
     'Non-Teaching · 3/yr',
     'If Solo Parent · 7/yr',
+    ...DATASET_HR_COLUMNS.map((col) => col.hint),
   ]);
   for (let d = 0; d < 5; d++) {
     ws.mergeCells(2, 12 + d * 4, 2, 15 + d * 4);
   }
   row2.height = 22;
-  for (let c = 1; c <= 38; c++) {
+  for (let c = 1; c <= totalCols; c++) {
     const isWeekday = c >= 12 && c <= 31;
+    const isHr = c >= DATASET_HR_START_COL;
     const cell = row2.getCell(c);
     cell.font = isWeekday
       ? { name: REPORT_FONT, size: 9, bold: true, color: { argb: BLACK_ARGB } }
@@ -2125,11 +2188,11 @@ export async function exportDataSetTemplateExcel(): Promise<void> {
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: isWeekday ? 'FFE2E8F0' : 'FFF1F5F9' },
+      fgColor: { argb: isWeekday ? 'FFE2E8F0' : isHr ? 'FFE6F2F4' : 'FFF1F5F9' },
     };
   }
 
-  // Row 3 & Row 4: Official DataSet Headers matching the modified layout
+  // Row 3 & Row 4: Official DataSet Headers matching the modified layout + HR columns
   const row3 = ws.addRow([
     'NAME',
     'Emp. No.',
@@ -2154,18 +2217,21 @@ export async function exportDataSetTemplateExcel(): Promise<void> {
     'Wellness Leave',
     'SPL Credits',
     'Solo Parent Leave',
+    ...DATASET_HR_COLUMNS.map((col) => col.header),
   ]);
-  const row4 = ws.addRow([
-    '', '', '', '', '', '', '', '', '', '', '',
+  const row4Values = new Array(totalCols).fill('');
+  row4Values.splice(
+    11,
+    20,
     'IN', 'OUT', 'IN', 'OUT',
     'IN', 'OUT', 'IN', 'OUT',
     'IN', 'OUT', 'IN', 'OUT',
     'IN', 'OUT', 'IN', 'OUT',
-    'IN', 'OUT', 'IN', 'OUT',
-    '', '', '', '', '', '', '',
-  ]);
+    'IN', 'OUT', 'IN', 'OUT'
+  );
+  const row4 = ws.addRow(row4Values);
 
-  row3.height = 26;
+  row3.height = 28;
   row4.height = 18;
   row3.font = { name: REPORT_FONT, size: 9, bold: true, color: { argb: HEADER_BLUE_ARGB } };
   row4.font = { name: REPORT_FONT, size: 8.5, bold: true, color: { argb: HEADER_BLUE_ARGB } };
@@ -2175,17 +2241,20 @@ export async function exportDataSetTemplateExcel(): Promise<void> {
   for (const c of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 32, 33, 34, 35, 36, 37, 38]) {
     ws.mergeCells(3, c, 4, c);
   }
+  for (const col of DATASET_HR_COLUMNS) {
+    ws.mergeCells(3, col.excelCol, 4, col.excelCol);
+  }
   for (let d = 0; d < 5; d++) {
     ws.mergeCells(3, 12 + d * 4, 3, 13 + d * 4);
     ws.mergeCells(3, 14 + d * 4, 3, 15 + d * 4);
   }
 
   for (let r = 3; r <= 4; r++) {
-    for (let c = 1; c <= 38; c++) {
+    for (let c = 1; c <= totalCols; c++) {
       ws.getCell(r, c).fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: { argb: 'FFE2E8F0' },
+        fgColor: { argb: c >= DATASET_HR_START_COL ? 'FFD9ECEF' : 'FFE2E8F0' },
       };
     }
   }
@@ -2193,7 +2262,7 @@ export async function exportDataSetTemplateExcel(): Promise<void> {
   // Rows 5..54: Clean ready-to-fill employee entry rows
   const totalTemplateRows = 50;
   for (let i = 0; i < totalTemplateRows; i++) {
-    const row = ws.addRow(new Array(38).fill(''));
+    const row = ws.addRow(new Array(totalCols).fill(''));
     row.height = 20;
     row.font = { name: REPORT_FONT, size: 9.5, color: { argb: BLACK_ARGB } };
     row.alignment = { vertical: 'middle' };
@@ -2234,9 +2303,23 @@ export async function exportDataSetTemplateExcel(): Promise<void> {
       allowBlank: true,
       formulae: ['"Fixed,Flextime"'],
     };
+
+    for (const col of DATASET_HR_COLUMNS) {
+      const cell = row.getCell(col.excelCol);
+      if (col.textFormat) {
+        cell.numFmt = '@';
+      }
+      if (col.validationList) {
+        cell.dataValidation = {
+          type: 'list',
+          allowBlank: true,
+          formulae: [col.validationList],
+        };
+      }
+    }
   }
 
-  applyThinGridBorders(ws, 2, 4 + totalTemplateRows, 1, 38);
+  applyThinGridBorders(ws, 2, 4 + totalTemplateRows, 1, totalCols);
 
   const buffer = await wb.xlsx.writeBuffer();
   triggerExcelDownload(buffer, 'Employees DataSet Template.xlsx');

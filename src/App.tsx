@@ -105,9 +105,14 @@ import {
   fetchHrLeaveApplications,
   fetchHrPersonnel,
   fetchHrTravelAuthorities,
+  saveHrPersonnelBulk,
   updateHrLeaveStatus,
   updateHrTravelStatus,
 } from './utils/hrClient';
+import {
+  buildStableHrEmployeeKey,
+  mergeHrPersonnelFromDataSetRow,
+} from './utils/datasetHrRules';
 import { listWeekdaysInRange } from './utils/hrRules';
 import {
   mergeAccountRecords,
@@ -334,7 +339,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const isK = e.key.toLowerCase() === 'k' || e.code === 'KeyK';
+      const isK = (e.key || '').toLowerCase() === 'k' || e.code === 'KeyK';
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && isK) {
         e.preventDefault();
         e.stopPropagation();
@@ -673,6 +678,7 @@ export default function App() {
   >({});
 
   const dataSetInputRef = useRef<HTMLInputElement>(null);
+  const dataSetStayOnHrRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -1306,20 +1312,72 @@ export default function App() {
   const handleImportDataSetFile = async (
     file: File,
     options?: { stayOnPage?: boolean }
-  ): Promise<{ ok: true; message: string } | { ok: false; error: string }> => {
+  ): Promise<{ ok: true; message: string; detail?: string } | { ok: false; error: string }> => {
     try {
       const result = await importDataSetFromExcel(file, settings.defaultPeraAca, {
         startRow: dataSetStartRow,
         endRow: dataSetEndRow,
       });
-      setEmployees(result.employees);
-      setActiveWorksheetEmployeeId(result.employees[0]?.id || '');
-      const msg = `Loaded ${result.employees.length} employees from "${result.sheetFound}" (rows ${result.startRowUsed}–${result.endRowUsed})`;
-      showToast(msg);
+
+      const hrByKey = new Map(hrPersonnel.map((p) => [p.employeeKey, p]));
+      const alignedEmployees = result.employees.map((emp) => {
+        const stableKey = buildStableHrEmployeeKey(
+          emp.empNo || '',
+          emp.name,
+          hrPersonnel,
+          employees
+        );
+        return { ...emp, id: stableKey };
+      });
+
+      const hrPayload = alignedEmployees.map((emp, idx) => {
+        const hrRow = result.hrRows[idx] || {
+          empNo: emp.empNo || '',
+          fullName: emp.name,
+          department: emp.department || 'JHS',
+          positionTitle: emp.positionTitle || '',
+          email: emp.email || '',
+          fields: {},
+        };
+        const existing = hrByKey.get(emp.id);
+        return mergeHrPersonnelFromDataSetRow(hrRow, emp.id, existing);
+      });
+
+      setEmployees(alignedEmployees);
+      setActiveWorksheetEmployeeId(alignedEmployees[0]?.id || '');
+
+      let hrSyncDetail = '';
+      if (effectiveOnline && browserOnline && hrPayload.length > 0) {
+        try {
+          const synced = await saveHrPersonnelBulk(hrPayload);
+          setHrPersonnel((prev) => {
+            const nextMap = new Map(prev.map((p) => [p.employeeKey, p]));
+            for (const item of synced.items) {
+              nextMap.set(item.employeeKey, item);
+            }
+            return Array.from(nextMap.values()).sort((a, b) =>
+              a.fullName.localeCompare(b.fullName)
+            );
+          });
+          hrSyncDetail =
+            result.hrColumnsDetected > 0
+              ? `Synced ${synced.count} HR personnel record${synced.count === 1 ? '' : 's'} (including ${result.hrColumnsDetected} HR/201 column${result.hrColumnsDetected === 1 ? '' : 's'}) to Personnel & 201 Files.`
+              : `Synced ${synced.count} HR personnel record${synced.count === 1 ? '' : 's'} to Personnel & 201 Files.`;
+        } catch {
+          hrSyncDetail =
+            'DataSet roster loaded; HR profile sync to Cloud SQL will be available once connected (use Sync Roster in Personnel & 201).';
+        }
+      } else if (hrPayload.length > 0) {
+        hrSyncDetail =
+          'Offline Mode active — roster loaded locally. Click Sync Roster in Personnel & 201 when back online.';
+      }
+
+      const msg = `Loaded ${alignedEmployees.length} employees from "${result.sheetFound}" (rows ${result.startRowUsed}–${result.endRowUsed})`;
+      showToast(hrSyncDetail ? `${msg} · ${hrSyncDetail}` : msg);
       if (!options?.stayOnPage) {
         setSection('dataset');
       }
-      return { ok: true, message: msg };
+      return { ok: true, message: msg, detail: hrSyncDetail };
     } catch (err) {
       const errMsg =
         err instanceof Error
@@ -1334,17 +1392,21 @@ export default function App() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const stayOnPage = dataSetStayOnHrRef.current;
+    dataSetStayOnHrRef.current = false;
     setDsModalOpen(true);
     setDsModalBusy(true);
     setDsModalSummary(null);
-    setDsModalStatus(`Reading "${file.name}" and updating Form 7 & MPWRS...`);
-    const result = await handleImportDataSetFile(file);
+    setDsModalStatus(`Reading "${file.name}" and syncing Personnel & 201, Form 7, and MPWRS...`);
+    const result = await handleImportDataSetFile(file, { stayOnPage });
     setDsModalBusy(false);
     if (result.ok) {
       setDsModalSummary({
         type: 'success',
         headline: result.message,
-        detail: 'Employee worksheets, Form 7, and MPWRS have been updated.',
+        detail:
+          result.detail ||
+          'Employee worksheets, Form 7, and MPWRS have been updated.',
       });
     } else {
       setDsModalSummary({
@@ -2633,8 +2695,8 @@ export default function App() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)] transition-colors hover:border-teal-600/50 hover:text-[var(--app-ink)] whitespace-nowrap"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-teal-700 dark:text-[#7fd4b8]" />
-              <span className="hidden xl:inline">Employees DataSet Template.xlsx</span>
-              <span className="hidden sm:inline xl:hidden">DataSet Template</span>
+              <span className="hidden 2xl:inline">Employees DataSet Template.xlsx</span>
+              <span className="hidden sm:inline 2xl:hidden">DataSet Template</span>
               <Download className="h-3 w-3 shrink-0 opacity-75" />
             </button>
           </div>
@@ -2811,9 +2873,9 @@ export default function App() {
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       <span className="font-semibold">
                         {desktopUpdateNotice.status === 'downloaded'
-                          ? `Build update${desktopUpdateNotice.version ? ` v${desktopUpdateNotice.version}` : ''} ready`
+                          ? `Patch${desktopUpdateNotice.version ? ` v${desktopUpdateNotice.version}` : ''} ready`
                           : desktopUpdateNotice.status === 'downloading'
-                          ? `Downloading build update${desktopUpdateNotice.version ? ` v${desktopUpdateNotice.version}` : ''}${
+                          ? `Patching${desktopUpdateNotice.version ? ` v${desktopUpdateNotice.version}` : ''} in background${
                               typeof desktopUpdateNotice.percent === 'number'
                                 ? ` (${desktopUpdateNotice.percent}%)`
                                 : ''
@@ -2822,9 +2884,9 @@ export default function App() {
                       </span>
                       <span className="text-[11px] text-teal-800/85 dark:text-teal-200/80">
                         {desktopUpdateNotice.status === 'downloaded'
-                          ? 'Restart to apply the updated build directly — no reinstall or reactivation needed.'
+                          ? 'Restart now to apply the patch, or it installs automatically when you close the app — no reinstall needed.'
                           : desktopUpdateNotice.status === 'available'
-                          ? 'A newer version is ready. Would you like to download it now?'
+                          ? 'Downloading patch silently in the background — no reinstall needed.'
                           : desktopUpdateNotice.message}
                       </span>
                     </div>
@@ -2883,7 +2945,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
-                      Restart &amp; Apply Update
+                      Restart &amp; Apply Patch
                     </button>
                   )}
                   <button
@@ -2946,6 +3008,30 @@ export default function App() {
                     }
                     return [...prev, item];
                   });
+                }}
+                onPersonnelBulkSaved={(items) => {
+                  setHrPersonnel((prev) => {
+                    const nextMap = new Map(prev.map((p) => [p.employeeKey, p]));
+                    for (const item of items) {
+                      nextMap.set(item.employeeKey, item);
+                    }
+                    return Array.from(nextMap.values()).sort((a, b) =>
+                      a.fullName.localeCompare(b.fullName)
+                    );
+                  });
+                }}
+                onImportDataSet={() => {
+                  dataSetStayOnHrRef.current = true;
+                  dataSetInputRef.current?.click();
+                }}
+                onDownloadDataSetTemplate={() => {
+                  void exportDataSetTemplateExcel()
+                    .then(() => {
+                      showToast('Downloaded updated Employees DataSet Template.xlsx (includes HR/201 columns AM–BG)');
+                    })
+                    .catch(() => {
+                      showToast('Unable to generate the DataSet template right now.');
+                    });
                 }}
                 onDocumentCreated={(item) => {
                   setHrDocuments((prev) => [item, ...prev]);

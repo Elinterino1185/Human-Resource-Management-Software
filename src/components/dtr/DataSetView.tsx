@@ -149,9 +149,10 @@ export function DataSetView({
             </span>{' '}
             (schedules in A–AD).{' '}
             <span className="font-medium text-[var(--app-ink)]">
-              Classification (Teaching / Non-Teaching), Dept. (JHS / SHS), Sex, and Civil Status
+              Classification, Dept., Sex, and Civil Status
             </span>{' '}
-            trace personnel category, payroll group, and CSC leave eligibility.
+            drive payroll &amp; CSC leave rules; optional{' '}
+            <span className="font-mono font-medium text-[var(--app-ink)]">AM–BG</span> columns auto-sync to Personnel &amp; 201 Files.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">

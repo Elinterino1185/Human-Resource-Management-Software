@@ -283,6 +283,22 @@ export async function upsertHrPersonnel(
   }
 }
 
+export async function bulkUpsertHrPersonnel(
+  records: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>[]
+): Promise<HrPersonnelRecord[]> {
+  if (records.length === 0) return [];
+  try {
+    const savedItems: HrPersonnelRecord[] = [];
+    for (const record of records) {
+      const saved = await upsertHrPersonnel(record);
+      savedItems.push(saved);
+    }
+    return savedItems;
+  } catch (err) {
+    wrapDbError('bulkUpsertHrPersonnel', err);
+  }
+}
+
 export async function listHr201Documents(employeeKey?: string): Promise<Hr201Document[]> {
   try {
     const query = db

@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import {
+  bulkUpsertHrPersonnel,
   createHr201Document,
   createHrLeaveApplication,
   createHrTravelAuthority,
@@ -95,6 +96,80 @@ export function createHrRouter(
     }
   });
 
+  const sanitizePersonnelPayload = (
+    employeeKey: string,
+    b: Record<string, unknown>
+  ) => ({
+    employeeKey,
+    empNo: str(b.empNo, 80),
+    fullName: str(b.fullName, 180),
+    department: str(b.department, 40) || 'JHS',
+    positionTitle: str(b.positionTitle, 140),
+    plantillaItemNo: str(b.plantillaItemNo, 100),
+    employmentStatus: str(b.employmentStatus, 60) || 'Permanent',
+    salaryGrade: str(b.salaryGrade, 40),
+    stepIncrement: str(b.stepIncrement, 30) || 'Step 1',
+    dateOfOriginalAppointment: isValidIsoDate(str(b.dateOfOriginalAppointment, 20))
+      ? str(b.dateOfOriginalAppointment, 20)
+      : '',
+    dateOfLastPromotion: isValidIsoDate(str(b.dateOfLastPromotion, 20))
+      ? str(b.dateOfLastPromotion, 20)
+      : '',
+    tin: str(b.tin, 60),
+    gsisNo: str(b.gsisNo, 60),
+    philhealthNo: str(b.philhealthNo, 60),
+    pagibigNo: str(b.pagibigNo, 60),
+    prcLicenseNo: str(b.prcLicenseNo, 60),
+    prcExpiryDate: isValidIsoDate(str(b.prcExpiryDate, 20))
+      ? str(b.prcExpiryDate, 20)
+      : '',
+    highestEducation: str(b.highestEducation, 160),
+    eligibility: str(b.eligibility, 160),
+    bloodType: str(b.bloodType, 20),
+    mobileNumber: str(b.mobileNumber, 40),
+    email: str(b.email, 160),
+    residentialAddress: str(b.residentialAddress, 300),
+    emergencyContactName: str(b.emergencyContactName, 140),
+    emergencyContactRelation: str(b.emergencyContactRelation, 80),
+    emergencyContactPhone: str(b.emergencyContactPhone, 40),
+    notes: str(b.notes, 1000),
+  });
+
+  router.post('/personnel/bulk', async (req: Request, res: Response) => {
+    try {
+      const rawItems = (req.body as { items?: unknown } | undefined)?.items;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        res.status(400).json({ error: 'Provide at least one personnel record to sync.' });
+        return;
+      }
+      if (rawItems.length > 500) {
+        res.status(400).json({ error: 'Bulk sync accepts up to 500 personnel records per batch.' });
+        return;
+      }
+
+      const sanitized = [];
+      for (const entry of rawItems) {
+        const b = (entry || {}) as Record<string, unknown>;
+        const employeeKey = str(b.employeeKey, 160);
+        const fullName = str(b.fullName, 180);
+        if (!employeeKey || !fullName) continue;
+        sanitized.push(sanitizePersonnelPayload(employeeKey, b));
+      }
+
+      if (sanitized.length === 0) {
+        res.status(400).json({ error: 'No valid personnel rows found to sync.' });
+        return;
+      }
+
+      const items = await bulkUpsertHrPersonnel(sanitized);
+      res.json({ items, count: items.length });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to sync personnel records.',
+      });
+    }
+  });
+
   router.put('/personnel/:employeeKey', async (req: Request, res: Response) => {
     try {
       const employeeKey = str(req.params.employeeKey, 160);
@@ -109,41 +184,7 @@ export function createHrRouter(
         return;
       }
 
-      const saved = await upsertHrPersonnel({
-        employeeKey,
-        empNo: str(b.empNo, 80),
-        fullName,
-        department: str(b.department, 40) || 'JHS',
-        positionTitle: str(b.positionTitle, 140),
-        plantillaItemNo: str(b.plantillaItemNo, 100),
-        employmentStatus: str(b.employmentStatus, 60) || 'Permanent',
-        salaryGrade: str(b.salaryGrade, 40),
-        stepIncrement: str(b.stepIncrement, 30) || 'Step 1',
-        dateOfOriginalAppointment: isValidIsoDate(str(b.dateOfOriginalAppointment, 20))
-          ? str(b.dateOfOriginalAppointment, 20)
-          : '',
-        dateOfLastPromotion: isValidIsoDate(str(b.dateOfLastPromotion, 20))
-          ? str(b.dateOfLastPromotion, 20)
-          : '',
-        tin: str(b.tin, 60),
-        gsisNo: str(b.gsisNo, 60),
-        philhealthNo: str(b.philhealthNo, 60),
-        pagibigNo: str(b.pagibigNo, 60),
-        prcLicenseNo: str(b.prcLicenseNo, 60),
-        prcExpiryDate: isValidIsoDate(str(b.prcExpiryDate, 20))
-          ? str(b.prcExpiryDate, 20)
-          : '',
-        highestEducation: str(b.highestEducation, 160),
-        eligibility: str(b.eligibility, 160),
-        bloodType: str(b.bloodType, 20),
-        mobileNumber: str(b.mobileNumber, 40),
-        email: str(b.email, 160),
-        residentialAddress: str(b.residentialAddress, 300),
-        emergencyContactName: str(b.emergencyContactName, 140),
-        emergencyContactRelation: str(b.emergencyContactRelation, 80),
-        emergencyContactPhone: str(b.emergencyContactPhone, 40),
-        notes: str(b.notes, 1000),
-      });
+      const saved = await upsertHrPersonnel(sanitizePersonnelPayload(employeeKey, b));
 
       res.json({ item: saved });
     } catch (err) {

@@ -4,10 +4,12 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   KeyRound,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Trash2,
@@ -38,9 +40,14 @@ import {
   downloadHr201DocumentFile,
   saveHrEmployeeAccount,
   saveHrPersonnel,
+  saveHrPersonnelBulk,
   uploadHr201Document,
   verifyHr201Document,
 } from '../../utils/hrClient';
+import {
+  buildStableHrEmployeeKey,
+  mergeHrPersonnelFromDataSetRow,
+} from '../../utils/datasetHrRules';
 
 interface HrPersonnel201ViewProps {
   employees: SchoolEmployee[];
@@ -50,6 +57,9 @@ interface HrPersonnel201ViewProps {
   adminUsername: string;
   loading: boolean;
   onPersonnelSaved: (item: HrPersonnelRecord) => void;
+  onPersonnelBulkSaved?: (items: HrPersonnelRecord[]) => void;
+  onImportDataSet?: () => void;
+  onDownloadDataSetTemplate?: () => void;
   onDocumentCreated: (item: Hr201Document) => void;
   onDocumentUpdated: (item: Hr201Document) => void;
   onDocumentDeleted: (id: number) => void;
@@ -107,6 +117,9 @@ export function HrPersonnel201View({
   adminUsername,
   loading,
   onPersonnelSaved,
+  onPersonnelBulkSaved,
+  onImportDataSet,
+  onDownloadDataSetTemplate,
   onDocumentCreated,
   onDocumentUpdated,
   onDocumentDeleted,
@@ -118,6 +131,7 @@ export function HrPersonnel201View({
   const [deptFilter, setDeptFilter] = useState<'ALL' | 'JHS' | 'SHS' | 'NTP'>('ALL');
   const [activeTab, setActiveTab] = useState<'profile' | 'vault' | 'access'>('profile');
   const [selectedKey, setSelectedKey] = useState<string>('');
+  const [syncingRoster, setSyncingRoster] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [acctUsername, setAcctUsername] = useState('');
@@ -519,6 +533,60 @@ export function HrPersonnel201View({
     }
   };
 
+  const unsyncedRosterCount = useMemo(() => {
+    if (employees.length === 0) return 0;
+    const savedKeys = new Set(personnelRecords.map((p) => p.employeeKey));
+    const savedEmpNos = new Set(
+      personnelRecords.map((p) => p.empNo.trim().toLowerCase()).filter(Boolean)
+    );
+    const savedNames = new Set(
+      personnelRecords.map((p) => p.fullName.trim().replace(/\s+/g, ' ').toUpperCase())
+    );
+    return employees.filter((emp) => {
+      if (savedKeys.has(emp.id)) return false;
+      const empNoLow = (emp.empNo || '').trim().toLowerCase();
+      if (empNoLow && savedEmpNos.has(empNoLow)) return false;
+      const nameKey = emp.name.trim().replace(/\s+/g, ' ').toUpperCase();
+      if (savedNames.has(nameKey)) return false;
+      return true;
+    }).length;
+  }, [employees, personnelRecords]);
+
+  const handleSyncCurrentRoster = async () => {
+    if (employees.length === 0 || syncingRoster) return;
+    setSyncingRoster(true);
+    try {
+      const hrByKey = new Map(personnelRecords.map((p) => [p.employeeKey, p]));
+      const payload = employees.map((emp) => {
+        const key = buildStableHrEmployeeKey(emp.empNo || '', emp.name, personnelRecords, employees);
+        const existing = hrByKey.get(key);
+        return mergeHrPersonnelFromDataSetRow(
+          {
+            empNo: emp.empNo || '',
+            fullName: emp.name,
+            department: emp.department || 'JHS',
+            positionTitle: emp.positionTitle || '',
+            email: emp.email || '',
+            fields: {},
+          },
+          key,
+          existing
+        );
+      });
+      const res = await saveHrPersonnelBulk(payload);
+      if (onPersonnelBulkSaved) {
+        onPersonnelBulkSaved(res.items);
+      } else {
+        for (const item of res.items) onPersonnelSaved(item);
+      }
+      onToast(`Synced ${res.count} employee${res.count === 1 ? '' : 's'} from DataSet roster to Personnel & 201 Files`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to sync DataSet roster right now.');
+    } finally {
+      setSyncingRoster(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 border-b border-[var(--app-border)] pb-5 sm:flex-row sm:items-end">
@@ -530,17 +598,40 @@ export function HrPersonnel201View({
             Personnel &amp; 201 Files
           </h2>
           <p className="mt-1 text-sm text-[var(--app-ink-secondary)]">
-            Keep complete PDS/plantilla records, government ID numbers, and verified Employee 201 File documents in Cloud SQL.
+            Keep complete PDS/plantilla records, government ID numbers, and verified Employee 201 File documents in Cloud SQL — or import them in bulk from your DataSet Excel.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setAddModalOpen(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
-        >
-          <UserPlus className="h-3.5 w-3.5" />
-          Add Personnel
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {employees.length > 0 && unsyncedRosterCount > 0 && (
+            <button
+              type="button"
+              disabled={syncingRoster}
+              onClick={() => void handleSyncCurrentRoster()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-teal-600/40 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-60 dark:border-teal-500/40 dark:bg-teal-950/60 dark:text-[#7fd4b8] whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingRoster ? 'animate-spin' : ''}`} />
+              Sync Roster ({unsyncedRosterCount})
+            </button>
+          )}
+          {onImportDataSet && (
+            <button
+              type="button"
+              onClick={onImportDataSet}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/50 hover:bg-[var(--app-surface-muted)] whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+              Import DataSet
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setAddModalOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            Add Personnel
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -634,17 +725,39 @@ export function HrPersonnel201View({
               <p className="mt-3 text-sm font-semibold text-[var(--app-ink)]">
                 Select or add an employee
               </p>
-              <p className="mt-1 max-w-sm text-xs text-[var(--app-ink-muted)]">
-                Personnel imported in DataSet appear automatically here. You can also add standalone records right away.
+              <p className="mt-1 max-w-md text-xs text-[var(--app-ink-muted)]">
+                Import your filled Employees DataSet Template.xlsx (Columns AM–BG include Plantilla, Status, SG, TIN, GSIS, PhilHealth, Pag-IBIG, PRC, Education, and Emergency Contact) to populate everyone at once.
               </p>
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(true)}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                Add First Personnel
-              </button>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {onImportDataSet && (
+                  <button
+                    type="button"
+                    onClick={onImportDataSet}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    Import DataSet Excel
+                  </button>
+                )}
+                {onDownloadDataSetTemplate && (
+                  <button
+                    type="button"
+                    onClick={onDownloadDataSetTemplate}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)] hover:bg-[var(--app-surface-muted)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                    Download Template
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAddModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink-secondary)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Add First Personnel
+                </button>
+              </div>
             </div>
           ) : (
             <>

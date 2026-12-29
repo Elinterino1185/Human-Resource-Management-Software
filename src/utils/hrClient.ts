@@ -58,6 +58,20 @@ export async function saveHrPersonnel(
   return data.item;
 }
 
+export async function saveHrPersonnelBulk(
+  records: Omit<HrPersonnelRecord, 'id' | 'updatedAt'>[]
+): Promise<{ items: HrPersonnelRecord[]; count: number }> {
+  const res = await authFetch('/api/hr/personnel/bulk', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: records }),
+  });
+  return readJson<{ items: HrPersonnelRecord[]; count: number }>(
+    res,
+    'Unable to sync personnel records.'
+  );
+}
+
 export async function fetchHr201Documents(employeeKey?: string): Promise<Hr201Document[]> {
   const qs = employeeKey ? `?employeeKey=${encodeURIComponent(employeeKey)}` : '';
   const res = await authFetch(`/api/hr/documents${qs}`, { cache: 'no-store' });

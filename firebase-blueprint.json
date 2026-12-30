@@ -322,6 +322,129 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudBackupMeta": {
+      "title": "CloudBackupMeta",
+      "description": "Metadata manifest for a gzip-compressed, SHA-256-verified SQLite database backup stored in Firestore chunks (strictly owner/admin only).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "schoolName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "schoolId": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^([A-Za-z0-9\\-]+)?$"
+        },
+        "dbFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "encoding": {
+          "type": "string",
+          "enum": ["gzip-base64", "raw-base64"]
+        },
+        "rawSizeBytes": {
+          "type": "integer"
+        },
+        "encodedSizeBytes": {
+          "type": "integer"
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "monthlyPeriodCount": {
+          "type": "integer"
+        },
+        "snapshotCount": {
+          "type": "integer"
+        },
+        "sourceHost": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "schoolName",
+        "schoolId",
+        "dbFileName",
+        "encoding",
+        "rawSizeBytes",
+        "encodedSizeBytes",
+        "chunkCount",
+        "sha256",
+        "monthlyPeriodCount",
+        "snapshotCount",
+        "sourceHost",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudBackupChunk": {
+      "title": "CloudBackupChunk",
+      "description": "Immutable base64 payload chunk (<= 520 KB) belonging to a parent CloudBackupMeta document.",
+      "type": "object",
+      "properties": {
+        "backupId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 520000,
+          "pattern": "^[A-Za-z0-9+/=]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["backupId", "index", "data", "ownerUid", "createdAt"]
     }
   },
   "firestore": {
@@ -344,6 +467,14 @@
     "/release_notes/{releaseId}": {
       "schema": { "$ref": "#/entities/ReleaseNote" },
       "description": "Official release notes and update announcements published by the mother administrator; only active announcements are readable by secondary installations."
+    },
+    "/cloud_backups/{backupId}": {
+      "schema": { "$ref": "#/entities/CloudBackupMeta" },
+      "description": "Manifest documents for free-tier Firebase Firestore cloud backups of the school SQLite database; strictly accessible only by verified owner/admin."
+    },
+    "/cloud_backups/{backupId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CloudBackupChunk" },
+      "description": "Immutable compressed base64 chunks belonging to a parent cloud backup manifest; strictly accessible only by verified owner/admin."
     }
   }
 }

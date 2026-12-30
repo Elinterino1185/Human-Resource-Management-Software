@@ -28,3 +28,25 @@
 10. **ID Poisoning & Invalid School ID**: Document ID `../../admin` or `schoolId: "301982; DROP"` -> `PERMISSION_DENIED` (`isValidSerialId` / `matches('^[A-Za-z0-9\\-]+$')` rejects).
 11. **Counter Tampering & Client Clock Forgery**: Installer sets `activationCount: 0` or forged past timestamp for `usedAt`/`updatedAt` -> `PERMISSION_DENIED`.
 12. **Unverified Admin Email Spoof & Size Exhaustion**: `email_verified: false` admin attempt or `schoolName` > 150 chars / `usedMachine` > 80 chars -> `PERMISSION_DENIED`.
+
+## 3. Cloud Backup Invariants & Adversarial Payloads (`/cloud_backups` & `/chunks`)
+### Invariants
+1. **Strict Admin-Only PII Isolation**: SQLite backups contain employee PII and credential hashes. Every operation (`get`, `list`, `create`, `update`, `delete`) on `/cloud_backups/{backupId}` and `/cloud_backups/{backupId}/chunks/{chunkId}` requires `isAdmin()` (`email_verified == true` AND verified owner email or `/admins/{uid}`).
+2. **Atomic Parent-Child Master Gate**: Every chunk operation verifies parent backup existence (`exists(...)` on read/delete, `existsAfter(...)` on create so atomic `writeBatch` writes succeed cleanly without orphaned chunks).
+3. **Immutable Chunk Integrity**: Chunks are write-once (`allow update: if false;`), strictly capped at `<= 520000` chars base64 (`^[A-Za-z0-9+/=]+$`), `index` in `0..39`, and `chunkId` matching `^chunk-[0-9]{3}$`.
+4. **Checksum & Timestamp Integrity**: Parent metadata requires 64-char lowercase hex `sha256`, `ownerUid == request.auth.uid`, and server `request.time` timestamps (`createdAt` immutable after creation).
+
+### Adversarial Checks
+1. Unauthenticated or non-admin `get`/`list` on `/cloud_backups` -> `PERMISSION_DENIED`.
+2. Spoofed admin email with `email_verified: false` -> `PERMISSION_DENIED`.
+3. Orphaned chunk create with non-existent parent `backupId` -> `PERMISSION_DENIED` (`existsAfter` fails).
+4. Oversized chunk (`> 520000` chars) or invalid base64 payload -> `PERMISSION_DENIED`.
+5. Chunk mutation (`update`) after write -> `PERMISSION_DENIED`.
+6. Shadow field injection (`public: true`) on backup meta or chunk -> `PERMISSION_DENIED` (`hasOnly`).
+7. Invalid `backupId` (`../etc`, `> 64` chars) or `chunkId` (`chunk-9999`) -> `PERMISSION_DENIED`.
+8. `ownerUid` mismatch or forged `createdAt`/`updatedAt` client timestamp -> `PERMISSION_DENIED`.
+9. Tampering with `sha256`, `rawSizeBytes`, `encoding`, or `chunkCount` via `update` -> `PERMISSION_DENIED` (`affectedKeys().hasOnly(['note', 'updatedAt'])`).
+10. `chunkCount > 40` resource exhaustion attempt -> `PERMISSION_DENIED`.
+11. `rawSizeBytes > 26214400` (25 MiB) or `< 100` bytes -> `PERMISSION_DENIED`.
+12. Invalid `encoding` enum (e.g., `'exec-js'`) -> `PERMISSION_DENIED`.
+

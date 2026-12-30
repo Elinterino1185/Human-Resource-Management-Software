@@ -41,6 +41,8 @@ import {
 } from '../../types/dtr';
 import { DEFAULT_SCHOOL_SETTINGS } from '../../data/schoolData';
 import { DesktopPortalModeCard } from './DesktopPortalModeCard';
+import { CloudBackupCard } from './CloudBackupCard';
+import type { CloudBackupSummary } from '../../utils/cloudBackup';
 import {
   getHolidayTargetGroupLabel,
   getMonthKey,
@@ -116,6 +118,7 @@ interface SettingsViewProps {
   dbStats?: SqliteDbStats | null;
   onDownloadSqliteDb?: () => Promise<void>;
   onRestoreSqliteDb?: (file: File) => Promise<SqliteDbStats>;
+  onCloudBackupRestored?: (stats: SqliteDbStats, backup: CloudBackupSummary) => Promise<void>;
   onChangeConnectionMode?: (mode: ConnectionMode) => void;
   onInstallApp?: () => Promise<boolean>;
   theme?: AppThemeId;
@@ -156,6 +159,7 @@ export function SettingsView({
   dbStats = null,
   onDownloadSqliteDb,
   onRestoreSqliteDb,
+  onCloudBackupRestored,
   onChangeConnectionMode,
   onInstallApp,
   theme = 'day',
@@ -1477,6 +1481,14 @@ export function SettingsView({
           </div>
         )}
       </div>
+
+      <CloudBackupCard
+        schoolName={settings.schoolName || ''}
+        schoolId={settings.schoolId || settings.stationCode || ''}
+        dbStats={dbStats}
+        effectiveOnline={effectiveOnline}
+        onBackupRestored={onCloudBackupRestored}
+      />
         </div>
       )}
 

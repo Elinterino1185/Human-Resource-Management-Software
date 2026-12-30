@@ -890,6 +890,31 @@ const MANUAL_SECTIONS: ManualSection[] = [
           },
         ],
       },
+      {
+        heading: 'Free Cloud Backup & Restore (Firebase Firestore)',
+        points: [
+          {
+            lead: 'Keep free Render deployments safe from resets',
+            detail:
+              'Open School Settings → Advanced → Firebase Firestore Cloud Backup, click Sign in with Google using the authorized owner Google account, and click Back Up Now. Your school database (settings, personnel, DTRs, HR records, memos, calendars, and employee accounts) is compressed and saved securely for free ($0/month free tier).',
+          },
+          {
+            lead: 'Turn on Auto-Backup (stays free)',
+            detail:
+              'Check Auto-Backup (every 15 min when changed) so edits save quietly in the background while signed in with Google. Unchanged data is skipped automatically to save daily free quota (50,000 reads and 40,000 writes per day, resetting midnight Pacific).',
+          },
+          {
+            lead: 'Restore anytime in two clicks',
+            detail:
+              'After a server restart or redeploy, open School Settings → Advanced → Firebase Firestore Cloud Backup, sign in with Google, pick your newest backup, and click Restore → Confirm Restore. Keep your 3 newest backups and delete older ones to stay well within free storage.',
+          },
+          {
+            lead: 'First-time Google Sign-In note on Render',
+            detail:
+              'If Google Sign-In shows an unauthorized domain message on your hosted website, add your Render domain (for example, human-resource-management-software.onrender.com) inside Firebase Console → Authentication → Settings → Authorized domains, then sign in again.',
+          },
+        ],
+      },
     ],
   },
   {

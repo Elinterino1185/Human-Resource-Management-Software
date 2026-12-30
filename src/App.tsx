@@ -155,6 +155,11 @@ import {
   setOnUnauthorizedHandler,
 } from './utils/adminAuth';
 import { isSafeRasterLogoDataUrl } from './utils/logoImage';
+import {
+  CloudBackupSummary,
+  readAutoBackupEnabled,
+  saveSqliteBackupToFirestore,
+} from './utils/cloudBackup';
 import { OWNER_ADMIN_EMAIL } from './utils/serialLicense';
 import { logoutMotherAccount } from './utils/motherAuth';
 import {
@@ -994,6 +999,23 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [authAuthenticated, employees, settings, dataSetStartRow, dataSetEndRow]);
 
+  // Optional quota-safe Firestore auto-backup (only runs if admin turned it on & signed in with Google)
+  useEffect(() => {
+    if (!authAuthenticated || !sqliteHydratedRef.current || !effectiveOnline) return;
+    if (!readAutoBackupEnabled()) return;
+    const timer = setTimeout(() => {
+      if (!readAutoBackupEnabled() || !auth.currentUser?.emailVerified) return;
+      void saveSqliteBackupToFirestore({
+        schoolName: settings.schoolName || '',
+        schoolId: settings.schoolId || settings.stationCode || '',
+        monthlyPeriodCount: dbStats?.monthlyPeriodCount || 0,
+        snapshotCount: dbStats?.snapshotCount || 0,
+        respectCooldown: true,
+      }).catch(() => {});
+    }, 20_000);
+    return () => clearTimeout(timer);
+  }, [authAuthenticated, effectiveOnline, employees, settings, sheetsByMonth, dbStats?.monthlyPeriodCount, dbStats?.snapshotCount]);
+
   // Debounced autosave of active month's DTR worksheets to SQLite (only when contents change, never on mere month dropdown switches)
   useEffect(() => {
     if (!authAuthenticated || !sqliteHydratedRef.current) return;
@@ -1356,6 +1378,15 @@ export default function App() {
     applySqliteState(freshState);
     showToast(`Restored SQLite database from "${file.name}"`);
     return stats;
+  };
+
+  const handleCloudBackupRestored = async (
+    _stats: SqliteDbStats,
+    backup: CloudBackupSummary
+  ): Promise<void> => {
+    const freshState = await fetchSqliteState();
+    applySqliteState(freshState);
+    showToast(`Restored database from cloud backup (${backup.schoolName || backup.dbFileName})`);
   };
 
   const handleImportDataSetFile = async (
@@ -3563,6 +3594,7 @@ export default function App() {
                 dbStats={dbStats}
                 onDownloadSqliteDb={handleDownloadSqliteBackup}
                 onRestoreSqliteDb={handleRestoreSqliteBackup}
+                onCloudBackupRestored={handleCloudBackupRestored}
                 onChangeConnectionMode={setConnectionMode}
                 onInstallApp={installStandaloneApp}
                 onUpdateSettings={setSettings}

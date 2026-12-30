@@ -8,7 +8,7 @@ import type {
 } from '../types/hr.ts';
 
 export const DEFAULT_CLOUD_PORTAL_URL =
-  'https://ais-pre-kx3geksup6ef7uys4tca52-477035146229.asia-northeast1.run.app';
+  'https://human-resource-management-software.onrender.com';
 
 export interface HrSyncSnapshotPayload {
   schemaVersion: 1;

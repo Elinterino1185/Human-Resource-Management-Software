@@ -45,9 +45,24 @@ service cloud.firestore {
         && id.size() <= 64
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
+    function isValidBackupId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidChunkId(id) {
+      return id is string
+        && id.size() == 9
+        && id.matches('^chunk-[0-9]{3}$');
+    }
     function isValidSchoolName(val) {
       return val is string
         && val.size() >= 1
+        && val.size() <= 150;
+    }
+    function isValidOptionalSchoolName(val) {
+      return val is string
         && val.size() <= 150;
     }
     function isValidSchoolId(val) {
@@ -55,6 +70,11 @@ service cloud.firestore {
         && val.size() >= 1
         && val.size() <= 30
         && val.matches('^[A-Za-z0-9\\-]+$');
+    }
+    function isValidOptionalSchoolId(val) {
+      return val is string
+        && val.size() <= 30
+        && (val == '' || val.matches('^[A-Za-z0-9\\-]+$'));
     }
     function isSafeOptionalUrl(val) {
       return val is string
@@ -307,6 +327,109 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCloudBackupMeta(data) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'schoolName',
+          'schoolId',
+          'dbFileName',
+          'encoding',
+          'rawSizeBytes',
+          'encodedSizeBytes',
+          'chunkCount',
+          'sha256',
+          'monthlyPeriodCount',
+          'snapshotCount',
+          'sourceHost',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'schoolName',
+          'schoolId',
+          'dbFileName',
+          'encoding',
+          'rawSizeBytes',
+          'encodedSizeBytes',
+          'chunkCount',
+          'sha256',
+          'monthlyPeriodCount',
+          'snapshotCount',
+          'sourceHost',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidBackupId(data.id)
+        && data.ownerUid is string
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && isValidOptionalSchoolName(data.schoolName)
+        && isValidOptionalSchoolId(data.schoolId)
+        && data.dbFileName is string
+        && data.dbFileName.size() >= 1
+        && data.dbFileName.size() <= 64
+        && data.encoding is string
+        && data.encoding in ['gzip-base64', 'raw-base64']
+        && data.rawSizeBytes is int
+        && data.rawSizeBytes >= 100
+        && data.rawSizeBytes <= 26214400
+        && data.encodedSizeBytes is int
+        && data.encodedSizeBytes >= 1
+        && data.encodedSizeBytes <= 20000000
+        && data.chunkCount is int
+        && data.chunkCount >= 1
+        && data.chunkCount <= 40
+        && data.sha256 is string
+        && data.sha256.size() == 64
+        && data.sha256.matches('^[a-f0-9]{64}$')
+        && data.monthlyPeriodCount is int
+        && data.monthlyPeriodCount >= 0
+        && data.monthlyPeriodCount <= 10000
+        && data.snapshotCount is int
+        && data.snapshotCount >= 0
+        && data.snapshotCount <= 10000
+        && data.sourceHost is string
+        && data.sourceHost.size() <= 120
+        && data.note is string
+        && data.note.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudBackupChunk(data) {
+      return data.keys().hasAll([
+          'backupId',
+          'index',
+          'data',
+          'ownerUid',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'backupId',
+          'index',
+          'data',
+          'ownerUid',
+          'createdAt'
+        ])
+        && isValidBackupId(data.backupId)
+        && data.index is int
+        && data.index >= 0
+        && data.index < 40
+        && data.data is string
+        && data.data.size() >= 1
+        && data.data.size() <= 520000
+        && data.data.matches('^[A-Za-z0-9+/=]+$')
+        && data.ownerUid is string
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
     function isOneTimeInstallerActivation(serialId) {
       return existing().status == 'available'
         && incoming().status == 'used'
@@ -499,6 +622,60 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdmin() && isValidReleaseId(releaseId);
+    }
+
+    // Collection: /cloud_backups/{backupId} (contains full SQLite school backup — verified owner/admin only)
+    match /cloud_backups/{backupId} {
+      allow get: if isAdmin() && isValidBackupId(backupId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidBackupId(backupId)
+        && isValidCloudBackupMeta(incoming())
+        && incoming().id == backupId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidBackupId(backupId)
+        && isValidCloudBackupMeta(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'note',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidBackupId(backupId);
+
+      // Subcollection: /cloud_backups/{backupId}/chunks/{chunkId} (immutable write-once chunks; parent Master Gate)
+      match /chunks/{chunkId} {
+        allow get: if isAdmin()
+          && isValidBackupId(backupId)
+          && isValidChunkId(chunkId)
+          && exists(/databases/$(database)/documents/cloud_backups/$(backupId));
+        allow list: if isAdmin()
+          && exists(/databases/$(database)/documents/cloud_backups/$(backupId));
+
+        allow create: if isAdmin()
+          && isValidBackupId(backupId)
+          && isValidChunkId(chunkId)
+          && isValidCloudBackupChunk(incoming())
+          && incoming().backupId == backupId
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/cloud_backups/$(backupId));
+
+        allow update: if false;
+
+        allow delete: if isAdmin()
+          && isValidBackupId(backupId)
+          && isValidChunkId(chunkId)
+          && exists(/databases/$(database)/documents/cloud_backups/$(backupId));
+      }
     }
   }
 }

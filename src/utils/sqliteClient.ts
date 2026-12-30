@@ -155,11 +155,33 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export async function uploadSqliteDatabaseFile(
-  file: File
+export async function fetchSqliteDatabaseBuffer(): Promise<{
+  bytes: Uint8Array;
+  fileName: string;
+}> {
+  const res = await authFetch('/api/db/export-file', { cache: 'no-store' });
+  if (!res.ok) {
+    let message = 'Could not export SQLite database.';
+    try {
+      const errData = (await res.json()) as { error?: string };
+      if (errData.error) message = errData.error;
+    } catch {
+      // Ignore parse error
+    }
+    throw new Error(message);
+  }
+  const buf = await res.arrayBuffer();
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return {
+    bytes: new Uint8Array(buf),
+    fileName: match?.[1] || 'payroll-reports.db',
+  };
+}
+
+export async function uploadSqliteDatabaseBase64(
+  fileBase64: string
 ): Promise<SqliteDbStats> {
-  const buf = await file.arrayBuffer();
-  const fileBase64 = arrayBufferToBase64(buf);
   const res = await authFetch('/api/db/import-file', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -167,9 +189,17 @@ export async function uploadSqliteDatabaseFile(
   });
   const data = await parseResponseJson<{ ok: boolean; dbStats: SqliteDbStats }>(
     res,
-    'Could not import that SQLite database file.'
+    'Could not restore that SQLite database backup.'
   );
   return data.dbStats;
+}
+
+export async function uploadSqliteDatabaseFile(
+  file: File
+): Promise<SqliteDbStats> {
+  const buf = await file.arrayBuffer();
+  const fileBase64 = arrayBufferToBase64(buf);
+  return uploadSqliteDatabaseBase64(fileBase64);
 }
 
 export function formatDbSize(bytes: number): string {

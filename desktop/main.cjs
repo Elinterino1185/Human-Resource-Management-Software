@@ -201,7 +201,7 @@ function probeHttpUrl(urlStr, timeoutMs = 6000, redirectsLeft = 4) {
 }
 
 const DEFAULT_CLOUD_PORTAL_URL =
-  'https://ais-pre-kx3geksup6ef7uys4tca52-477035146229.asia-northeast1.run.app';
+  'https://human-resource-management-software.onrender.com';
 let currentPortalConfig = null;
 
 function getPortalConfigPath() {

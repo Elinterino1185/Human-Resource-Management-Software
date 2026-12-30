@@ -35,6 +35,7 @@ import {
   UploadModalSummary,
   UploadProgressModal,
 } from './UploadProgressModal';
+import { FileDropzone } from '../ui/FileDropzone';
 import {
   CSC_LEAVE_TYPES,
   formatLeaveEligibilitySummary,
@@ -235,6 +236,23 @@ export function EmployeeWorksheetView({
     entry: DailyAttendanceEntry;
   } | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoDragging, setPhotoDragging] = useState(false);
+
+  const handleEmployeePhotoFile = async (file: File | undefined) => {
+    if (!file || !onUpdateEmployeePhoto) return;
+    setImportError(null);
+    setPhotoBusy(true);
+    try {
+      const dataUrl = await processEmployeePhotoFile(file);
+      onUpdateEmployeePhoto(active.employee.id, dataUrl);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Unable to save employee photo.'
+      );
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   const active =
     summaries.find((s) => s.employee.id === activeEmployeeId) || summaries[0];
@@ -587,22 +605,10 @@ export function EmployeeWorksheetView({
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 className="hidden"
-                onChange={async (e) => {
+                onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
-                  if (!file || !onUpdateEmployeePhoto) return;
-                  setImportError(null);
-                  setPhotoBusy(true);
-                  try {
-                    const dataUrl = await processEmployeePhotoFile(file);
-                    onUpdateEmployeePhoto(active.employee.id, dataUrl);
-                  } catch (err) {
-                    setImportError(
-                      err instanceof Error ? err.message : 'Unable to save employee photo.'
-                    );
-                  } finally {
-                    setPhotoBusy(false);
-                  }
+                  void handleEmployeePhotoFile(file);
                 }}
               />
               {(() => {
@@ -620,12 +626,33 @@ export function EmployeeWorksheetView({
                     type="button"
                     disabled={photoBusy || !onUpdateEmployeePhoto}
                     onClick={() => photoInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      if (!photoBusy && onUpdateEmployeePhoto) {
+                        e.preventDefault();
+                        setPhotoDragging(true);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setPhotoDragging(false);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setPhotoDragging(false);
+                      const file = e.dataTransfer?.files?.[0];
+                      if (file) void handleEmployeePhotoFile(file);
+                    }}
                     title={
                       safePhoto
-                        ? `Change photo for ${active.employee.name}`
-                        : `Upload photo for ${active.employee.name}`
+                        ? `Drop or click to change photo for ${active.employee.name}`
+                        : `Drop or click to upload photo for ${active.employee.name}`
                     }
-                    className="relative flex h-20 w-20 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-[var(--app-border)] bg-[var(--app-surface-muted)] text-[var(--app-ink-muted)] transition-colors hover:border-teal-600/70 hover:text-teal-700 disabled:cursor-default dark:hover:text-teal-300"
+                    className={`relative flex h-20 w-20 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed text-[var(--app-ink-muted)] transition-colors disabled:cursor-default ${
+                      photoDragging
+                        ? 'border-teal-600 bg-teal-50/80 text-teal-800 dark:border-teal-400 dark:bg-teal-950/45 dark:text-teal-200'
+                        : 'border-[var(--app-border)] bg-[var(--app-surface-muted)] hover:border-teal-600/70 hover:text-teal-700 dark:hover:text-teal-300'
+                    }`}
                   >
                     {photoBusy ? (
                       <Loader2 className="h-5 w-5 animate-spin text-teal-700 dark:text-teal-300" />
@@ -786,20 +813,39 @@ export function EmployeeWorksheetView({
                 {active.totalDedFormatted}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+            <div className="w-full space-y-2.5">
+              <FileDropzone
+                compact
+                accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp"
                 disabled={isImporting}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
-              >
-                {isImporting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <FileUp className="h-3.5 w-3.5" />
-                )}
-                {isImporting ? 'Reading DTR...' : 'Import DTR'}
-              </button>
+                busy={isImporting}
+                busyText={
+                  importingFileName
+                    ? `Reading timestamps from ${importingFileName}...`
+                    : 'Reading DTR...'
+                }
+                title={`Drop ${active.employee.name}'s PDF or image DTR here, or click to browse`}
+                subtitle={`Target: ${MONTH_NAMES[month - 1]} ${year} · Supports PDF, PNG, JPG, and WebP`}
+                icon={<FileUp className="h-4 w-4" />}
+                onFilesSelected={(files) => {
+                  const file = files[0];
+                  if (file) void handleDirectDtrUpload(file);
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isImporting}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
+                >
+                  {isImporting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileUp className="h-3.5 w-3.5" />
+                  )}
+                  {isImporting ? 'Reading DTR...' : 'Import DTR'}
+                </button>
               {onEmailEmployee && (
                 <button
                   type="button"
@@ -852,6 +898,7 @@ export function EmployeeWorksheetView({
                 <RotateCcw className="h-3.5 w-3.5" />
                 Clear
               </button>
+              </div>
             </div>
           </div>
         </div>

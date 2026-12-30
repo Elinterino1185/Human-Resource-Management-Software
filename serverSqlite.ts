@@ -218,6 +218,73 @@ function ensureSchema(db: Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_hr_locators_emp
       ON hr_locator_slips(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_doc_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      doc_type TEXT NOT NULL,
+      other_doc_type TEXT NOT NULL DEFAULT '',
+      purpose TEXT NOT NULL,
+      first_day_of_service TEXT NOT NULL DEFAULT '',
+      attachment_file_name TEXT NOT NULL DEFAULT '',
+      attachment_mime_type TEXT NOT NULL DEFAULT '',
+      attachment_size_bytes INTEGER NOT NULL DEFAULT 0,
+      attachment_data_url TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending',
+      hr_remarks TEXT NOT NULL DEFAULT '',
+      processed_by TEXT NOT NULL DEFAULT '',
+      processed_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_doc_requests_emp
+      ON hr_doc_requests(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_profile_update_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      field_key TEXT NOT NULL,
+      field_label TEXT NOT NULL,
+      current_value TEXT NOT NULL DEFAULT '',
+      new_value TEXT NOT NULL,
+      remarks TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending',
+      reviewed_by TEXT NOT NULL DEFAULT '',
+      reviewer_remarks TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_profile_updates_emp
+      ON hr_profile_update_requests(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_school_memos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      memo_number TEXT NOT NULL DEFAULT '',
+      series TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL DEFAULT 'memo',
+      calendar_month TEXT NOT NULL DEFAULT '',
+      issued_date TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT '',
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      file_data_url TEXT NOT NULL DEFAULT '',
+      uploaded_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_school_memos_kind
+      ON hr_school_memos(kind, issued_date DESC, created_at DESC);
   `);
 
   const ensureColumns = (table: string, columns: [string, string][]) => {

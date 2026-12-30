@@ -11,22 +11,32 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ComputedEmployeeSummary, SchoolEmployee, SchoolSettings } from '../../types/dtr';
-import type { HrLeaveApplication, HrPersonnelRecord, HrRequestStatus } from '../../types/hr';
+import type {
+  FilingConflictItem,
+  HrLeaveApplication,
+  HrPersonnelRecord,
+  HrRequestStatus,
+} from '../../types/hr';
 import {
   CSC_LEAVE_TYPES,
   getEligibleLeavesForEmployee,
+  getLeaveRuleGuide,
+  validateLeaveFilingRules,
 } from '../../utils/cscLeaveRules';
 import {
+  buildSchoolHeaderFromSettings,
   calculateWorkingDaysInclusive,
-  formatPeso,
   formatShortDateRange,
   getStatusLabelClass,
 } from '../../utils/hrRules';
 import {
+  checkHrFilingOverlap,
   createHrLeaveApplication,
   deleteHrLeaveApplication,
+  HrSupersedeConflictError,
   updateHrLeaveStatus,
 } from '../../utils/hrClient';
+import { OfficialHrFormsModal } from './OfficialHrFormsModal';
 
 interface HrLeaveApplicationsViewProps {
   employees: SchoolEmployee[];
@@ -74,6 +84,10 @@ export function HrLeaveApplicationsView({
     action: 'Approved' | 'Disapproved';
   } | null>(null);
   const [decisionRemarks, setDecisionRemarks] = useState('');
+  const [conflictPrompt, setConflictPrompt] = useState<{
+    conflicts: FilingConflictItem[];
+  } | null>(null);
+  const schoolHeader = useMemo(() => buildSchoolHeaderFromSettings(settings), [settings]);
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -166,11 +180,14 @@ export function HrLeaveApplicationsView({
     [form.startDate, form.endDate, holidayIsoSet]
   );
 
+  const selectedSummary = useMemo(
+    () => (selectedStaff ? summaries.find((s) => s.employee.id === selectedStaff.key) || null : null),
+    [selectedStaff, summaries]
+  );
+
   const availableCredit = useMemo(() => {
-    if (!selectedStaff || !selectedLeaveDef) return 0;
-    const summary = summaries.find((s) => s.employee.id === selectedStaff.key);
-    if (!summary) return 0;
-    const c = summary.leaveCredits;
+    if (!selectedSummary || !selectedLeaveDef) return 0;
+    const c = selectedSummary.leaveCredits;
     if (selectedLeaveDef.id === 'sl_paid') {
       return (c.category === 'teaching' ? c.vsc.remaining : c.sl.remaining) ?? 0;
     }
@@ -181,7 +198,37 @@ export function HrLeaveApplicationsView({
     if (selectedLeaveDef.id === 'spl') return c.spl.remaining ?? 0;
     if (selectedLeaveDef.id === 'solo_parent') return c.soloParent.remaining ?? 0;
     return 0;
-  }, [selectedStaff, selectedLeaveDef, summaries]);
+  }, [selectedSummary, selectedLeaveDef]);
+
+  const ruleGuide = useMemo(
+    () => (selectedLeaveDef ? getLeaveRuleGuide(selectedLeaveDef.id) : null),
+    [selectedLeaveDef]
+  );
+
+  const liveValidation = useMemo(() => {
+    if (!selectedLeaveDef) return null;
+    const c = selectedSummary?.leaveCredits;
+    const staffKey = selectedStaff?.key;
+    return validateLeaveFilingRules({
+      leaveTypeId: selectedLeaveDef.id,
+      startDate: form.startDate,
+      endDate: form.endDate,
+      workingDays,
+      todayIso,
+      allowBackdated: true,
+      employee: selectedStaff?.employee,
+      existingLeaves: staffKey
+        ? leaveApplications.filter((l) => l.employeeKey === staffKey)
+        : [],
+      availableCredits: c
+        ? {
+            vlRemaining: c.vl.remaining ?? undefined,
+            wellnessRemaining: c.wellness.remaining ?? undefined,
+            splRemaining: c.spl.remaining ?? undefined,
+          }
+        : undefined,
+    });
+  }, [selectedLeaveDef, selectedSummary, selectedStaff, form.startDate, form.endDate, workingDays, todayIso, leaveApplications]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -198,12 +245,17 @@ export function HrLeaveApplicationsView({
 
   const openNewModal = () => {
     setFormError(null);
+    setConflictPrompt(null);
+    const firstStaff = staffOptions[0];
+    const firstEligible = firstStaff?.employee
+      ? getEligibleLeavesForEmployee(firstStaff.employee).map((r) => r.leave)
+      : CSC_LEAVE_TYPES;
     setForm({
-      employeeKey: staffOptions[0]?.key || '__manual__',
+      employeeKey: firstStaff?.key || '__manual__',
       manualName: '',
       manualPosition: '',
       manualDept: 'JHS',
-      leaveTypeId: 'sl_paid',
+      leaveTypeId: firstEligible[0]?.id || 'sl_paid',
       startDate: todayIso,
       endDate: todayIso,
       commutation: 'Not Requested',
@@ -213,8 +265,7 @@ export function HrLeaveApplicationsView({
     setModalOpen(true);
   };
 
-  const handleSubmitLeave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitLeavePayload = async (confirmSupersede: boolean) => {
     setFormError(null);
     const isManual = form.employeeKey === '__manual__' || staffOptions.length === 0;
     const employeeName = isManual ? form.manualName.trim() : selectedStaff?.name || '';
@@ -233,9 +284,25 @@ export function HrLeaveApplicationsView({
       setFormError('Selected inclusive dates contain zero working weekdays.');
       return;
     }
+    if (liveValidation && !liveValidation.ok && liveValidation.error) {
+      setFormError(liveValidation.error);
+      return;
+    }
 
     setSubmitting(true);
     try {
+      if (!confirmSupersede) {
+        const conflicts = await checkHrFilingOverlap({
+          employeeKey,
+          startDate: form.startDate,
+          endDate: form.endDate,
+        }).catch(() => [] as FilingConflictItem[]);
+        if (conflicts.length > 0) {
+          setConflictPrompt({ conflicts });
+          return;
+        }
+      }
+
       const created = await createHrLeaveApplication({
         employeeKey,
         employeeName,
@@ -254,15 +321,26 @@ export function HrLeaveApplicationsView({
         locationDetail: form.locationDetail.trim(),
         reason: form.reason.trim(),
         creditBalanceAtFiling: availableCredit,
+        confirmSupersede,
       });
       onLeaveCreated(created);
+      setConflictPrompt(null);
       setModalOpen(false);
       onToast(`Filed leave application ${created.controlNo}`);
     } catch (err) {
+      if (err instanceof HrSupersedeConflictError) {
+        setConflictPrompt({ conflicts: err.conflicts });
+        return;
+      }
       setFormError(err instanceof Error ? err.message : 'Unable to file leave application.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmitLeave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitLeavePayload(false);
   };
 
   const handleConfirmDecision = async (e: React.FormEvent) => {
@@ -547,7 +625,19 @@ export function HrLeaveApplicationsView({
                   <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Employee *</span>
                   <select
                     value={form.employeeKey}
-                    onChange={(e) => setForm({ ...form, employeeKey: e.target.value })}
+                    onChange={(e) => {
+                      const nextKey = e.target.value;
+                      const nextStaff = staffOptions.find((s) => s.key === nextKey);
+                      const nextEligible = nextStaff?.employee
+                        ? getEligibleLeavesForEmployee(nextStaff.employee).map((r) => r.leave)
+                        : CSC_LEAVE_TYPES;
+                      const keepType = nextEligible.some((l) => l.id === form.leaveTypeId);
+                      setForm({
+                        ...form,
+                        employeeKey: nextKey,
+                        leaveTypeId: keepType ? form.leaveTypeId : nextEligible[0]?.id || 'sl_paid',
+                      });
+                    }}
                     className={inputCls}
                   >
                     {staffOptions.map((s) => (
@@ -598,7 +688,7 @@ export function HrLeaveApplicationsView({
               <label className="block space-y-1">
                 <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Type of Leave *</span>
                 <select
-                  value={form.leaveTypeId}
+                  value={selectedLeaveDef?.id || form.leaveTypeId}
                   onChange={(e) => setForm({ ...form, leaveTypeId: e.target.value })}
                   className={inputCls}
                 >
@@ -615,6 +705,34 @@ export function HrLeaveApplicationsView({
                   </p>
                 )}
               </label>
+
+              {ruleGuide && (
+                <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 p-3 text-[11px]">
+                  <div className="font-semibold text-[var(--app-ink)]">
+                    {ruleGuide.title} · <span className="font-normal text-[var(--app-ink-muted)]">{ruleGuide.legalBasis}</span>
+                  </div>
+                  <div className="mt-1 text-[var(--app-ink-secondary)]">{ruleGuide.notes}</div>
+                  {ruleGuide.requirements.length > 0 && (
+                    <div className="mt-1 text-[var(--app-ink-muted)]">
+                      Required: {ruleGuide.requirements.join('; ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {liveValidation && !liveValidation.ok && liveValidation.error && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{liveValidation.error}</span>
+                </div>
+              )}
+
+              {liveValidation?.ok && liveValidation.warning && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{liveValidation.warning}</span>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="block space-y-1">
@@ -773,140 +891,70 @@ export function HrLeaveApplicationsView({
         </div>
       )}
 
-      </div>
-
-      {/* Printable CS Form No. 6 Preview */}
-      {printTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-[2px] print:static print:inset-auto print:block print:overflow-visible print:bg-white print:p-0 print:backdrop-blur-none">
-          <div className="hr-print-sheet w-full max-w-2xl rounded-xl border border-[var(--app-border)] bg-white text-slate-900 shadow-2xl">
-            <div className="no-print flex items-center justify-between border-b border-slate-200 px-5 py-3">
-              <span className="text-xs font-semibold text-slate-700">
-                Print Preview — CS Form No. 6 ({printTarget.controlNo})
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  Print
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintTarget(null)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700"
-                >
-                  Close
-                </button>
+      {/* Supersede Conflict Confirmation Modal */}
+      {conflictPrompt && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="text-sm font-bold text-[var(--app-ink)]">
+                Conflicting Filing Detected
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConflictPrompt(null)}
+                aria-label="Close modal"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <p className="text-[var(--app-ink-secondary)]">
+                An existing active filing overlaps with these dates. Submitting now will supersede the existing filing(s) below:
+              </p>
+              <div className="space-y-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 p-3">
+                {conflictPrompt.conflicts.map((c) => (
+                  <div key={`${c.kind}-${c.id}`} className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-semibold text-[var(--app-ink)]">{c.controlNo}</span>
+                      <span className="ml-2 text-[var(--app-ink-secondary)]">{c.label}</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                      {formatShortDateRange(c.startDate, c.endDate)} · {c.status}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
-            <div className="space-y-4 p-8 text-xs">
-              <div className="text-center">
-                <div className="text-[11px] font-medium">Republic of the Philippines · Department of Education</div>
-                <div className="text-xs font-semibold">{settings.regionDivision || 'Schools Division Office'}</div>
-                <div className="text-sm font-bold">{settings.schoolName || 'School Name'}</div>
-                <h4 className="mt-3 text-base font-bold tracking-wide uppercase">
-                  Application for Leave
-                </h4>
-                <div className="font-mono text-[11px] text-slate-600">
-                  Control No. {printTarget.controlNo} · Civil Service Form No. 6
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 border-y border-slate-300 py-3">
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Office / Department</span>
-                  <div className="font-semibold">{printTarget.department}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Date of Filing</span>
-                  <div className="font-mono font-semibold">{printTarget.dateFiled}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Name</span>
-                  <div className="font-semibold">{printTarget.employeeName}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Position</span>
-                  <div className="font-semibold">{printTarget.positionTitle || '—'}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Monthly Salary</span>
-                  <div className="font-mono font-semibold">
-                    {printTarget.monthlySalary > 0 ? formatPeso(printTarget.monthlySalary) : '—'}
-                  </div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Employee No.</span>
-                  <div className="font-mono font-semibold">{printTarget.empNo || '—'}</div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 border-b border-slate-300 pb-3">
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Type of Leave Availed Of</span>
-                  <div className="font-semibold">
-                    {printTarget.leaveTypeLabel} ({printTarget.withPay ? 'With Pay' : 'Without Pay'})
-                  </div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Details / Location</span>
-                  <div>{printTarget.locationDetail || '—'}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Inclusive Dates</span>
-                  <div className="font-semibold">
-                    {formatShortDateRange(printTarget.startDate, printTarget.endDate)}
-                  </div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Number of Working Days</span>
-                  <div className="font-mono font-semibold">{printTarget.workingDays} day(s)</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Commutation</span>
-                  <div>{printTarget.commutation}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Status</span>
-                  <div className="font-semibold">{printTarget.status}</div>
-                </div>
-                {printTarget.reason && (
-                  <div className="col-span-2">
-                    <span className="text-[10px] uppercase text-slate-500">Reason / Remarks</span>
-                    <div>{printTarget.reason}</div>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-8 pt-6 text-center">
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">
-                    {settings.hrmoName || settings.certifiedByName || '_______________________'}
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-600">
-                    {settings.hrmoTitle || 'Administrative Officer / HRMO'}
-                  </div>
-                </div>
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">
-                    {printTarget.approverName || settings.approvedByName || '_______________________'}
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-600">
-                    {settings.approvedByTitle || 'School Principal / Authorized Official'}
-                  </div>
-                </div>
-              </div>
-              {printTarget.approverRemarks && (
-                <div className="rounded border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
-                  <strong>Approver Remarks:</strong> {printTarget.approverRemarks}
-                </div>
-              )}
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setConflictPrompt(null)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)]"
+              >
+                Go Back
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitLeavePayload(true)}
+                className="rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+              >
+                {submitting ? 'Submitting...' : 'Supersede & Submit'}
+              </button>
             </div>
           </div>
         </div>
       )}
+
+      </div>
+
+      <OfficialHrFormsModal
+        open={Boolean(printTarget)}
+        record={printTarget ? { kind: 'leave', data: printTarget } : null}
+        schoolHeader={schoolHeader}
+        onClose={() => setPrintTarget(null)}
+      />
     </div>
   );
 }

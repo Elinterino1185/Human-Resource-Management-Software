@@ -1,20 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileDropzone } from '../ui/FileDropzone';
 import {
   AlertCircle,
+  AlertTriangle,
+  Award,
+  Calendar,
+  CalendarClock,
   CalendarPlus,
   CheckCircle2,
+  ClipboardCheck,
+  Clock,
   Download,
+  Eye,
+  FileCheck2,
   FileText,
   FolderOpen,
   KeyRound,
   Lock,
   LogOut,
   MapPin,
+  Megaphone,
   Moon,
   Plane,
   Plus,
   Printer,
   Save,
+  Search,
   Sun,
   Trash2,
   Upload,
@@ -22,29 +33,49 @@ import {
   X,
 } from 'lucide-react';
 import { AppThemeId, isDarkTheme, switchThemeMode } from '../../utils/themes';
+import type { Department } from '../../types/dtr';
 import type {
+  EmployeeDtrSummaryPayload,
   EmployeeSelfServicePayload,
+  FilingConflictItem,
   Hr201CategoryId,
   Hr201Document,
+  HrDocRequestType,
+  HrDocumentRequest,
   HrLeaveApplication,
   HrLocatorSlip,
   HrLocatorType,
+  HrPersonnelRecord,
+  HrProfileUpdateFieldKey,
+  HrSchoolMemoItem,
   HrTravelAuthority,
   HrTravelFundSource,
   HrTravelScope,
   HrTravelType,
 } from '../../types/hr';
-import { CSC_LEAVE_TYPES } from '../../utils/cscLeaveRules';
+import {
+  CSC_LEAVE_TYPES,
+  getEligibleLeavesForEmployee,
+  getLeaveRuleGuide,
+  validateLeaveFilingRules,
+} from '../../utils/cscLeaveRules';
+import { MONTH_NAMES } from '../../utils/dtrEngine';
 import {
   calculateCalendarDaysInclusive,
+  calculateTimeDurationLabel,
   calculateWorkingDaysInclusive,
   compute201Completeness,
   formatShortDateRange,
+  formatShortMonthDate,
+  formatTime12hSimple,
+  formatTimeRange12h,
   getHr201CategoryLabel,
   getStatusLabelClass,
   hasOfficialTrackingNumber,
   HR_201_CHECKLIST,
+  HR_DOC_REQUEST_TYPES,
   HR_LOCATOR_TYPES,
+  HR_PROFILE_UPDATE_FIELDS,
   HR_TRAVEL_FUND_SOURCES,
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
@@ -52,17 +83,26 @@ import {
   validate201FileDataUrl,
 } from '../../utils/hrRules';
 import {
+  cancelEmployeeDocRequest,
   cancelEmployeeLeave,
   cancelEmployeeLocator,
   cancelEmployeeTravel,
   changeEmployeePassword,
+  checkEmployeeFilingOverlap,
   deleteEmployeeDocument,
+  downloadEmployeeDocRequestAttachment,
   downloadEmployeeDocument,
+  downloadEmployeeMemoFile,
   fetchEmployeeMe,
+  fetchEmployeeMemoBlobUrl,
+  fetchEmployeeMonthlyDtr,
   logoutEmployee,
+  submitEmployeeDocRequest,
   submitEmployeeLeave,
   submitEmployeeLocator,
+  submitEmployeeProfileUpdate,
   submitEmployeeTravel,
+  SupersedeConflictError,
   updateEmployeeProfile,
   uploadEmployeeDocument,
 } from '../../utils/employeeClient';
@@ -75,7 +115,43 @@ interface EmployeeSelfServiceViewProps {
   onToast: (message: string) => void;
 }
 
-type PortalTab = 'vault' | 'leaves' | 'travels' | 'locators' | 'profile';
+type PortalTab =
+  | 'vault'
+  | 'dtr'
+  | 'credits'
+  | 'leaves'
+  | 'travels'
+  | 'locators'
+  | 'requests'
+  | 'memos'
+  | 'profile';
+
+interface PendingSupersedePrompt {
+  title: string;
+  conflicts: FilingConflictItem[];
+  onConfirm: () => Promise<void>;
+}
+
+const PROFILE_FIELD_READERS: Record<
+  HrProfileUpdateFieldKey,
+  (p: HrPersonnelRecord | null, fallbackEmail: string, fallbackPos: string) => string
+> = {
+  email: (p, email) => p?.email || email || '',
+  mobileNumber: (p) => p?.mobileNumber || '',
+  residentialAddress: (p) => p?.residentialAddress || '',
+  positionTitle: (p, _e, pos) => p?.positionTitle || pos || '',
+  plantillaItemNo: (p) => p?.plantillaItemNo || '',
+  dateOfOriginalAppointment: (p) => p?.dateOfOriginalAppointment || '',
+  dateOfLastPromotion: (p) => p?.dateOfLastPromotion || '',
+  tin: (p) => p?.tin || '',
+  gsisNo: (p) => p?.gsisNo || '',
+  philhealthNo: (p) => p?.philhealthNo || '',
+  pagibigNo: (p) => p?.pagibigNo || '',
+  prcLicenseNo: (p) => p?.prcLicenseNo || '',
+  eligibility: (p) => p?.eligibility || '',
+  highestEducation: (p) => p?.highestEducation || '',
+  other: () => '',
+};
 
 export function EmployeeSelfServiceView({
   theme,
@@ -89,6 +165,16 @@ export function EmployeeSelfServiceView({
   const [tab, setTab] = useState<PortalTab>('vault');
   const hasLoadedRef = useRef(false);
 
+  const now = new Date();
+  const todayIso = now.toISOString().slice(0, 10);
+
+  // DTR viewer state
+  const [dtrMonth, setDtrMonth] = useState(now.getMonth() + 1);
+  const [dtrYear, setDtrYear] = useState(now.getFullYear());
+  const [dtrPayload, setDtrPayload] = useState<EmployeeDtrSummaryPayload | null>(null);
+  const [dtrLoading, setDtrLoading] = useState(false);
+  const [dtrError, setDtrError] = useState<string | null>(null);
+
   // Upload 201 modal
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
@@ -101,10 +187,8 @@ export function EmployeeSelfServiceView({
   const [uploadRemarks, setUploadRemarks] = useState('');
   const [uploadFileName, setUploadFileName] = useState('');
   const [uploadFileDataUrl, setUploadFileDataUrl] = useState('');
-  const fileRef = useRef<HTMLInputElement>(null);
 
   // Leave modal
-  const todayIso = new Date().toISOString().slice(0, 10);
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
@@ -139,18 +223,51 @@ export function EmployeeSelfServiceView({
     itineraryNotes: '',
   });
 
-  // Locator slip modal
+  // Locator slip modal (uses Start/End time pickers)
   const [locatorModalOpen, setLocatorModalOpen] = useState(false);
   const [locatorBusy, setLocatorBusy] = useState(false);
   const [locatorError, setLocatorError] = useState<string | null>(null);
   const [locatorForm, setLocatorForm] = useState({
     locatorType: 'On Official Business' as HrLocatorType,
     locatorDate: todayIso,
-    timeRange: '08:00 AM - 05:00 PM',
+    startTime: '08:00',
+    endTime: '17:00',
     destination: '',
     permanentStation: '',
     purpose: '',
   });
+
+  // Conflict Supersede Modal
+  const [supersedePrompt, setSupersedePrompt] = useState<PendingSupersedePrompt | null>(null);
+  const [supersedeBusy, setSupersedeBusy] = useState(false);
+
+  // HR Document Request form state
+  const [docReqType, setDocReqType] = useState<HrDocRequestType>('Certificate of Employment');
+  const [docReqOther, setDocReqOther] = useState('');
+  const [docReqPurpose, setDocReqPurpose] = useState('');
+  const [docReqFirstDay, setDocReqFirstDay] = useState('');
+  const [docReqFileName, setDocReqFileName] = useState('');
+  const [docReqFileDataUrl, setDocReqFileDataUrl] = useState('');
+  const [docReqBusy, setDocReqBusy] = useState(false);
+  const [docReqError, setDocReqError] = useState<string | null>(null);
+
+  // Memos & Calendar filters + inline preview
+  const [memoKindFilter, setMemoKindFilter] = useState<'all' | 'memo' | 'calendar'>('all');
+  const [memoSeriesFilter, setMemoSeriesFilter] = useState('All');
+  const [memoSearch, setMemoSearch] = useState('');
+  const [memoPreview, setMemoPreview] = useState<{
+    memo: HrSchoolMemoItem;
+    blobUrl: string;
+    mimeType: string;
+  } | null>(null);
+  const [memoPreviewLoading, setMemoPreviewLoading] = useState(false);
+
+  // Formal 201 Correction Request state
+  const [corrFieldKey, setCorrFieldKey] = useState<HrProfileUpdateFieldKey>('positionTitle');
+  const [corrNewValue, setCorrNewValue] = useState('');
+  const [corrRemarks, setCorrRemarks] = useState('');
+  const [corrBusy, setCorrBusy] = useState(false);
+  const [corrError, setCorrError] = useState<string | null>(null);
 
   const [printRecord, setPrintRecord] = useState<OfficialHrFormRecord | null>(null);
 
@@ -192,6 +309,9 @@ export function EmployeeSelfServiceView({
         emergencyContactRelation: payload.profile?.emergencyContactRelation || '',
         emergencyContactPhone: payload.profile?.emergencyContactPhone || '',
       });
+      if (payload.profile?.dateOfOriginalAppointment && !docReqFirstDay) {
+        setDocReqFirstDay(payload.profile.dateOfOriginalAppointment);
+      }
       if (payload.session.mustChangePassword) {
         setPwdOpen(true);
       }
@@ -205,11 +325,39 @@ export function EmployeeSelfServiceView({
     } finally {
       setLoading(false);
     }
-  }, [onSignedOut]);
+  }, [onSignedOut, docReqFirstDay]);
 
   useEffect(() => {
     void loadPortal();
   }, [loadPortal]);
+
+  // Clean up memo preview object URL on unmount or replacement
+  useEffect(() => {
+    return () => {
+      if (memoPreview?.blobUrl) {
+        URL.revokeObjectURL(memoPreview.blobUrl);
+      }
+    };
+  }, [memoPreview]);
+
+  const loadMonthlyDtr = useCallback(async (m: number, y: number) => {
+    setDtrLoading(true);
+    setDtrError(null);
+    try {
+      const result = await fetchEmployeeMonthlyDtr(m, y);
+      setDtrPayload(result);
+    } catch (err) {
+      setDtrError(err instanceof Error ? err.message : 'Unable to load monthly DTR.');
+    } finally {
+      setDtrLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'dtr' && data) {
+      void loadMonthlyDtr(dtrMonth, dtrYear);
+    }
+  }, [tab, dtrMonth, dtrYear, data, loadMonthlyDtr]);
 
   const isDark = isDarkTheme(theme);
   const toggleTheme = () => {
@@ -221,9 +369,33 @@ export function EmployeeSelfServiceView({
     [data?.documents]
   );
 
+  const employeeDescriptor = useMemo(() => {
+    const dept = (data?.session.department || 'JHS') as Department;
+    const category = data?.balances?.category;
+    return {
+      department: dept === 'NTP' || category === 'non_teaching' ? ('NTP' as Department) : dept,
+      positionTitle: data?.profile?.positionTitle || data?.session.positionTitle || '',
+      personnelCategory: category,
+    };
+  }, [data]);
+
+  const eligibleLeaves = useMemo(
+    () => getEligibleLeavesForEmployee(employeeDescriptor),
+    [employeeDescriptor]
+  );
+
   const selectedLeaveDef = useMemo(
-    () => CSC_LEAVE_TYPES.find((l) => l.id === leaveForm.leaveTypeId) || CSC_LEAVE_TYPES[0],
-    [leaveForm.leaveTypeId]
+    () =>
+      eligibleLeaves.find((r) => r.leave.id === leaveForm.leaveTypeId)?.leave ||
+      CSC_LEAVE_TYPES.find((l) => l.id === leaveForm.leaveTypeId) ||
+      eligibleLeaves[0]?.leave ||
+      CSC_LEAVE_TYPES[0],
+    [eligibleLeaves, leaveForm.leaveTypeId]
+  );
+
+  const leaveRuleGuide = useMemo(
+    () => getLeaveRuleGuide(selectedLeaveDef.id),
+    [selectedLeaveDef.id]
   );
 
   const leaveWorkingDays = useMemo(
@@ -231,10 +403,101 @@ export function EmployeeSelfServiceView({
     [leaveForm.startDate, leaveForm.endDate]
   );
 
+  const liveLeaveValidation = useMemo(
+    () =>
+      validateLeaveFilingRules({
+        leaveTypeId: selectedLeaveDef.id,
+        startDate: leaveForm.startDate,
+        endDate: leaveForm.endDate,
+        workingDays: leaveWorkingDays,
+        todayIso,
+        allowBackdated: false,
+        employee: employeeDescriptor,
+        existingLeaves: data?.leaveApplications,
+        availableCredits: data?.balances
+          ? {
+              vlRemaining: data.balances.vlAvailable,
+              wellnessRemaining: data.balances.wellnessRemaining,
+              splRemaining: data.balances.splRemaining,
+            }
+          : undefined,
+      }),
+    [
+      selectedLeaveDef.id,
+      leaveForm.startDate,
+      leaveForm.endDate,
+      leaveWorkingDays,
+      todayIso,
+      employeeDescriptor,
+      data?.leaveApplications,
+      data?.balances,
+    ]
+  );
+
   const travelDays = useMemo(
     () => calculateCalendarDaysInclusive(travelForm.startDate, travelForm.endDate),
     [travelForm.startDate, travelForm.endDate]
   );
+
+  const locatorDurationLabel = useMemo(
+    () => calculateTimeDurationLabel(locatorForm.startTime, locatorForm.endTime),
+    [locatorForm.startTime, locatorForm.endTime]
+  );
+
+  const locatorFormattedTimeRange = useMemo(
+    () => formatTimeRange12h(locatorForm.startTime, locatorForm.endTime),
+    [locatorForm.startTime, locatorForm.endTime]
+  );
+
+  const memoSeriesOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of data?.schoolMemos || []) {
+      if (m.series) set.add(m.series);
+    }
+    return ['All', ...Array.from(set).sort()];
+  }, [data?.schoolMemos]);
+
+  const latestCalendarMemo = useMemo(
+    () => (data?.schoolMemos || []).find((m) => m.kind === 'calendar') || null,
+    [data?.schoolMemos]
+  );
+
+  const filteredMemos = useMemo(() => {
+    const q = memoSearch.trim().toLowerCase();
+    return (data?.schoolMemos || []).filter((m) => {
+      if (memoKindFilter !== 'all' && m.kind !== memoKindFilter) return false;
+      if (memoSeriesFilter !== 'All' && m.series !== memoSeriesFilter) return false;
+      if (!q) return true;
+      return (
+        m.title.toLowerCase().includes(q) ||
+        m.memoNumber.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        m.calendarMonth.toLowerCase().includes(q)
+      );
+    });
+  }, [data?.schoolMemos, memoKindFilter, memoSeriesFilter, memoSearch]);
+
+  const corrCurrentValue = useMemo(() => {
+    const reader = PROFILE_FIELD_READERS[corrFieldKey];
+    return reader(
+      data?.profile || null,
+      data?.session.googleEmail || '',
+      data?.session.positionTitle || ''
+    );
+  }, [corrFieldKey, data]);
+
+  const openLeaveModalWithType = (leaveTypeId?: string) => {
+    setLeaveError(null);
+    if (leaveTypeId) {
+      setLeaveForm((prev) => ({
+        ...prev,
+        leaveTypeId,
+        startDate: prev.startDate < todayIso ? todayIso : prev.startDate,
+        endDate: prev.endDate < todayIso ? todayIso : prev.endDate,
+      }));
+    }
+    setLeaveModalOpen(true);
+  };
 
   const openUploadForCategory = (cat: Hr201CategoryId) => {
     setUploadError(null);
@@ -249,13 +512,11 @@ export function EmployeeSelfServiceView({
     setUploadOpen(true);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handle201FileSelected = (file: File | undefined) => {
     setUploadError(null);
-    const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       setUploadError('File exceeds the 5 MB upload limit.');
-      e.target.value = '';
       return;
     }
     const reader = new FileReader();
@@ -298,6 +559,7 @@ export function EmployeeSelfServiceView({
       setData((prev) => (prev ? { ...prev, documents: [item, ...prev.documents] } : prev));
       setUploadOpen(false);
       onToast('Document uploaded and sent to HR for verification.');
+      void loadPortal();
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Unable to upload file.');
     } finally {
@@ -325,37 +587,59 @@ export function EmployeeSelfServiceView({
     }
   };
 
+  const performLeaveSubmit = async (confirmSupersede: boolean) => {
+    const item = await submitEmployeeLeave({
+      leaveTypeId: selectedLeaveDef.id,
+      leaveTypeLabel: selectedLeaveDef.label,
+      withPay: selectedLeaveDef.withPay,
+      startDate: leaveForm.startDate,
+      endDate: leaveForm.endDate,
+      commutation: leaveForm.commutation,
+      locationDetail: leaveForm.locationDetail.trim(),
+      leaveDetailOption: leaveForm.leaveDetailOption.trim(),
+      sickIllness: leaveForm.sickIllness.trim(),
+      reason: leaveForm.reason.trim(),
+      confirmSupersede,
+    });
+    setLeaveModalOpen(false);
+    setSupersedePrompt(null);
+    setTab('leaves');
+    onToast(`Submitted leave request (${item.controlNo}) for School Head approval.`);
+    await loadPortal();
+  };
+
   const handleLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLeaveError(null);
-    if (leaveWorkingDays <= 0) {
-      setLeaveError('Choose dates covering at least one working weekday (Mon–Fri).');
+    if (!liveLeaveValidation.ok) {
+      setLeaveError(liveLeaveValidation.error || 'Leave application violates CSC filing rules.');
       return;
     }
     setLeaveBusy(true);
     try {
-      const item = await submitEmployeeLeave({
-        leaveTypeId: selectedLeaveDef.id,
-        leaveTypeLabel: selectedLeaveDef.label,
-        withPay: selectedLeaveDef.withPay,
+      const conflicts = await checkEmployeeFilingOverlap({
         startDate: leaveForm.startDate,
         endDate: leaveForm.endDate,
-        commutation: leaveForm.commutation,
-        locationDetail: leaveForm.locationDetail.trim(),
-        leaveDetailOption: leaveForm.leaveDetailOption.trim(),
-        sickIllness: leaveForm.sickIllness.trim(),
-        reason: leaveForm.reason.trim(),
       });
-      setData((prev) =>
-        prev ? { ...prev, leaveApplications: [item, ...prev.leaveApplications] } : prev
-      );
-      setLeaveModalOpen(false);
-      setTab('leaves');
-      onToast(
-        `Submitted leave request (${item.controlNo}) for School Head approval.`
-      );
+      if (conflicts.length > 0) {
+        setSupersedePrompt({
+          title: 'Conflicting Active Filings Detected',
+          conflicts,
+          onConfirm: () => performLeaveSubmit(true),
+        });
+        return;
+      }
+      await performLeaveSubmit(false);
     } catch (err) {
-      setLeaveError(err instanceof Error ? err.message : 'Unable to submit leave request.');
+      if (err instanceof SupersedeConflictError) {
+        setSupersedePrompt({
+          title: 'Conflicting Active Filings Detected',
+          conflicts: err.conflicts,
+          onConfirm: () => performLeaveSubmit(true),
+        });
+      } else {
+        setLeaveError(err instanceof Error ? err.message : 'Unable to submit leave request.');
+      }
     } finally {
       setLeaveBusy(false);
     }
@@ -375,14 +659,44 @@ export function EmployeeSelfServiceView({
           : prev
       );
       onToast(`Cancelled ${item.controlNo}`);
+      void loadPortal();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to cancel leave.');
     }
   };
 
+  const performTravelSubmit = async (confirmSupersede: boolean) => {
+    const item = await submitEmployeeTravel({
+      travelScope: travelForm.travelScope,
+      travelType: travelForm.travelType,
+      destination: travelForm.destination.trim(),
+      venue: travelForm.venue.trim(),
+      permanentStation:
+        travelForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
+      hostOfActivity: travelForm.hostOfActivity.trim(),
+      purpose: travelForm.purpose.trim(),
+      memoReference: travelForm.memoReference.trim(),
+      startDate: travelForm.startDate,
+      endDate: travelForm.endDate,
+      fundSource: travelForm.fundSource,
+      estimatedExpense: Math.max(0, Number(travelForm.estimatedExpense) || 0),
+      itineraryNotes: travelForm.itineraryNotes.trim(),
+      confirmSupersede,
+    });
+    setTravelModalOpen(false);
+    setSupersedePrompt(null);
+    setTab('travels');
+    onToast(`Submitted travel request (${item.controlNo}) for School Head approval.`);
+    await loadPortal();
+  };
+
   const handleTravelSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setTravelError(null);
+    if (travelForm.startDate < todayIso) {
+      setTravelError(`Backdated Authority to Travel is not allowed (${travelForm.startDate} < ${todayIso}).`);
+      return;
+    }
     if (!travelForm.destination.trim() || !travelForm.purpose.trim()) {
       setTravelError('Destination and purpose are required.');
       return;
@@ -393,32 +707,29 @@ export function EmployeeSelfServiceView({
     }
     setTravelBusy(true);
     try {
-      const item = await submitEmployeeTravel({
-        travelScope: travelForm.travelScope,
-        travelType: travelForm.travelType,
-        destination: travelForm.destination.trim(),
-        venue: travelForm.venue.trim(),
-        permanentStation:
-          travelForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
-        hostOfActivity: travelForm.hostOfActivity.trim(),
-        purpose: travelForm.purpose.trim(),
-        memoReference: travelForm.memoReference.trim(),
+      const conflicts = await checkEmployeeFilingOverlap({
         startDate: travelForm.startDate,
         endDate: travelForm.endDate,
-        fundSource: travelForm.fundSource,
-        estimatedExpense: Math.max(0, Number(travelForm.estimatedExpense) || 0),
-        itineraryNotes: travelForm.itineraryNotes.trim(),
       });
-      setData((prev) =>
-        prev ? { ...prev, travelAuthorities: [item, ...prev.travelAuthorities] } : prev
-      );
-      setTravelModalOpen(false);
-      setTab('travels');
-      onToast(
-        `Submitted travel request (${item.controlNo}) for School Head approval.`
-      );
+      if (conflicts.length > 0) {
+        setSupersedePrompt({
+          title: 'Conflicting Active Filings Detected',
+          conflicts,
+          onConfirm: () => performTravelSubmit(true),
+        });
+        return;
+      }
+      await performTravelSubmit(false);
     } catch (err) {
-      setTravelError(err instanceof Error ? err.message : 'Unable to submit travel request.');
+      if (err instanceof SupersedeConflictError) {
+        setSupersedePrompt({
+          title: 'Conflicting Active Filings Detected',
+          conflicts: err.conflicts,
+          onConfirm: () => performTravelSubmit(true),
+        });
+      } else {
+        setTravelError(err instanceof Error ? err.message : 'Unable to submit travel request.');
+      }
     } finally {
       setTravelBusy(false);
     }
@@ -443,34 +754,64 @@ export function EmployeeSelfServiceView({
     }
   };
 
+  const performLocatorSubmit = async (confirmSupersede: boolean) => {
+    const item = await submitEmployeeLocator({
+      locatorType: locatorForm.locatorType,
+      locatorDate: locatorForm.locatorDate,
+      timeRange: locatorFormattedTimeRange || 'Whole Day',
+      destination: locatorForm.destination.trim(),
+      permanentStation:
+        locatorForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
+      purpose: locatorForm.purpose.trim(),
+      confirmSupersede,
+    });
+    setLocatorModalOpen(false);
+    setSupersedePrompt(null);
+    setTab('locators');
+    onToast(`Submitted Locator Slip (${item.controlNo}) for School Head approval.`);
+    await loadPortal();
+  };
+
   const handleLocatorSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocatorError(null);
+    if (locatorForm.locatorDate < todayIso) {
+      setLocatorError(`Backdated Locator Slip is not allowed (${locatorForm.locatorDate} < ${todayIso}).`);
+      return;
+    }
+    if (!locatorDurationLabel) {
+      setLocatorError('End time must be later than start time.');
+      return;
+    }
     if (!locatorForm.locatorDate || !locatorForm.destination.trim() || !locatorForm.purpose.trim()) {
       setLocatorError('Date, destination, and purpose of travel are required.');
       return;
     }
     setLocatorBusy(true);
     try {
-      const item = await submitEmployeeLocator({
-        locatorType: locatorForm.locatorType,
-        locatorDate: locatorForm.locatorDate,
-        timeRange: locatorForm.timeRange.trim(),
-        destination: locatorForm.destination.trim(),
-        permanentStation:
-          locatorForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
-        purpose: locatorForm.purpose.trim(),
+      const conflicts = await checkEmployeeFilingOverlap({
+        startDate: locatorForm.locatorDate,
+        endDate: locatorForm.locatorDate,
       });
-      setData((prev) =>
-        prev ? { ...prev, locatorSlips: [item, ...(prev.locatorSlips || [])] } : prev
-      );
-      setLocatorModalOpen(false);
-      setTab('locators');
-      onToast(
-        `Submitted Locator Slip (${item.controlNo}) for School Head approval.`
-      );
+      if (conflicts.length > 0) {
+        setSupersedePrompt({
+          title: 'Conflicting Active Filings Detected',
+          conflicts,
+          onConfirm: () => performLocatorSubmit(true),
+        });
+        return;
+      }
+      await performLocatorSubmit(false);
     } catch (err) {
-      setLocatorError(err instanceof Error ? err.message : 'Unable to submit locator slip.');
+      if (err instanceof SupersedeConflictError) {
+        setSupersedePrompt({
+          title: 'Conflicting Active Filings Detected',
+          conflicts: err.conflicts,
+          onConfirm: () => performLocatorSubmit(true),
+        });
+      } else {
+        setLocatorError(err instanceof Error ? err.message : 'Unable to submit locator slip.');
+      }
     } finally {
       setLocatorBusy(false);
     }
@@ -492,6 +833,135 @@ export function EmployeeSelfServiceView({
       onToast(`Cancelled ${item.controlNo}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to cancel locator slip.');
+    }
+  };
+
+  const handleDocReqFileSelected = (file: File | undefined) => {
+    setDocReqError(null);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setDocReqError('Attachment exceeds the 5 MB upload limit.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const check = validate201FileDataUrl(result);
+      if (!check.ok) {
+        setDocReqError(check.error || 'Unsupported file format.');
+        return;
+      }
+      setDocReqFileName(file.name);
+      setDocReqFileDataUrl(result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDocRequestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDocReqError(null);
+    if (!docReqPurpose.trim()) {
+      setDocReqError('Enter the purpose for this document request.');
+      return;
+    }
+    if (docReqType === 'Certificate of First Day of Service' && !docReqFirstDay) {
+      setDocReqError('First Day of Service date is required.');
+      return;
+    }
+    if (docReqType === 'Others' && !docReqOther.trim()) {
+      setDocReqError('Specify the requested document type.');
+      return;
+    }
+    setDocReqBusy(true);
+    try {
+      const item = await submitEmployeeDocRequest({
+        docType: docReqType,
+        otherDocType: docReqType === 'Others' ? docReqOther.trim() : '',
+        purpose: docReqPurpose.trim(),
+        firstDayOfService: docReqFirstDay,
+        attachmentFileName: docReqFileName,
+        attachmentDataUrl: docReqFileDataUrl,
+      });
+      setData((prev) =>
+        prev ? { ...prev, hrRequests: [item, ...(prev.hrRequests || [])] } : prev
+      );
+      setDocReqPurpose('');
+      setDocReqOther('');
+      setDocReqFileName('');
+      setDocReqFileDataUrl('');
+      onToast(`Submitted HR document request (${item.controlNo}).`);
+    } catch (err) {
+      setDocReqError(err instanceof Error ? err.message : 'Unable to submit document request.');
+    } finally {
+      setDocReqBusy(false);
+    }
+  };
+
+  const handleCancelDocRequest = async (reqItem: HrDocumentRequest) => {
+    try {
+      const updated = await cancelEmployeeDocRequest(reqItem.id);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              hrRequests: (prev.hrRequests || []).map((r) =>
+                r.id === updated.id ? updated : r
+              ),
+            }
+          : prev
+      );
+      onToast(`Cancelled ${reqItem.controlNo}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to cancel request.');
+    }
+  };
+
+  const handleOpenMemoPreview = async (memo: HrSchoolMemoItem) => {
+    if (!memo.hasFile) return;
+    setMemoPreviewLoading(true);
+    try {
+      const result = await fetchEmployeeMemoBlobUrl(memo.id);
+      setMemoPreview((prev) => {
+        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        return { memo, blobUrl: result.url, mimeType: result.mimeType };
+      });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to preview document.');
+    } finally {
+      setMemoPreviewLoading(false);
+    }
+  };
+
+  const handleProfileUpdateRequestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCorrError(null);
+    if (!corrNewValue.trim()) {
+      setCorrError('Enter the corrected / updated value.');
+      return;
+    }
+    setCorrBusy(true);
+    try {
+      const item = await submitEmployeeProfileUpdate({
+        fieldKey: corrFieldKey,
+        currentValue: corrCurrentValue,
+        newValue: corrNewValue.trim(),
+        remarks: corrRemarks.trim(),
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              profileUpdateRequests: [item, ...(prev.profileUpdateRequests || [])],
+            }
+          : prev
+      );
+      setCorrNewValue('');
+      setCorrRemarks('');
+      onToast(`Submitted 201 correction request (${item.controlNo}) for HR approval.`);
+    } catch (err) {
+      setCorrError(err instanceof Error ? err.message : 'Unable to submit correction request.');
+    } finally {
+      setCorrBusy(false);
     }
   };
 
@@ -557,6 +1027,10 @@ export function EmployeeSelfServiceView({
   const pendingLocators = (data?.locatorSlips || []).filter(
     (l) => l.status === 'Pending' || l.status === 'Endorsed'
   ).length;
+  const pendingDocRequests = (data?.hrRequests || []).filter(
+    (r) => r.status === 'Pending' || r.status === 'Processing'
+  ).length;
+  const balances = data?.balances;
 
   return (
     <div className="app-canvas-bg min-h-screen text-[var(--app-ink)]">
@@ -635,16 +1109,13 @@ export function EmployeeSelfServiceView({
                 {loading ? 'Loading your records...' : `Welcome, ${data?.session.employeeName}`}
               </h1>
               <p className="text-sm text-[var(--app-ink-secondary)]">
-                Upload your 201 files or file leave, travel authority, and locator slip requests for School Head approval.
+                Inspect your DTR &amp; leave balances, file leaves/travels/locators, request certificates, and view school memoranda.
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setLeaveError(null);
-                  setLeaveModalOpen(true);
-                }}
+                onClick={() => openLeaveModalWithType()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 whitespace-nowrap"
               >
                 <CalendarPlus className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
@@ -685,7 +1156,11 @@ export function EmployeeSelfServiceView({
 
           {/* 5-Column Summary Strip */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:gap-4">
-            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+            <button
+              type="button"
+              onClick={() => setTab('vault')}
+              className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-left transition-colors hover:border-teal-600/50"
+            >
               <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
                 <span>My 201 Readiness</span>
                 <FolderOpen className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
@@ -696,65 +1171,93 @@ export function EmployeeSelfServiceView({
               <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
                 {docStats.presentRequired}/{docStats.totalRequired} required items
               </div>
-            </div>
-            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('credits')}
+              className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-left transition-colors hover:border-teal-600/50"
+            >
               <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
-                <span>Files Submitted</span>
-                <FileText className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+                <span>{balances?.category === 'non_teaching' ? 'VL / SL Balance' : 'VSC & Wellness'}</span>
+                <Award className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
               </div>
               <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                {loading ? '—' : (data?.documents.length || 0)}
+                {loading || !balances
+                  ? '—'
+                  : balances.category === 'non_teaching'
+                  ? `${balances.vlAvailable.toFixed(1)} / ${balances.slAvailable.toFixed(1)}`
+                  : `${balances.vscAvailable.toFixed(1)}d`}
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
-                {(data?.documents || []).filter((d) => d.verificationStatus === 'Verified').length} verified by HR
+                Wellness: {balances ? `${balances.wellnessRemaining} of 5 left` : '—'}
               </div>
-            </div>
-            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('leaves')}
+              className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-left transition-colors hover:border-teal-600/50"
+            >
               <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
-                <span>Pending Leaves</span>
+                <span>Active Filings</span>
                 <CalendarPlus className="h-4 w-4 text-amber-700 dark:text-amber-300" />
               </div>
               <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                {loading ? '—' : pendingLeaves}
+                {loading ? '—' : pendingLeaves + pendingTravels + pendingLocators}
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
-                {data?.leaveApplications.length || 0} total filed
+                {pendingLeaves} leave · {pendingTravels} travel · {pendingLocators} locator
               </div>
-            </div>
-            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('requests')}
+              className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-left transition-colors hover:border-teal-600/50"
+            >
               <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
-                <span>Pending Travel</span>
-                <Plane className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+                <span>Doc Requests</span>
+                <FileCheck2 className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
               </div>
               <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                {loading ? '—' : pendingTravels}
+                {loading ? '—' : pendingDocRequests}
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
-                {data?.travelAuthorities.length || 0} total requests
+                {data?.hrRequests?.length || 0} total certificates
               </div>
-            </div>
-            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('memos')}
+              className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-left transition-colors hover:border-teal-600/50"
+            >
               <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
-                <span>Pending Locator</span>
-                <MapPin className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+                <span>Memos &amp; Calendar</span>
+                <Megaphone className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
               </div>
               <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                {loading ? '—' : pendingLocators}
+                {loading ? '—' : data?.schoolMemos?.length || 0}
               </div>
-              <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
-                {data?.locatorSlips?.length || 0} total slips
+              <div className="mt-0.5 truncate text-[11px] text-[var(--app-ink-muted)]">
+                {latestCalendarMemo ? latestCalendarMemo.calendarMonth || latestCalendarMemo.title : 'Published circulars'}
               </div>
-            </div>
+            </button>
           </div>
 
-          {/* Navigation Tabs */}
-          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[var(--app-surface-muted)] p-1">
+          {/* Navigation Tabs (scrollable cleanly on narrow screens) */}
+          <div className="flex items-center gap-1 overflow-x-auto rounded-xl bg-[var(--app-surface-muted)] p-1">
             {(
               [
-                { id: 'vault', label: `My 201 Files (${data?.documents.length || 0})`, icon: FolderOpen },
-                { id: 'leaves', label: `Leave Requests (${data?.leaveApplications.length || 0})`, icon: CalendarPlus },
-                { id: 'travels', label: `Travel Orders (${data?.travelAuthorities.length || 0})`, icon: Plane },
-                { id: 'locators', label: `Locator Slips (${data?.locatorSlips?.length || 0})`, icon: MapPin },
+                { id: 'vault', label: `201 Files (${data?.documents.length || 0})`, icon: FolderOpen },
+                { id: 'dtr', label: 'My DTR', icon: Clock },
+                { id: 'credits', label: 'Credits & Wellness', icon: Award },
+                { id: 'leaves', label: `Leaves (${data?.leaveApplications.length || 0})`, icon: CalendarPlus },
+                { id: 'travels', label: `Travels (${data?.travelAuthorities.length || 0})`, icon: Plane },
+                { id: 'locators', label: `Locators (${data?.locatorSlips?.length || 0})`, icon: MapPin },
+                { id: 'requests', label: `HR Requests (${data?.hrRequests?.length || 0})`, icon: FileCheck2 },
+                { id: 'memos', label: `Memos (${data?.schoolMemos?.length || 0})`, icon: Megaphone },
                 { id: 'profile', label: 'My Profile', icon: User },
               ] as const
             ).map((item) => {
@@ -764,7 +1267,7 @@ export function EmployeeSelfServiceView({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                     tab === item.id
                       ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
                       : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
@@ -777,7 +1280,7 @@ export function EmployeeSelfServiceView({
             })}
           </div>
 
-          {/* Tab Body */}
+          {/* TAB: 201 FILES VAULT */}
           {tab === 'vault' && (
             <div className="space-y-5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5">
               <div className="flex flex-col justify-between gap-3 rounded-lg bg-[var(--app-surface-muted)]/60 p-4 sm:flex-row sm:items-center">
@@ -788,12 +1291,11 @@ export function EmployeeSelfServiceView({
                       {docStats.presentRequired}/{docStats.totalRequired} ({docStats.percentage}%)
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--app-border)]">
-                    <div
-                      className="h-full rounded-full bg-teal-700 transition-all duration-300 dark:bg-teal-500"
-                      style={{ width: `${docStats.percentage}%` }}
-                    />
-                  </div>
+                  <progress
+                    value={docStats.percentage}
+                    max={100}
+                    className="h-2 w-full overflow-hidden rounded-full accent-teal-700 dark:accent-teal-500"
+                  />
                 </div>
                 <button
                   type="button"
@@ -911,16 +1413,308 @@ export function EmployeeSelfServiceView({
             </div>
           )}
 
+          {/* TAB: MY DTR (CS FORM 48) */}
+          {tab === 'dtr' && (
+            <div className="space-y-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5">
+              <div className="flex flex-col justify-between gap-3 border-b border-[var(--app-border)] pb-4 sm:flex-row sm:items-center">
+                <div>
+                  <h3 className="text-sm font-semibold">My Daily Time Record (CS Form No. 48)</h3>
+                  <p className="text-xs text-[var(--app-ink-muted)]">
+                    Official attendance timestamps, tardiness, undertime, and posted leaves/OBs synced from school DTR records.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="DTR Month"
+                    value={dtrMonth}
+                    onChange={(e) => setDtrMonth(Number(e.target.value))}
+                    className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs font-medium"
+                  >
+                    {MONTH_NAMES.map((mName, idx) => (
+                      <option key={mName} value={idx + 1}>
+                        {mName}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    aria-label="DTR Year"
+                    min={2020}
+                    max={2099}
+                    value={dtrYear}
+                    onChange={(e) => setDtrYear(Number(e.target.value) || now.getFullYear())}
+                    className="w-20 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 font-mono text-xs font-medium"
+                  />
+                  {dtrPayload?.summary && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPrintRecord({
+                          kind: 'dtr',
+                          data: dtrPayload.summary!,
+                          scheduleSummary: dtrPayload.scheduleSummary,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Print CS Form 48
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {dtrError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  {dtrError}
+                </div>
+              )}
+
+              {dtrLoading ? (
+                <div className="space-y-2 py-6">
+                  {[1, 2, 3, 4].map((n) => (
+                    <div key={n} className="h-8 animate-pulse rounded bg-[var(--app-surface-muted)]" />
+                  ))}
+                </div>
+              ) : !dtrPayload?.matched || !dtrPayload.summary ? (
+                <div className="rounded-lg border border-[var(--app-border)] px-6 py-12 text-center text-xs text-[var(--app-ink-muted)]">
+                  Your HR employee account could not be matched to a DTR DataSet record yet. Contact HR to sync your Employee No. or name.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                    <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-3">
+                      <div className="text-[11px] text-[var(--app-ink-muted)]">Days With Log</div>
+                      <div className="mt-1 font-mono text-lg font-bold tabular-nums">
+                        {
+                          dtrPayload.summary.days.filter(
+                            (d) =>
+                              d.entry.amIn ||
+                              d.entry.pmOut ||
+                              (d.entry.excuseType && d.entry.excuseType !== 'none')
+                          ).length
+                        }
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-3">
+                      <div className="text-[11px] text-[var(--app-ink-muted)]">Late Minutes</div>
+                      <div className="mt-1 font-mono text-lg font-bold tabular-nums">
+                        {dtrPayload.summary.totalLateMins}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-3">
+                      <div className="text-[11px] text-[var(--app-ink-muted)]">Undertime Mins</div>
+                      <div className="mt-1 font-mono text-lg font-bold tabular-nums">
+                        {dtrPayload.summary.totalUtMins}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-3">
+                      <div className="text-[11px] text-[var(--app-ink-muted)]">Absent Days</div>
+                      <div className="mt-1 font-mono text-lg font-bold tabular-nums">
+                        {dtrPayload.summary.totalAbsentDaysCount}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-3">
+                      <div className="text-[11px] text-[var(--app-ink-muted)]">Form 7 Total</div>
+                      <div className="mt-1 font-mono text-lg font-bold tabular-nums">
+                        {dtrPayload.summary.form7DyHrMi}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-[var(--app-border)]">
+                    <table className="w-full min-w-[680px] text-left text-xs tabular-nums">
+                      <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Day</th>
+                          <th className="px-3 py-2 font-medium">AM In</th>
+                          <th className="px-3 py-2 font-medium">AM Out</th>
+                          <th className="px-3 py-2 font-medium">PM In</th>
+                          <th className="px-3 py-2 font-medium">PM Out</th>
+                          <th className="px-3 py-2 font-medium">Tardy / UT</th>
+                          <th className="px-3 py-2 font-medium">Status / Remarks</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--app-border)]">
+                        {dtrPayload.summary.days.map((d) => {
+                          const remark =
+                            d.entry.rawRemark ||
+                            (d.status === 'weekend'
+                              ? 'Rest Day'
+                              : d.status === 'absent'
+                              ? 'Absent'
+                              : d.status === 'full_present'
+                              ? 'Present'
+                              : d.status === 'blank_unimported'
+                              ? '—'
+                              : '');
+                          return (
+                            <tr key={d.day} className="hover:bg-[var(--app-surface-muted)]/40">
+                              <td className="px-3 py-1.5 font-mono font-semibold">
+                                {String(d.day).padStart(2, '0')} · {d.weekdayLabel}
+                              </td>
+                              <td className="px-3 py-1.5 font-mono">
+                                {d.entry.amIn ? formatTime12hSimple(d.entry.amIn) : '—'}
+                              </td>
+                              <td className="px-3 py-1.5 font-mono">
+                                {d.entry.amOut ? formatTime12hSimple(d.entry.amOut) : '—'}
+                              </td>
+                              <td className="px-3 py-1.5 font-mono">
+                                {d.entry.pmIn ? formatTime12hSimple(d.entry.pmIn) : '—'}
+                              </td>
+                              <td className="px-3 py-1.5 font-mono">
+                                {d.entry.pmOut ? formatTime12hSimple(d.entry.pmOut) : '—'}
+                              </td>
+                              <td className="px-3 py-1.5 font-mono">
+                                {d.totalDedMins > 0 ? `${d.totalDedMins}m` : '—'}
+                              </td>
+                              <td className="px-3 py-1.5 text-[var(--app-ink-secondary)]">
+                                {remark}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* TAB: LEAVE CREDITS & WELLNESS TRACKER */}
+          {tab === 'credits' && (
+            <div className="space-y-5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5">
+              <div className="flex flex-col justify-between gap-3 border-b border-[var(--app-border)] pb-4 sm:flex-row sm:items-center">
+                <div>
+                  <h3 className="text-sm font-semibold">Leave Credits &amp; 5-Day Wellness Leave Tracker</h3>
+                  <p className="text-xs text-[var(--app-ink-muted)]">
+                    Balances combine synced HR credits with your filed &amp; posted requests ({balances?.creditsAsOf || todayIso}).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openLeaveModalWithType('wellness')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  File Wellness Leave
+                </button>
+              </div>
+
+              {!balances ? (
+                <div className="py-8 text-center text-xs text-[var(--app-ink-muted)]">
+                  Leave credit breakdown unavailable.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {balances.category === 'teaching' ? (
+                      <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-4">
+                        <div className="text-xs text-[var(--app-ink-muted)]">
+                          Vacation Service Credits (VSC)
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                          {balances.vscAvailable.toFixed(2)}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                          Used for Sick Leave w/ Pay
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-4">
+                          <div className="text-xs text-[var(--app-ink-muted)]">Vacation Leave (VL)</div>
+                          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                            {balances.vlAvailable.toFixed(2)}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                            Includes Forced Leave deductions
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-4">
+                          <div className="text-xs text-[var(--app-ink-muted)]">Sick Leave (SL)</div>
+                          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                            {balances.slAvailable.toFixed(2)}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                            Cumulative earned balance
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-4">
+                          <div className="text-xs text-[var(--app-ink-muted)]">
+                            Special Privilege Leave (SPL)
+                          </div>
+                          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                            {balances.splRemaining} / 3
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                            {balances.splUsed} day(s) availed this year
+                          </div>
+                        </div>
+                      </>
+                    )}
+                    <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-4">
+                      <div className="text-xs text-[var(--app-ink-muted)]">
+                        Wellness Leave (DO 002 s. 2026)
+                      </div>
+                      <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                        {balances.wellnessRemaining} / 5
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                        {balances.wellnessUsed} used · max 3 consecutive days
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="mb-2.5 text-xs font-semibold">
+                      5-Day Annual Wellness Leave Slots ({new Date().getFullYear()})
+                    </h4>
+                    <div className="overflow-x-auto rounded-lg border border-[var(--app-border)]">
+                      <table className="w-full min-w-[540px] text-left text-xs tabular-nums">
+                        <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                          <tr>
+                            <th className="px-4 py-2 font-medium">Slot</th>
+                            <th className="px-3 py-2 font-medium">Control No.</th>
+                            <th className="px-3 py-2 font-medium">Inclusive Date(s)</th>
+                            <th className="px-3 py-2 font-medium">Purpose / Notes</th>
+                            <th className="px-4 py-2 font-medium">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--app-border)]">
+                          {balances.wellnessSlots.map((slot) => (
+                            <tr key={slot.slotIndex}>
+                              <td className="px-4 py-2.5 font-semibold">{slot.label}</td>
+                              <td className="px-3 py-2.5 font-mono text-[11px]">
+                                {slot.controlNo || '—'}
+                              </td>
+                              <td className="px-3 py-2.5">{slot.dateRange || 'Available'}</td>
+                              <td className="px-3 py-2.5 text-[var(--app-ink-secondary)]">
+                                {slot.purpose || 'Open wellness day'}
+                              </td>
+                              <td className={`px-4 py-2.5 font-semibold ${getStatusLabelClass(slot.status === 'Available' ? 'Verified' : slot.status)}`}>
+                                {slot.status}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* TAB: LEAVE APPLICATIONS */}
           {tab === 'leaves' && (
             <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
               <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
                 <h3 className="text-sm font-semibold">My Leave Applications</h3>
                 <button
                   type="button"
-                  onClick={() => {
-                    setLeaveError(null);
-                    setLeaveModalOpen(true);
-                  }}
+                  onClick={() => openLeaveModalWithType()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
                 >
                   <CalendarPlus className="h-3.5 w-3.5" />
@@ -1025,6 +1819,7 @@ export function EmployeeSelfServiceView({
             </div>
           )}
 
+          {/* TAB: AUTHORITY TO TRAVEL */}
           {tab === 'travels' && (
             <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
               <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
@@ -1144,6 +1939,7 @@ export function EmployeeSelfServiceView({
             </div>
           )}
 
+          {/* TAB: LOCATOR SLIPS */}
           {tab === 'locators' && (
             <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
               <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
@@ -1219,7 +2015,7 @@ export function EmployeeSelfServiceView({
                               )}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                              <div>{formatShortDateRange(item.locatorDate, item.locatorDate)}</div>
+                              <div>{formatShortMonthDate(item.locatorDate)}</div>
                               {item.timeRange && (
                                 <div className="text-[11px] text-[var(--app-ink-muted)]">
                                   {item.timeRange}
@@ -1268,124 +2064,646 @@ export function EmployeeSelfServiceView({
             </div>
           )}
 
-          {tab === 'profile' && (
-            <form
-              onSubmit={handleSaveProfile}
-              className="space-y-6 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5"
-            >
-              <div>
-                <h3 className="text-sm font-semibold">Official Record (HR-Managed)</h3>
-                <p className="text-xs text-[var(--app-ink-muted)]">
-                  Contact HR to correct plantilla, salary grade, or appointment details.
-                </p>
-                <div className="mt-3 grid grid-cols-1 gap-3 rounded-lg bg-[var(--app-surface-muted)]/60 p-4 text-xs sm:grid-cols-3">
-                  <div>
-                    <span className="text-[var(--app-ink-muted)]">Plantilla Item No.</span>
-                    <div className="mt-0.5 font-mono font-semibold">
-                      {data?.profile?.plantillaItemNo || '—'}
-                    </div>
+          {/* TAB: HR DOCUMENT & CERTIFICATE REQUESTS */}
+          {tab === 'requests' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleDocRequestSubmit}
+                className="space-y-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5"
+              >
+                <div className="border-b border-[var(--app-border)] pb-3">
+                  <h3 className="text-sm font-semibold">Request Official HR Certificate / Document</h3>
+                  <p className="text-xs text-[var(--app-ink-muted)]">
+                    Certificates become printable in A4 official DepEd format once marked Ready or Released by HR.
+                  </p>
+                </div>
+
+                {docReqError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                    {docReqError}
                   </div>
-                  <div>
-                    <span className="text-[var(--app-ink-muted)]">Employment Status</span>
-                    <div className="mt-0.5 font-semibold">
-                      {data?.profile?.employmentStatus || '—'}
+                )}
+
+                {docReqType === 'Certificate of Authenticated Appointment' &&
+                  data?.hasAppointment201 === false && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
+                      <span className="flex items-center gap-2">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        No Appointment / Assumption file is currently in your 201 Vault. You may upload it first or attach a copy below.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTab('vault')}
+                        className="rounded border border-amber-400 px-2.5 py-1 font-semibold"
+                      >
+                        Open 201 Vault
+                      </button>
                     </div>
+                  )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Document Type *">
+                    <select
+                      value={docReqType}
+                      onChange={(e) => setDocReqType(e.target.value as HrDocRequestType)}
+                      className={inputCls}
+                    >
+                      {HR_DOC_REQUEST_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+
+                  {docReqType === 'Certificate of First Day of Service' && (
+                    <Field label="First Day of Service *">
+                      <input
+                        type="date"
+                        required
+                        value={docReqFirstDay}
+                        onChange={(e) => setDocReqFirstDay(e.target.value)}
+                        className={inputCls}
+                      />
+                    </Field>
+                  )}
+
+                  {docReqType === 'Others' && (
+                    <Field label="Specify Document Title *">
+                      <input
+                        required
+                        value={docReqOther}
+                        onChange={(e) => setDocReqOther(e.target.value)}
+                        className={inputCls}
+                        placeholder="e.g. Service Record Certification"
+                      />
+                    </Field>
+                  )}
+                </div>
+
+                <Field label="Purpose of Request *">
+                  <textarea
+                    required
+                    rows={2}
+                    value={docReqPurpose}
+                    onChange={(e) => setDocReqPurpose(e.target.value)}
+                    className={inputCls}
+                    placeholder="e.g. GSIS loan application, PRC renewal, promotion, Step Increment..."
+                  />
+                </Field>
+
+                {(docReqType === 'Certificate of Authenticated Appointment' ||
+                  docReqType === 'Certificate of Authenticated Payslip' ||
+                  docReqType === 'Others') && (
+                  <Field label="Supporting Attachment (Optional · PDF/JPG/PNG max 5 MB)">
+                    <FileDropzone
+                      accept="application/pdf,image/jpeg,image/png,image/webp"
+                      title="Attach scanned document or payslip for authentication"
+                      subtitle="PDF, JPG, PNG, or WebP up to 5 MB"
+                      fileName={docReqFileName}
+                      onFilesSelected={(files) => handleDocReqFileSelected(files[0])}
+                      onClear={() => {
+                        setDocReqFileName('');
+                        setDocReqFileDataUrl('');
+                      }}
+                    />
+                  </Field>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={docReqBusy}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
+                  >
+                    <FileCheck2 className="h-3.5 w-3.5" />
+                    {docReqBusy ? 'Submitting...' : 'Submit Document Request'}
+                  </button>
+                </div>
+              </form>
+
+              <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+                <div className="border-b border-[var(--app-border)] px-5 py-3.5">
+                  <h3 className="text-sm font-semibold">My Document Requests</h3>
+                </div>
+                {!data?.hrRequests?.length ? (
+                  <div className="px-6 py-10 text-center text-xs text-[var(--app-ink-muted)]">
+                    No document requests filed yet.
                   </div>
-                  <div>
-                    <span className="text-[var(--app-ink-muted)]">Salary Grade / Step</span>
-                    <div className="mt-0.5 font-mono font-semibold">
-                      {data?.profile?.salaryGrade
-                        ? `${data.profile.salaryGrade} (${data.profile.stepIncrement || 'Step 1'})`
-                        : '—'}
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[640px] text-left text-xs">
+                      <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                        <tr>
+                          <th className="px-5 py-2.5 font-medium">Control No.</th>
+                          <th className="px-4 py-2.5 font-medium">Document &amp; Purpose</th>
+                          <th className="px-4 py-2.5 font-medium">Filed</th>
+                          <th className="px-4 py-2.5 font-medium">Status</th>
+                          <th className="px-5 py-2.5 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--app-border)]">
+                        {data.hrRequests.map((reqItem) => {
+                          const printable =
+                            reqItem.status === 'Ready' || reqItem.status === 'Released';
+                          return (
+                            <tr key={reqItem.id}>
+                              <td className="px-5 py-3 font-mono font-semibold tabular-nums">
+                                {reqItem.controlNo}
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="font-semibold">
+                                  {reqItem.docType === 'Others' && reqItem.otherDocType
+                                    ? reqItem.otherDocType
+                                    : reqItem.docType}
+                                </div>
+                                <div className="text-[11px] text-[var(--app-ink-muted)]">
+                                  {reqItem.purpose}
+                                </div>
+                                {reqItem.hrRemarks && (
+                                  <div className="mt-0.5 text-[11px] text-[var(--app-ink-secondary)]">
+                                    HR Note: {reqItem.hrRemarks}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                                {formatShortMonthDate(reqItem.createdAt)}
+                              </td>
+                              <td className={`px-4 py-3 font-semibold whitespace-nowrap ${getStatusLabelClass(reqItem.status)}`}>
+                                {reqItem.status}
+                              </td>
+                              <td className="px-5 py-3 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPrintRecord({
+                                        kind: 'certificate',
+                                        data: reqItem,
+                                        employeeCompensation: data.employeeCompensation,
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
+                                      printable
+                                        ? 'border-[var(--app-border)] hover:border-teal-600/50'
+                                        : 'border-[var(--app-border)] text-[var(--app-ink-muted)]'
+                                    }`}
+                                  >
+                                    {printable ? (
+                                      <Printer className="h-3 w-3" />
+                                    ) : (
+                                      <Lock className="h-3 w-3" />
+                                    )}
+                                    {printable ? 'Print Certificate' : 'Draft Preview'}
+                                  </button>
+                                  {reqItem.hasAttachment && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void downloadEmployeeDocRequestAttachment(reqItem)
+                                      }
+                                      aria-label={`Download attachment for ${reqItem.controlNo}`}
+                                      className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
+                                    >
+                                      <Download className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {reqItem.status === 'Pending' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCancelDocRequest(reqItem)}
+                                      className="rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                    >
+                                      Cancel
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: SCHOOL MEMOS & MONTHLY CALENDAR */}
+          {tab === 'memos' && (
+            <div className="space-y-5">
+              {latestCalendarMemo && (
+                <div className="flex flex-col justify-between gap-4 rounded-xl border border-teal-700/30 bg-teal-50/50 p-5 dark:border-teal-500/30 dark:bg-teal-950/30 sm:flex-row sm:items-center">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-800 dark:text-[#7fd4b8]">
+                      <Calendar className="h-3.5 w-3.5" />
+                      Latest School Calendar {latestCalendarMemo.calendarMonth ? `· ${latestCalendarMemo.calendarMonth}` : ''}
+                    </div>
+                    <h3 className="text-base font-bold text-[var(--app-ink)]">
+                      {latestCalendarMemo.title}
+                    </h3>
+                    {latestCalendarMemo.description && (
+                      <p className="text-xs text-[var(--app-ink-secondary)]">
+                        {latestCalendarMemo.description}
+                      </p>
+                    )}
+                  </div>
+                  {latestCalendarMemo.hasFile && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenMemoPreview(latestCalendarMemo)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold hover:border-teal-600/50"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void downloadEmployeeMemoFile(
+                            latestCalendarMemo.id,
+                            latestCalendarMemo.fileName
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+                <div className="flex flex-col justify-between gap-3 border-b border-[var(--app-border)] px-5 py-3.5 sm:flex-row sm:items-center">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[var(--app-surface-muted)] p-1">
+                    {(
+                      [
+                        { id: 'all', label: 'All Issuances' },
+                        { id: 'memo', label: 'Memoranda' },
+                        { id: 'calendar', label: 'Calendars' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setMemoKindFilter(opt.id)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                          memoKindFilter === opt.id
+                            ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
+                            : 'text-[var(--app-ink-muted)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filter by series"
+                      value={memoSeriesFilter}
+                      onChange={(e) => setMemoSeriesFilter(e.target.value)}
+                      className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs"
+                    >
+                      {memoSeriesOptions.map((s) => (
+                        <option key={s} value={s}>
+                          {s === 'All' ? 'All Series' : `Series ${s}`}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="relative w-56">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--app-ink-muted)]" />
+                      <input
+                        type="search"
+                        value={memoSearch}
+                        onChange={(e) => setMemoSearch(e.target.value)}
+                        placeholder="Search memos..."
+                        className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] py-1.5 pr-3 pl-8 text-xs focus:border-teal-600 focus:outline-none"
+                      />
                     </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="space-y-3">
-                <h3 className="border-b border-[var(--app-border)] pb-1.5 text-sm font-semibold">
-                  Contact &amp; Emergency Details (Editable)
-                </h3>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <Field label="Mobile Number">
-                    <input
-                      value={profileForm.mobileNumber}
-                      onChange={(e) => setProfileForm({ ...profileForm, mobileNumber: e.target.value })}
-                      className={inputCls}
-                      placeholder="09XX-XXX-XXXX"
-                    />
-                  </Field>
-                  <Field label="Email Address">
-                    <input
-                      type="email"
-                      value={profileForm.email}
-                      onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
-                      className={inputCls}
-                    />
-                  </Field>
-                  <Field label="Blood Type">
-                    <input
-                      value={profileForm.bloodType}
-                      onChange={(e) => setProfileForm({ ...profileForm, bloodType: e.target.value })}
-                      className={inputCls}
-                      placeholder="e.g. O+"
-                    />
-                  </Field>
-                  <div className="sm:col-span-2 lg:col-span-3">
-                    <Field label="Residential Address">
+                {!filteredMemos.length ? (
+                  <div className="px-6 py-12 text-center text-xs text-[var(--app-ink-muted)]">
+                    No published school memoranda or calendars match your filter.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[620px] text-left text-xs">
+                      <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                        <tr>
+                          <th className="px-5 py-2.5 font-medium">Reference / Series</th>
+                          <th className="px-4 py-2.5 font-medium">Title &amp; Summary</th>
+                          <th className="px-4 py-2.5 font-medium">Issued Date</th>
+                          <th className="px-5 py-2.5 text-right font-medium">File</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--app-border)]">
+                        {filteredMemos.map((memo) => (
+                          <tr key={memo.id}>
+                            <td className="px-5 py-3 tabular-nums">
+                              <div className="font-mono font-semibold">
+                                {memo.memoNumber || (memo.kind === 'calendar' ? 'CALENDAR' : 'MEMO')}
+                              </div>
+                              <div className="text-[11px] text-[var(--app-ink-muted)]">
+                                {memo.series ? `s. ${memo.series}` : ''} ·{' '}
+                                {memo.kind === 'calendar' ? 'Calendar' : 'Memo'}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold">{memo.title}</div>
+                              {memo.description && (
+                                <div className="line-clamp-2 text-[11px] text-[var(--app-ink-muted)]">
+                                  {memo.description}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                              {formatShortMonthDate(memo.issuedDate)}
+                            </td>
+                            <td className="px-5 py-3 text-right">
+                              {memo.hasFile ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={memoPreviewLoading}
+                                    onClick={() => void handleOpenMemoPreview(memo)}
+                                    className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium hover:border-teal-600/50"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    Preview
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void downloadEmployeeMemoFile(memo.id, memo.fileName)
+                                    }
+                                    aria-label={`Download ${memo.title}`}
+                                    className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-[var(--app-ink-muted)]">
+                                  No file attached
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: MY PROFILE & 201 CORRECTION REQUESTS */}
+          {tab === 'profile' && (
+            <div className="space-y-6">
+              <form
+                onSubmit={handleSaveProfile}
+                className="space-y-6 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5"
+              >
+                <div>
+                  <h3 className="text-sm font-semibold">Official Record (HR-Managed)</h3>
+                  <p className="text-xs text-[var(--app-ink-muted)]">
+                    Submit a formal 201 record correction request below if plantilla, salary grade, or government ID numbers need updating.
+                  </p>
+                  <div className="mt-3 grid grid-cols-1 gap-3 rounded-lg bg-[var(--app-surface-muted)]/60 p-4 text-xs sm:grid-cols-3">
+                    <div>
+                      <span className="text-[var(--app-ink-muted)]">Plantilla Item No.</span>
+                      <div className="mt-0.5 font-mono font-semibold">
+                        {data?.profile?.plantillaItemNo || '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-[var(--app-ink-muted)]">Employment Status</span>
+                      <div className="mt-0.5 font-semibold">
+                        {data?.profile?.employmentStatus || '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-[var(--app-ink-muted)]">Salary Grade / Step</span>
+                      <div className="mt-0.5 font-mono font-semibold">
+                        {data?.profile?.salaryGrade
+                          ? `${data.profile.salaryGrade} (${data.profile.stepIncrement || 'Step 1'})`
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <h3 className="border-b border-[var(--app-border)] pb-1.5 text-sm font-semibold">
+                    Contact &amp; Emergency Details (Editable)
+                  </h3>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <Field label="Mobile Number">
                       <input
-                        value={profileForm.residentialAddress}
+                        value={profileForm.mobileNumber}
                         onChange={(e) =>
-                          setProfileForm({ ...profileForm, residentialAddress: e.target.value })
+                          setProfileForm({ ...profileForm, mobileNumber: e.target.value })
+                        }
+                        className={inputCls}
+                        placeholder="09XX-XXX-XXXX"
+                      />
+                    </Field>
+                    <Field label="Email Address">
+                      <input
+                        type="email"
+                        value={profileForm.email}
+                        onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="Blood Type">
+                      <input
+                        value={profileForm.bloodType}
+                        onChange={(e) =>
+                          setProfileForm({ ...profileForm, bloodType: e.target.value })
+                        }
+                        className={inputCls}
+                        placeholder="e.g. O+"
+                      />
+                    </Field>
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <Field label="Residential Address">
+                        <input
+                          value={profileForm.residentialAddress}
+                          onChange={(e) =>
+                            setProfileForm({ ...profileForm, residentialAddress: e.target.value })
+                          }
+                          className={inputCls}
+                        />
+                      </Field>
+                    </div>
+                    <Field label="Emergency Contact Name">
+                      <input
+                        value={profileForm.emergencyContactName}
+                        onChange={(e) =>
+                          setProfileForm({ ...profileForm, emergencyContactName: e.target.value })
+                        }
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="Relationship">
+                      <input
+                        value={profileForm.emergencyContactRelation}
+                        onChange={(e) =>
+                          setProfileForm({
+                            ...profileForm,
+                            emergencyContactRelation: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="Emergency Phone">
+                      <input
+                        value={profileForm.emergencyContactPhone}
+                        onChange={(e) =>
+                          setProfileForm({ ...profileForm, emergencyContactPhone: e.target.value })
                         }
                         className={inputCls}
                       />
                     </Field>
                   </div>
-                  <Field label="Emergency Contact Name">
-                    <input
-                      value={profileForm.emergencyContactName}
-                      onChange={(e) =>
-                        setProfileForm({ ...profileForm, emergencyContactName: e.target.value })
-                      }
+                </div>
+
+                <div className="flex justify-end border-t border-[var(--app-border)] pt-4">
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {savingProfile ? 'Saving...' : 'Save Contact Details'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Formal 201 Correction Request */}
+              <form
+                onSubmit={handleProfileUpdateRequestSubmit}
+                className="space-y-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5"
+              >
+                <div className="border-b border-[var(--app-border)] pb-3">
+                  <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                    <ClipboardCheck className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+                    Request Formal 201 Record Correction
+                  </h3>
+                  <p className="text-xs text-[var(--app-ink-muted)]">
+                    Submitted corrections are reviewed by HR and automatically update your official 201 record once approved.
+                  </p>
+                </div>
+
+                {corrError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                    {corrError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Field label="201 Record Field *">
+                    <select
+                      value={corrFieldKey}
+                      onChange={(e) => setCorrFieldKey(e.target.value as HrProfileUpdateFieldKey)}
                       className={inputCls}
+                    >
+                      {HR_PROFILE_UPDATE_FIELDS.map((f) => (
+                        <option key={f.key} value={f.key}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Current Value on File">
+                    <input
+                      readOnly
+                      value={corrCurrentValue || '—'}
+                      className={`${inputCls} bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]`}
                     />
                   </Field>
-                  <Field label="Relationship">
+                  <Field label="Corrected / New Value *">
                     <input
-                      value={profileForm.emergencyContactRelation}
-                      onChange={(e) =>
-                        setProfileForm({
-                          ...profileForm,
-                          emergencyContactRelation: e.target.value,
-                        })
+                      type={
+                        corrFieldKey === 'dateOfOriginalAppointment' ||
+                        corrFieldKey === 'dateOfLastPromotion'
+                          ? 'date'
+                          : 'text'
                       }
+                      required
+                      value={corrNewValue}
+                      onChange={(e) => setCorrNewValue(e.target.value)}
                       className={inputCls}
-                    />
-                  </Field>
-                  <Field label="Emergency Phone">
-                    <input
-                      value={profileForm.emergencyContactPhone}
-                      onChange={(e) =>
-                        setProfileForm({ ...profileForm, emergencyContactPhone: e.target.value })
-                      }
-                      className={inputCls}
+                      placeholder="Enter updated value"
                     />
                   </Field>
                 </div>
-              </div>
 
-              <div className="flex justify-end border-t border-[var(--app-border)] pt-4">
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {savingProfile ? 'Saving...' : 'Save Contact Details'}
-                </button>
-              </div>
-            </form>
+                <Field label="Supporting Notes / Reference">
+                  <input
+                    value={corrRemarks}
+                    onChange={(e) => setCorrRemarks(e.target.value)}
+                    className={inputCls}
+                    placeholder="Optional reference (e.g. NOSA, PRC card, CSC appointment)"
+                  />
+                </Field>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={corrBusy}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-2 text-xs font-semibold hover:border-teal-600/50 disabled:opacity-60"
+                  >
+                    {corrBusy ? 'Submitting...' : 'Submit Correction Request'}
+                  </button>
+                </div>
+
+                {Boolean(data?.profileUpdateRequests?.length) && (
+                  <div className="overflow-x-auto rounded-lg border border-[var(--app-border)]">
+                    <table className="w-full min-w-[540px] text-left text-xs">
+                      <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                        <tr>
+                          <th className="px-4 py-2 font-medium">Control No.</th>
+                          <th className="px-3 py-2 font-medium">Field</th>
+                          <th className="px-3 py-2 font-medium">Requested Value</th>
+                          <th className="px-4 py-2 font-medium">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--app-border)]">
+                        {(data?.profileUpdateRequests || []).map((req) => (
+                          <tr key={req.id}>
+                            <td className="px-4 py-2.5 font-mono font-semibold tabular-nums">
+                              {req.controlNo}
+                            </td>
+                            <td className="px-3 py-2.5 font-medium">{req.fieldLabel}</td>
+                            <td className="px-3 py-2.5">
+                              <div>{req.newValue}</div>
+                              {req.reviewerRemarks && (
+                                <div className="text-[11px] text-[var(--app-ink-muted)]">
+                                  HR: {req.reviewerRemarks}
+                                </div>
+                              )}
+                            </td>
+                            <td className={`px-4 py-2.5 font-semibold whitespace-nowrap ${getStatusLabelClass(req.status)}`}>
+                              {req.status}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </form>
+            </div>
           )}
         </main>
       </div>
@@ -1465,23 +2783,17 @@ export function EmployeeSelfServiceView({
                 </Field>
               </div>
               <Field label="File Scan (PDF, JPG, PNG, WebP · max 5 MB) *">
-                <input
-                  ref={fileRef}
-                  type="file"
+                <FileDropzone
                   accept="application/pdf,image/jpeg,image/png,image/webp"
-                  onChange={handleFileChange}
-                  className="hidden"
+                  title="Drop PDF or image scan here, or click to browse"
+                  subtitle="PDF, JPG, PNG, or WebP up to 5 MB"
+                  fileName={uploadFileName}
+                  onFilesSelected={(files) => handle201FileSelected(files[0])}
+                  onClear={() => {
+                    setUploadFileName('');
+                    setUploadFileDataUrl('');
+                  }}
                 />
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="flex w-full items-center justify-between rounded-lg border border-dashed border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 px-3 py-2.5 text-xs text-[var(--app-ink-secondary)] hover:border-teal-600/60"
-                >
-                  <span className="truncate">
-                    {uploadFileName || 'Tap to choose PDF or image scan...'}
-                  </span>
-                  <Upload className="h-3.5 w-3.5 shrink-0" />
-                </button>
               </Field>
               <Field label="Notes for HR (Optional)">
                 <textarea
@@ -1520,7 +2832,12 @@ export function EmployeeSelfServiceView({
             className="w-full max-w-lg rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl"
           >
             <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
-              <h3 className="text-sm font-bold">File Leave Application</h3>
+              <div>
+                <h3 className="text-sm font-bold">File Leave Application</h3>
+                <p className="text-[11px] text-[var(--app-ink-muted)]">
+                  Civil Service Form No. 6 · {employeeDescriptor.personnelCategory === 'non_teaching' ? 'Non-Teaching' : 'Teaching'}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setLeaveModalOpen(false)}
@@ -1530,7 +2847,7 @@ export function EmployeeSelfServiceView({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-3 p-5">
+            <div className="max-h-[75vh] space-y-3 overflow-y-auto p-5">
               {leaveError && (
                 <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
                   {leaveError}
@@ -1538,24 +2855,46 @@ export function EmployeeSelfServiceView({
               )}
               <Field label="Type of Leave">
                 <select
-                  value={leaveForm.leaveTypeId}
+                  value={selectedLeaveDef.id}
                   onChange={(e) => setLeaveForm({ ...leaveForm, leaveTypeId: e.target.value })}
                   className={inputCls}
                 >
-                  {CSC_LEAVE_TYPES.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.label} ({l.withPay ? 'With Pay' : 'Without Pay'})
+                  {eligibleLeaves.map(({ leave }) => (
+                    <option key={leave.id} value={leave.id}>
+                      {leave.label} ({leave.withPay ? 'With Pay' : 'Without Pay'})
                     </option>
                   ))}
                 </select>
               </Field>
+
+              {/* Live CSC Rule Guidance Card */}
+              <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 p-3 text-[11px]">
+                <div className="font-semibold text-[var(--app-ink)]">
+                  {leaveRuleGuide.title} · {leaveRuleGuide.legalBasis}
+                </div>
+                <div className="mt-1 text-[var(--app-ink-secondary)]">{leaveRuleGuide.notes}</div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--app-ink-muted)]">
+                  {leaveRuleGuide.requirements.map((req) => (
+                    <li key={req}>{req}</li>
+                  ))}
+                </ul>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Start Date">
                   <input
                     type="date"
                     required
+                    min={todayIso}
                     value={leaveForm.startDate}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, startDate: e.target.value })}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setLeaveForm({
+                        ...leaveForm,
+                        startDate: nextStart,
+                        endDate: leaveForm.endDate < nextStart ? nextStart : leaveForm.endDate,
+                      });
+                    }}
                     className={inputCls}
                   />
                 </Field>
@@ -1563,6 +2902,7 @@ export function EmployeeSelfServiceView({
                   <input
                     type="date"
                     required
+                    min={leaveForm.startDate || todayIso}
                     value={leaveForm.endDate}
                     onChange={(e) => setLeaveForm({ ...leaveForm, endDate: e.target.value })}
                     className={inputCls}
@@ -1575,6 +2915,16 @@ export function EmployeeSelfServiceView({
                   {leaveWorkingDays} day{leaveWorkingDays === 1 ? '' : 's'}
                 </strong>
               </div>
+              {liveLeaveValidation.warning && (
+                <div className="rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  {liveLeaveValidation.warning}
+                </div>
+              )}
+              {!liveLeaveValidation.ok && liveLeaveValidation.error && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  {liveLeaveValidation.error}
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label="CS Form 6 Option (6.B)">
                   <select
@@ -1649,10 +2999,10 @@ export function EmployeeSelfServiceView({
               </button>
               <button
                 type="submit"
-                disabled={leaveBusy}
+                disabled={leaveBusy || !liveLeaveValidation.ok}
                 className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
               >
-                {leaveBusy ? 'Submitting...' : 'Submit Application'}
+                {leaveBusy ? 'Checking...' : 'Submit Application'}
               </button>
             </div>
           </form>
@@ -1683,6 +3033,9 @@ export function EmployeeSelfServiceView({
                   {travelError}
                 </div>
               )}
+              <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 px-3 py-2 text-[11px] text-[var(--app-ink-secondary)]">
+                DepEd Order No. 043, s. 2022: Official travel must be supported by a Division Memorandum / Invitation and filed prior to departure.
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label="Scope">
                   <select
@@ -1765,8 +3118,16 @@ export function EmployeeSelfServiceView({
                   <input
                     type="date"
                     required
+                    min={todayIso}
                     value={travelForm.startDate}
-                    onChange={(e) => setTravelForm({ ...travelForm, startDate: e.target.value })}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setTravelForm({
+                        ...travelForm,
+                        startDate: nextStart,
+                        endDate: travelForm.endDate < nextStart ? nextStart : travelForm.endDate,
+                      });
+                    }}
                     className={inputCls}
                   />
                 </Field>
@@ -1774,6 +3135,7 @@ export function EmployeeSelfServiceView({
                   <input
                     type="date"
                     required
+                    min={travelForm.startDate || todayIso}
                     value={travelForm.endDate}
                     onChange={(e) => setTravelForm({ ...travelForm, endDate: e.target.value })}
                     className={inputCls}
@@ -1840,7 +3202,7 @@ export function EmployeeSelfServiceView({
                 disabled={travelBusy}
                 className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
               >
-                {travelBusy ? 'Submitting...' : 'Submit Travel Request'}
+                {travelBusy ? 'Checking...' : 'Submit Travel Request'}
               </button>
             </div>
           </form>
@@ -1958,6 +3320,9 @@ export function EmployeeSelfServiceView({
                   {locatorError}
                 </div>
               )}
+              <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 px-3 py-2 text-[11px] text-[var(--app-ink-secondary)]">
+                Single-day locator slip only. File separate slips for multiple dates or use Authority to Travel for multi-day off-campus trips.
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label="Type">
                   <select
@@ -1976,6 +3341,7 @@ export function EmployeeSelfServiceView({
                   <input
                     type="date"
                     required
+                    min={todayIso}
                     value={locatorForm.locatorDate}
                     onChange={(e) => setLocatorForm({ ...locatorForm, locatorDate: e.target.value })}
                     className={inputCls}
@@ -1983,25 +3349,42 @@ export function EmployeeSelfServiceView({
                 </Field>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Time Window">
+                <Field label="Start Time *">
                   <input
-                    value={locatorForm.timeRange}
-                    onChange={(e) => setLocatorForm({ ...locatorForm, timeRange: e.target.value })}
+                    type="time"
+                    required
+                    value={locatorForm.startTime}
+                    onChange={(e) => setLocatorForm({ ...locatorForm, startTime: e.target.value })}
                     className={inputCls}
-                    placeholder="e.g. 08:00 AM - 05:00 PM"
                   />
                 </Field>
-                <Field label="Permanent Station">
+                <Field label="End Time *">
                   <input
-                    value={locatorForm.permanentStation}
-                    onChange={(e) =>
-                      setLocatorForm({ ...locatorForm, permanentStation: e.target.value })
-                    }
+                    type="time"
+                    required
+                    value={locatorForm.endTime}
+                    onChange={(e) => setLocatorForm({ ...locatorForm, endTime: e.target.value })}
                     className={inputCls}
-                    placeholder={data?.schoolHeader.schoolName || 'Official Station'}
                   />
                 </Field>
               </div>
+              <div className="rounded-lg bg-[var(--app-surface-muted)]/60 px-3 py-2 text-xs text-[var(--app-ink-secondary)]">
+                Time Window:{' '}
+                <strong className="font-mono text-[var(--app-ink)]">
+                  {locatorFormattedTimeRange || 'Invalid range'}
+                </strong>
+                {locatorDurationLabel ? ` (${locatorDurationLabel})` : ' · End time must follow start time'}
+              </div>
+              <Field label="Permanent Station">
+                <input
+                  value={locatorForm.permanentStation}
+                  onChange={(e) =>
+                    setLocatorForm({ ...locatorForm, permanentStation: e.target.value })
+                  }
+                  className={inputCls}
+                  placeholder={data?.schoolHeader.schoolName || 'Official Station'}
+                />
+              </Field>
               <Field label="Destination *">
                 <input
                   required
@@ -2032,13 +3415,135 @@ export function EmployeeSelfServiceView({
               </button>
               <button
                 type="submit"
-                disabled={locatorBusy}
+                disabled={locatorBusy || !locatorDurationLabel}
                 className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
               >
-                {locatorBusy ? 'Submitting...' : 'Submit Locator Slip'}
+                {locatorBusy ? 'Checking...' : 'Submit Locator Slip'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Supersede Conflict Confirmation Modal */}
+      {supersedePrompt && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] print:hidden">
+          <div className="w-full max-w-md rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-amber-800 dark:text-amber-300">
+                <CalendarClock className="h-4 w-4" />
+                {supersedePrompt.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSupersedePrompt(null)}
+                aria-label="Close conflict prompt"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <p className="text-[var(--app-ink-secondary)]">
+                You already have active filing(s) covering overlapping dates. Submitting will mark the conflicting record(s) as Disapproved (Superseded):
+              </p>
+              <ul className="divide-y divide-[var(--app-border)] rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40">
+                {supersedePrompt.conflicts.map((c) => (
+                  <li key={`${c.kind}-${c.id}`} className="px-3 py-2">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>{c.label}</span>
+                      <span className="font-mono text-[11px]">{c.controlNo}</span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                      {c.dateRange} · Status: {c.status}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setSupersedePrompt(null)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)]"
+              >
+                Go Back
+              </button>
+              <button
+                type="button"
+                disabled={supersedeBusy}
+                onClick={async () => {
+                  setSupersedeBusy(true);
+                  try {
+                    await supersedePrompt.onConfirm();
+                  } finally {
+                    setSupersedeBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+              >
+                {supersedeBusy ? 'Superseding...' : 'Supersede & Submit'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Memo & Calendar Blob Preview Modal */}
+      {memoPreview && (
+        <div className="fixed inset-0 z-[75] flex flex-col bg-slate-950/75 backdrop-blur-[2px] print:hidden">
+          <div className="flex items-center justify-between border-b border-white/10 bg-slate-900 px-5 py-3 text-white">
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-bold">{memoPreview.memo.title}</h3>
+              <p className="text-[11px] text-slate-300">
+                {memoPreview.memo.memoNumber || memoPreview.memo.kind.toUpperCase()} ·{' '}
+                {memoPreview.memo.fileName}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadEmployeeMemoFile(
+                    memoPreview.memo.id,
+                    memoPreview.memo.fileName
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-500"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  URL.revokeObjectURL(memoPreview.blobUrl);
+                  setMemoPreview(null);
+                }}
+                aria-label="Close memo preview"
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 overflow-auto p-4 sm:p-6">
+            <div className="mx-auto max-w-4xl rounded-lg bg-white p-2 shadow-2xl">
+              {memoPreview.mimeType.startsWith('image/') ? (
+                <img
+                  src={memoPreview.blobUrl}
+                  alt={memoPreview.memo.title}
+                  className="mx-auto max-h-[82vh] w-auto object-contain"
+                />
+              ) : (
+                <iframe
+                  src={memoPreview.blobUrl}
+                  title={memoPreview.memo.title}
+                  className="h-[82vh] w-full rounded border border-slate-200"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
 

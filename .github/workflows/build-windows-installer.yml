@@ -28,13 +28,16 @@ jobs:
         working-directory: desktop
         run: npm install --legacy-peer-deps
 
+      - name: Run TypeScript typecheck
+        run: npm run lint
+
       - name: Auto-bump Desktop Version for In-App Auto-Updater
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $pkgPath = "desktop/package.json"
-          $pkg = Get-Content -Raw $pkgPath | ConvertFrom-Json
+          $pkgPath = (Resolve-Path "desktop/package.json").Path
+          $pkg = Get-Content -Raw -Encoding utf8 $pkgPath | ConvertFrom-Json
 
           function Parse-SemVer($v) {
             $clean = ($v -replace '^v', '').Trim()
@@ -56,7 +59,7 @@ jobs:
           $shouldBump = $false
 
           $ErrorActionPreference = 'Continue'
-          $latestJson = gh release list --limit 10 --json tagName 2>$null
+          $latestJson = gh release list --limit 50 --json tagName 2>$null
           $exitCode = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
 
@@ -78,7 +81,8 @@ jobs:
           }
 
           $pkg.version = $nextVer
-          $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path $pkgPath -Encoding utf8
+          $jsonText = ($pkg | ConvertTo-Json -Depth 10) + "`n"
+          [System.IO.File]::WriteAllText($pkgPath, $jsonText, (New-Object System.Text.UTF8Encoding $false))
           Write-Host "Resolved desktop build version: v$nextVer"
 
       - name: Build one-click Windows .exe installer
@@ -88,6 +92,9 @@ jobs:
           SIGN_CSC_LINK: ${{ secrets.CSC_LINK }}
           SIGN_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
+          if (Test-Path "release") {
+            Remove-Item -Recurse -Force "release"
+          }
           if (-not [string]::IsNullOrWhiteSpace($env:SIGN_CSC_LINK)) {
             $env:CSC_LINK = $env:SIGN_CSC_LINK
             $env:CSC_KEY_PASSWORD = $env:SIGN_CSC_KEY_PASSWORD
@@ -95,10 +102,21 @@ jobs:
           npm run build:win
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          Get-ChildItem release/*.exe | ForEach-Object {
+          $exeFiles = Get-ChildItem -Path "release" -Filter "*.exe" -File -ErrorAction SilentlyContinue
+          if (-not $exeFiles -or $exeFiles.Count -eq 0) {
+            Write-Error "No .exe installer was produced in desktop/release/"
+            exit 1
+          }
+
+          $sums = $exeFiles | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
-          } | Set-Content -Path release/SHA256SUMS.txt -Encoding utf8
+          }
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Resolve-Path "release").Path "SHA256SUMS.txt"),
+            (($sums -join "`n") + "`n"),
+            (New-Object System.Text.UTF8Encoding $false)
+          )
 
       - name: Publish GitHub Release for In-App Auto-Updater
         shell: pwsh
@@ -110,7 +128,7 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          $pkg = Get-Content -Raw desktop/package.json | ConvertFrom-Json
+          $pkg = Get-Content -Raw -Encoding utf8 desktop/package.json | ConvertFrom-Json
           $tag = "v$($pkg.version)"
           $shortSha = if ($env:COMMIT_SHA) { $env:COMMIT_SHA.Substring(0, [Math]::Min(7, $env:COMMIT_SHA.Length)) } else { "manual" }
           $rawSubject = if ($env:COMMIT_MSG) { ($env:COMMIT_MSG -split "`n")[0].Trim() } else { "Windows installer build" }
@@ -127,11 +145,16 @@ jobs:
           ) -join "`n"
 
           $files = @(
-            Get-ChildItem desktop/release/*.exe
-            Get-ChildItem desktop/release/*.blockmap
-            Get-ChildItem desktop/release/latest.yml
-            Get-ChildItem desktop/release/SHA256SUMS.txt
+            Get-ChildItem -Path "desktop/release" -Filter "*.exe" -File -ErrorAction SilentlyContinue
+            Get-ChildItem -Path "desktop/release" -Filter "*.blockmap" -File -ErrorAction SilentlyContinue
+            Get-ChildItem -Path "desktop/release" -Filter "latest.yml" -File -ErrorAction SilentlyContinue
+            Get-ChildItem -Path "desktop/release" -Filter "SHA256SUMS.txt" -File -ErrorAction SilentlyContinue
           ) | ForEach-Object { $_.FullName }
+
+          if (-not $files -or $files.Count -eq 0) {
+            Write-Error "No release assets found in desktop/release/"
+            exit 1
+          }
 
           $ErrorActionPreference = 'Continue'
           gh release view $tag *> $null
@@ -169,6 +192,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Human-Resource-Management-Software-Windows-Installer
+          if-no-files-found: error
           path: |
             desktop/release/*.exe
             desktop/release/SHA256SUMS.txt
+            desktop/release/latest.yml

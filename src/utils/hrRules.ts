@@ -1,4 +1,16 @@
-import type { Hr201CategoryId, Hr201Document, HrPersonnelRecord } from '../types/hr';
+import type { SchoolSettings } from '../types/dtr';
+import type {
+  FilingConflictItem,
+  Hr201CategoryId,
+  Hr201Document,
+  HrDocRequestType,
+  HrLeaveApplication,
+  HrLocatorSlip,
+  HrPersonnelRecord,
+  HrProfileUpdateFieldKey,
+  HrTravelAuthority,
+  SchoolHeaderInfo,
+} from '../types/hr';
 
 export interface Hr201ChecklistItem {
   id: Hr201CategoryId;
@@ -267,23 +279,75 @@ export function daysUntilDate(targetIsoDate: string, referenceIsoDate?: string):
   return Math.round((targetMs - refMs) / (24 * 60 * 60 * 1000));
 }
 
-export function formatControlNumber(prefix: 'LA' | 'AT' | 'LS', year: number, sequence: number): string {
+export function formatControlNumber(
+  prefix: 'LA' | 'AT' | 'LS' | 'HR' | 'PU',
+  year: number,
+  sequence: number
+): string {
   return `${prefix}-${year}-${String(Math.max(1, sequence)).padStart(4, '0')}`;
+}
+
+const SHORT_MONTHS_WITH_PERIOD = [
+  'Jan.',
+  'Feb.',
+  'Mar.',
+  'Apr.',
+  'May',
+  'Jun.',
+  'Jul.',
+  'Aug.',
+  'Sept.',
+  'Oct.',
+  'Nov.',
+  'Dec.',
+];
+
+export function formatShortMonthDate(iso: string | undefined): string {
+  if (!iso) return '—';
+  const clean = String(iso).slice(0, 10);
+  if (!isValidIsoDate(clean)) return String(iso);
+  const [y, m, d] = clean.split('-').map(Number);
+  const monthLabel = SHORT_MONTHS_WITH_PERIOD[m - 1] || '';
+  return `${monthLabel} ${d}, ${y}`;
 }
 
 export function formatShortDateRange(startDate: string, endDate: string): string {
   if (!isValidIsoDate(startDate)) return startDate || '—';
-  const fmt = (iso: string) => {
-    const [y, m, d] = iso.split('-').map(Number);
-    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
-  };
-  if (!isValidIsoDate(endDate) || startDate === endDate) return fmt(startDate);
-  return `${fmt(startDate)} – ${fmt(endDate)}`;
+  if (!isValidIsoDate(endDate) || startDate === endDate) return formatShortMonthDate(startDate);
+  return `${formatShortMonthDate(startDate)} – ${formatShortMonthDate(endDate)}`;
+}
+
+export function calculateTimeDurationLabel(startHHMM: string, endHHMM: string): string {
+  const m1 = /^(\d{2}):(\d{2})$/.exec((startHHMM || '').trim());
+  const m2 = /^(\d{2}):(\d{2})$/.exec((endHHMM || '').trim());
+  if (!m1 || !m2) return '';
+  const startMins = Number(m1[1]) * 60 + Number(m1[2]);
+  const endMins = Number(m2[1]) * 60 + Number(m2[2]);
+  const diff = endMins - startMins;
+  if (!Number.isFinite(diff) || diff <= 0) return '';
+  const hrs = Math.floor(diff / 60);
+  const mins = diff % 60;
+  const parts: string[] = [];
+  if (hrs > 0) parts.push(`${hrs} hr${hrs === 1 ? '' : 's'}`);
+  if (mins > 0) parts.push(`${mins} min${mins === 1 ? '' : 's'}`);
+  return parts.join(' ');
+}
+
+export function formatTime12hSimple(hhmm: string): string {
+  const match = /^(\d{2}):(\d{2})$/.exec((hhmm || '').trim());
+  if (!match) return hhmm || '';
+  const h24 = Number(match[1]);
+  const mm = match[2];
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${mm} ${suffix}`;
+}
+
+export function formatTimeRange12h(startHHMM: string, endHHMM: string): string {
+  const a = formatTime12hSimple(startHHMM);
+  const b = formatTime12hSimple(endHHMM);
+  if (!a || !b) return '';
+  return `${a} - ${b}`;
 }
 
 export function formatPeso(amount: number): string {
@@ -350,15 +414,165 @@ export function validate201FileDataUrl(dataUrl: string): {
   return { ok: true, mimeType, approxBytes };
 }
 
+export function validateMemoFileDataUrl(dataUrl: string): {
+  ok: boolean;
+  mimeType: string;
+  approxBytes: number;
+  error?: string;
+} {
+  if (!dataUrl) return { ok: true, mimeType: '', approxBytes: 0 };
+  const match = dataUrl.match(/^data:([a-zA-Z0-9.+\-\/]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) {
+    return {
+      ok: false,
+      mimeType: '',
+      approxBytes: 0,
+      error: 'Attached file must be a valid base64-encoded PDF, JPEG, PNG, or WebP.',
+    };
+  }
+  const mimeType = match[1].toLowerCase();
+  if (!ALLOWED_201_MIME_TYPES.has(mimeType)) {
+    return {
+      ok: false,
+      mimeType,
+      approxBytes: 0,
+      error: 'Only PDF, JPEG, PNG, and WebP files are accepted.',
+    };
+  }
+  const cleanB64 = match[2].replace(/\s+/g, '');
+  const padding = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
+  const approxBytes = Math.max(0, Math.floor((cleanB64.length * 3) / 4) - padding);
+  const MAX_BYTES = 10 * 1024 * 1024; // 10 MB limit
+  if (approxBytes > MAX_BYTES) {
+    return {
+      ok: false,
+      mimeType,
+      approxBytes,
+      error: 'File size exceeds the 10 MB limit.',
+    };
+  }
+  return { ok: true, mimeType, approxBytes };
+}
+
 export const HR_LOCATOR_TYPES = [
   'On Official Business',
   'On Official Time',
   'Personal',
 ] as const;
 
+export const HR_DOC_REQUEST_TYPES: readonly HrDocRequestType[] = [
+  'Certificate of First Day of Service',
+  'Certificate of Employment',
+  'Certificate of Employment With Compensation',
+  'Certificate of Authenticated Appointment',
+  'Certificate of Authenticated Payslip',
+  'Others',
+] as const;
+
+export const HR_PROFILE_UPDATE_FIELDS: readonly {
+  key: HrProfileUpdateFieldKey;
+  label: string;
+}[] = [
+  { key: 'email', label: 'DepEd Email Address' },
+  { key: 'mobileNumber', label: 'Contact Number' },
+  { key: 'residentialAddress', label: 'Home Address' },
+  { key: 'positionTitle', label: 'Position / Designation' },
+  { key: 'plantillaItemNo', label: 'Plantilla Item No.' },
+  { key: 'dateOfOriginalAppointment', label: 'Date of Original Appointment' },
+  { key: 'dateOfLastPromotion', label: 'Date of Last Promotion' },
+  { key: 'tin', label: 'TIN Number' },
+  { key: 'gsisNo', label: 'GSIS BP Number' },
+  { key: 'philhealthNo', label: 'PhilHealth Number' },
+  { key: 'pagibigNo', label: 'Pag-IBIG MID Number' },
+  { key: 'prcLicenseNo', label: 'PRC License Number' },
+  { key: 'eligibility', label: 'Eligibility (LET / CSC)' },
+  { key: 'highestEducation', label: 'Highest Educational Attainment' },
+  { key: 'other', label: 'Other 201 Record Detail' },
+] as const;
+
+export function findOverlappingActiveFilings(params: {
+  employeeKey: string;
+  startDate: string;
+  endDate: string;
+  excludeKind?: 'leave' | 'travel' | 'locator';
+  excludeId?: number;
+  leaves?: HrLeaveApplication[];
+  travels?: HrTravelAuthority[];
+  locators?: HrLocatorSlip[];
+}): FilingConflictItem[] {
+  const {
+    employeeKey,
+    startDate,
+    endDate,
+    excludeKind,
+    excludeId,
+    leaves = [],
+    travels = [],
+    locators = [],
+  } = params;
+  if (!employeeKey || !isValidIsoDate(startDate) || !isValidIsoDate(endDate)) return [];
+  const activeStatuses = new Set(['Pending', 'Endorsed', 'Approved', 'Completed']);
+  const conflicts: FilingConflictItem[] = [];
+  const overlaps = (aStart: string, aEnd: string, bStart: string, bEnd: string) =>
+    isValidIsoDate(bStart) && isValidIsoDate(bEnd) && aStart <= bEnd && bStart <= aEnd;
+
+  for (const l of leaves) {
+    if (l.employeeKey !== employeeKey) continue;
+    if (!activeStatuses.has(l.status)) continue;
+    if (excludeKind === 'leave' && excludeId === l.id) continue;
+    if (overlaps(startDate, endDate, l.startDate, l.endDate)) {
+      conflicts.push({
+        kind: 'leave',
+        id: l.id,
+        controlNo: l.controlNo,
+        label: l.leaveTypeLabel,
+        status: l.status,
+        startDate: l.startDate,
+        endDate: l.endDate,
+        dateRange: formatShortDateRange(l.startDate, l.endDate),
+      });
+    }
+  }
+  for (const t of travels) {
+    if (t.employeeKey !== employeeKey) continue;
+    if (!activeStatuses.has(t.status)) continue;
+    if (excludeKind === 'travel' && excludeId === t.id) continue;
+    if (overlaps(startDate, endDate, t.startDate, t.endDate)) {
+      conflicts.push({
+        kind: 'travel',
+        id: t.id,
+        controlNo: t.controlNo,
+        label: `Travel to ${t.destination}`,
+        status: t.status,
+        startDate: t.startDate,
+        endDate: t.endDate,
+        dateRange: formatShortDateRange(t.startDate, t.endDate),
+      });
+    }
+  }
+  for (const loc of locators) {
+    if (loc.employeeKey !== employeeKey) continue;
+    if (!activeStatuses.has(loc.status)) continue;
+    if (excludeKind === 'locator' && excludeId === loc.id) continue;
+    if (overlaps(startDate, endDate, loc.locatorDate, loc.locatorDate)) {
+      conflicts.push({
+        kind: 'locator',
+        id: loc.id,
+        controlNo: loc.controlNo,
+        label: `Locator: ${loc.destination}`,
+        status: loc.status,
+        startDate: loc.locatorDate,
+        endDate: loc.locatorDate,
+        dateRange: formatShortMonthDate(loc.locatorDate),
+      });
+    }
+  }
+  return conflicts;
+}
+
 export function hasOfficialTrackingNumber(controlNo: string): boolean {
   const clean = String(controlNo || '').trim();
-  return /^(LA|AT|LS)-\d{4}-\d{4}$/.test(clean);
+  return /^(LA|AT|LS|HR|PU)-\d{4}-\d{4}$/.test(clean);
 }
 
 export function isApprovedForOfficialForm(status: string): boolean {
@@ -547,4 +761,25 @@ export function getStatusLabelClass(status: string): string {
   }
 }
 
-
+export function buildSchoolHeaderFromSettings(s: SchoolSettings): SchoolHeaderInfo {
+  return {
+    schoolName: s.schoolName,
+    regionDivision: s.regionDivision,
+    divisionHeaderLine: s.divisionHeaderLine,
+    districtName: s.districtName,
+    schoolAddress: s.schoolAddress,
+    schoolMotto: s.schoolMotto,
+    schoolEmail: s.schoolEmail,
+    schoolPhone: s.schoolPhone,
+    schoolFacebook: s.schoolFacebook,
+    schoolLogoDataUrl: s.schoolLogoDataUrl,
+    hrmoName: s.hrmoName || '',
+    hrmoTitle: s.hrmoTitle || '',
+    certifiedByName: s.certifiedByName,
+    certifiedByTitle: s.certifiedByTitle,
+    preparedByName: s.preparedByName,
+    preparedByTitle: s.preparedByTitle,
+    approvedByName: s.approvedByName,
+    approvedByTitle: s.approvedByTitle,
+  };
+}

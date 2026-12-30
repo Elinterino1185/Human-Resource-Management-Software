@@ -1,0 +1,367 @@
+/**
+ * ============================================================================
+ * TNHS ADMIN PORTAL — AUTOMATED TRIGGERS FOR LEAVE, TRAVEL & HR REQUESTS
+ * ============================================================================
+ */
+
+var TRIGGER_HANDLER_FORM_SUBMIT = "onEmployeeRequestFormSubmit";
+var TRIGGER_HANDLER_SHEET_CHANGE = "onPortalSheetChange";
+
+function resolveStatusColumnIndex_(sh) {
+  if (!sh) return -1;
+  var lastCol = Math.max(1, sh.getLastColumn());
+  var headers = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+  for (var c = 0; c < headers.length; c++) {
+    var h = String(headers[c] || "").trim().toLowerCase();
+    if (h === "approval status" || h === "status") {
+      return c + 1;
+    }
+  }
+  var newCol = lastCol + 1;
+  ensureSheetGridCapacity_(sh, Math.max(2, sh.getLastRow()), newCol);
+  sh.getRange(1, newCol).setValue("Approval Status");
+  return newCol;
+}
+
+function onEmployeeRequestFormSubmit(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (lockErr) {
+    Logger.log("onEmployeeRequestFormSubmit lock wait note: " + lockErr.message);
+  }
+
+  try {
+    var tz = Session.getScriptTimeZone() || "Asia/Manila";
+    var nowStr = Utilities.formatDate(new Date(), tz, "MMM. dd, yyyy h:mm a");
+    var named = (e && e.namedValues) ? e.namedValues : {};
+
+    var pickField = function(keys) {
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (named[k] && named[k].length && String(named[k][0]).trim()) {
+          return String(named[k][0]).trim();
+        }
+      }
+      return "";
+    };
+
+    var empRaw = pickField([
+      "Employee Full Name",
+      "Employee Name",
+      "Full Name",
+      "Select Employee",
+      "Personnel Name"
+    ]);
+    var reqKind = pickField([
+      "Type of Notice",
+      "Request Type",
+      "Document Requested",
+      "HR Document",
+      "Leave Type",
+      "Category"
+    ]) || "Leave / Travel / HR Request";
+    var datesOrDetails = pickField([
+      "Start Date",
+      "Inclusive Dates",
+      "Purpose",
+      "Remarks",
+      "Details",
+      "Document Purpose"
+    ]);
+
+    if (e && e.range) {
+      var sh = e.range.getSheet();
+      var row = e.range.getRow();
+      var shName = String(sh.getName() || "");
+
+      if (/form responses/i.test(shName) && row > 1) {
+        var statusCol = resolveStatusColumnIndex_(sh);
+        if (statusCol > 0) {
+          ensureSheetGridCapacity_(sh, row, statusCol);
+          var curStatus = String(sh.getRange(row, statusCol).getValue() || "").trim();
+          if (!curStatus) {
+            sh.getRange(row, statusCol).setValue("Pending: For Approval of the Principal.");
+          }
+        }
+      }
+    }
+
+    invalidatePortalCachesSafe_();
+
+    if (typeof logAdminAudit_ === "function") {
+      var details = (empRaw || "Employee") +
+        (datesOrDetails ? (" — " + datesOrDetails) : "") +
+        " [" + nowStr + "]";
+      logAdminAudit_(
+        "Incoming Request (" + reqKind + ")",
+        details,
+        "EMPLOYEE-FORM"
+      );
+    }
+  } catch (err) {
+    Logger.log("onEmployeeRequestFormSubmit error: " + err.message);
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (relErr) {}
+  }
+}
+
+function onPortalSheetChange(e) {
+  try {
+    var changeType = e && e.changeType ? String(e.changeType) : "";
+    if (
+      changeType === "INSERT_ROW" ||
+      changeType === "EDIT" ||
+      changeType === "OTHER" ||
+      !changeType
+    ) {
+      invalidatePortalCachesSafe_();
+    }
+  } catch (err) {
+    Logger.log("onPortalSheetChange error: " + err.message);
+  }
+}
+
+function invalidatePortalCachesSafe_() {
+  try {
+    if (typeof invalidateDashboardCache_ === "function") {
+      invalidateDashboardCache_();
+    }
+  } catch (e1) {
+    Logger.log("invalidateDashboardCache_ note: " + e1.message);
+  }
+
+  try {
+    CacheService.getScriptCache().removeAll([
+      "TNHS_ADMIN_DASHBOARD_V1",
+      "TNHS_ADMIN_DASH_V2",
+      "TNHS_ADMIN_DASH_V3",
+      "TNHS_ADMIN_STATE_V3",
+      "TNHS_LEAVE_QUEUE_V1",
+      "TNHS_HR_REQ_QUEUE_V1",
+      "TNHS_IPCRF_BATCH_V1",
+      "HRIS_IPCRF_MAP_V3",
+      "HRIS_IPCRF_DRIVE_IDX_V3",
+      "tnhs_ipcrf_drive_index_v1"
+    ]);
+  } catch (e2) {
+    Logger.log("CacheService clear note: " + e2.message);
+  }
+  try {
+    if (typeof bumpAdminPortalSyncStamp_ === "function") {
+      bumpAdminPortalSyncStamp_();
+    }
+  } catch (e3) {}
+}
+
+function installEmployeeRequestTrigger() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === TRIGGER_HANDLER_FORM_SUBMIT) {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+
+  var targetSs = resolveTriggerTargetSpreadsheet_();
+  ScriptApp.newTrigger(TRIGGER_HANDLER_FORM_SUBMIT)
+    .forSpreadsheet(targetSs)
+    .onFormSubmit()
+    .create();
+
+  var msg = "Installed " + TRIGGER_HANDLER_FORM_SUBMIT + " trigger on '" + targetSs.getName() + "'.";
+  Logger.log(msg);
+  return msg;
+}
+
+function installAllPortalTriggers() {
+  installEmployeeRequestTrigger();
+
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === TRIGGER_HANDLER_SHEET_CHANGE) {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+
+  var targetSs = resolveTriggerTargetSpreadsheet_();
+  ScriptApp.newTrigger(TRIGGER_HANDLER_SHEET_CHANGE)
+    .forSpreadsheet(targetSs)
+    .onChange()
+    .create();
+
+  var msg = "Installed form submit and sheet change triggers on '" + targetSs.getName() + "'.";
+  Logger.log(msg);
+  return msg;
+}
+
+function resolveTriggerTargetSpreadsheet_() {
+  if (typeof LEAVE_FORM_SPREADSHEET_ID !== "undefined" && LEAVE_FORM_SPREADSHEET_ID) {
+    var id = String(LEAVE_FORM_SPREADSHEET_ID).trim();
+    if (id) return SpreadsheetApp.openById(id);
+  }
+  if (typeof getSpreadsheet_ === "function") {
+    return getSpreadsheet_();
+  }
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function submitEmployeePortalRequest(payload) {
+  payload = payload || {};
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (e) {
+    Logger.log("submitEmployeePortalRequest lock note: " + e.message);
+  }
+
+  try {
+    var tz = Session.getScriptTimeZone() || "Asia/Manila";
+    var now = new Date();
+    var tsDisplay = Utilities.formatDate(now, tz, "MMM. dd, yyyy h:mm a");
+
+    var empId = String(payload.empId || "").trim();
+    var empName = String(payload.empName || "").trim();
+    var empEmail = String(payload.empEmail || "").trim();
+    var requestCategory = String(payload.requestCategory || payload.noticeType || "Leave").trim();
+    var docOrLeaveType = String(payload.leaveType || payload.documentType || requestCategory).trim();
+    var incDates = String(payload.incDates || "").trim();
+    var days = parseFloat(payload.days) || 1;
+    var details = String(payload.details || payload.purpose || payload.remarks || "").trim();
+    var docLink = String(payload.docLink || "").trim();
+
+    if (!empName && !empId) {
+      throw new Error("Employee ID or Name is required to submit a request.");
+    }
+
+    var ss = typeof getSpreadsheet_ === "function" ? getSpreadsheet_() : SpreadsheetApp.getActiveSpreadsheet();
+    var isHrDocRequest = /hr[_\s-]*doc|document\s*request|coe|service\s*record|201/i.test(requestCategory) && !/leave|travel|locator/i.test(requestCategory);
+
+    if (isHrDocRequest) {
+      var reqTabName = (typeof HR_REQ_TAB_NAME_ === "string" && HR_REQ_TAB_NAME_) ? HR_REQ_TAB_NAME_ : "HR_Requests";
+      var reqSh = ss.getSheetByName(reqTabName);
+      if (!reqSh) {
+        reqSh = ss.insertSheet(reqTabName);
+        reqSh.getRange(1, 1, 1, 10).setValues([[
+          "Timestamp", "Tracking_No", "Emp_ID", "Emp_Name", "Document_Type", "Purpose", "Status", "Remarks", "Supporting_Docs", "First_Day_Date"
+        ]]).setFontWeight("bold");
+        reqSh.setFrozenRows(1);
+      }
+
+      var hrTrk = String(payload.trackingNo || "").trim() ||
+        ("TNHS-HR-" + Utilities.formatDate(now, tz, "yyyy") + "-" + String(reqSh.getLastRow() + 100).slice(-3));
+      var hrStatus = "Pending";
+      var hrFirstDay = /first\s+day\s+of\s+service/i.test(docOrLeaveType)
+        ? String(payload.firstDayOfService || "").trim()
+        : "";
+
+      reqSh.appendRow([
+        now,
+        hrTrk,
+        empId,
+        empName,
+        docOrLeaveType,
+        details,
+        hrStatus,
+        docLink,
+        "",
+        hrFirstDay
+      ]);
+
+      if (typeof clearChunkedCache_ === "function") {
+        clearChunkedCache_("TNHS_HR_REQ_QUEUE_V1");
+      }
+
+      if (typeof logAdminAudit_ === "function") {
+        logAdminAudit_(
+          "HR Document Request",
+          hrTrk + " — " + empName + " (" + empId + ") requested: " + docOrLeaveType + (details ? (" [" + details + "]") : ""),
+          empId || empName
+        );
+      }
+
+      invalidatePortalCachesSafe_();
+
+      return {
+        ok: true,
+        trackingNo: hrTrk,
+        status: hrStatus,
+        message: "HR document request (" + hrTrk + ") submitted and routed to HRMO."
+      };
+    }
+
+    var trk = String(payload.trackingNo || "").trim();
+    if (!trk && typeof resolveStandardTrackingNo_ === "function") {
+      trk = resolveStandardTrackingNo_("", docOrLeaveType + " " + requestCategory, 2, now, tz);
+    } else if (!trk) {
+      trk = "TNHS-AL-" + Utilities.formatDate(now, tz, "yyyy-HHmmss");
+    }
+
+    var pendingLabel = "Pending: For Approval of the Principal.";
+
+    if (!docLink && typeof getEmployeeCategoryFolderUrl === "function") {
+      try {
+        getEmployeeCategoryFolderUrl(empId, empName, "Leave_Applications");
+      } catch (folderErr) {
+        Logger.log("Leave folder check note: " + folderErr.message);
+      }
+    }
+
+    var formWb = typeof getLeaveFormWorkbook_ === "function" ? getLeaveFormWorkbook_() : null;
+    if (formWb) {
+      var fLogSh = formWb.getSheetByName("Filing Logs") || formWb.getSheetByName("Filing_Logs");
+      if (fLogSh) {
+        fLogSh.appendRow([
+          now,
+          trk,
+          pendingLabel,
+          requestCategory,
+          docOrLeaveType,
+          empId,
+          empName,
+          "",
+          incDates,
+          empEmail,
+          docLink,
+          details
+        ]);
+      }
+    }
+
+    var mLogSh = ss.getSheetByName("Filing_Logs") || ss.getSheetByName("Portal_Logs");
+    if (mLogSh) {
+      mLogSh.appendRow([
+        now,
+        trk,
+        empName,
+        docOrLeaveType,
+        incDates,
+        days,
+        pendingLabel,
+        docLink
+      ]);
+    }
+
+    if (typeof logAdminAudit_ === "function") {
+      logAdminAudit_(
+        "Portal " + requestCategory + " Filing",
+        trk + " — " + empName + " (" + docOrLeaveType + ", " + (incDates || "N/A") + ") — " + pendingLabel,
+        empId || empName
+      );
+    }
+
+    invalidatePortalCachesSafe_();
+
+    return {
+      ok: true,
+      trackingNo: trk,
+      status: pendingLabel,
+      message: "Submitted (" + trk + ") — " + pendingLabel
+    };
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (relErr) {}
+  }
+}

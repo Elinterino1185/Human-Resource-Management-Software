@@ -7,6 +7,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { FileDropzone } from '../ui/FileDropzone';
 import {
   CivilStatus,
   CreditBalanceSnapshot,
@@ -40,6 +41,7 @@ interface DataSetViewProps {
   dataSetEndRow: number | null;
   onChangeRowRange: (startRow: number, endRow: number | null) => void;
   onTriggerDataSetUpload: () => void;
+  onDropDataSetFile?: (file: File) => void;
   onUpsertEmployee: (emp: SchoolEmployee) => void;
   onDeleteEmployee: (id: string) => void;
   onClearRoster: () => void;
@@ -62,6 +64,7 @@ export function DataSetView({
   dataSetEndRow,
   onChangeRowRange,
   onTriggerDataSetUpload,
+  onDropDataSetFile,
   onUpsertEmployee,
   onDeleteEmployee,
   onClearRoster,
@@ -245,6 +248,24 @@ export function DataSetView({
           )}
         </div>
       </div>
+
+      {/* DataSet Excel Drag-and-Drop Dropzone */}
+      <FileDropzone
+        compact={employees.length > 0}
+        accept=".xlsx,.xlsm,.xls,.csv"
+        title="Drop your DataSet Excel (.xlsx, .xlsm, .xls, .csv) file here, or click to browse"
+        subtitle={`Reads employees starting at DataSet!A${dataSetStartRow}:A${dataSetEndRow ?? ''} and syncs schedules, salaries, & 201 records`}
+        icon={<FileSpreadsheet className="h-4 w-4" />}
+        onFilesSelected={(files) => {
+          const file = files[0];
+          if (!file) return;
+          if (onDropDataSetFile) {
+            onDropDataSetFile(file);
+          } else {
+            onTriggerDataSetUpload();
+          }
+        }}
+      />
 
       {/* Filters + Table */}
       <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">

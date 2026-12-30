@@ -92,24 +92,31 @@ import { HrPersonnel201View } from './components/hr/HrPersonnel201View';
 import { HrLeaveApplicationsView } from './components/hr/HrLeaveApplicationsView';
 import { HrTravelAuthorityView } from './components/hr/HrTravelAuthorityView';
 import { HrLocatorSlipView } from './components/hr/HrLocatorSlipView';
+import { HrDocRequestsView } from './components/hr/HrDocRequestsView';
 import { EmployeeSelfServiceView } from './components/hr/EmployeeSelfServiceView';
 import { SchoolHeadPortalView } from './components/hr/SchoolHeadPortalView';
 import { HrCloudSyncModal } from './components/hr/HrCloudSyncModal';
 import type {
   Hr201Document,
+  HrDocumentRequest,
   HrEmployeeAccount,
   HrLeaveApplication,
   HrLocatorSlip,
   HrPersonnelRecord,
+  HrProfileUpdateRequest,
+  HrSchoolMemoItem,
   HrTravelAuthority,
   SchoolHeadSessionInfo,
 } from './types/hr';
 import {
   fetchHr201Documents,
+  fetchHrDocRequests,
   fetchHrEmployeeAccounts,
   fetchHrLeaveApplications,
   fetchHrLocatorSlips,
   fetchHrPersonnel,
+  fetchHrProfileUpdates,
+  fetchHrSchoolMemos,
   fetchHrTravelAuthorities,
   saveHrPersonnelBulk,
   updateHrLeaveStatus,
@@ -220,6 +227,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { id: 'hr-leave', label: 'Leave Applications', icon: CalendarClock },
       { id: 'hr-travel', label: 'Authority to Travel', icon: Plane },
       { id: 'hr-locator', label: 'Locator Slips', icon: MapPin },
+      { id: 'hr-requests', label: 'Docs, Memos & Updates', icon: FileCheck2 },
     ],
   },
   {
@@ -412,6 +420,9 @@ export default function App() {
   const [hrLeaves, setHrLeaves] = useState<HrLeaveApplication[]>([]);
   const [hrTravels, setHrTravels] = useState<HrTravelAuthority[]>([]);
   const [hrLocators, setHrLocators] = useState<HrLocatorSlip[]>([]);
+  const [hrDocRequests, setHrDocRequests] = useState<HrDocumentRequest[]>([]);
+  const [hrProfileUpdates, setHrProfileUpdates] = useState<HrProfileUpdateRequest[]>([]);
+  const [hrSchoolMemos, setHrSchoolMemos] = useState<HrSchoolMemoItem[]>([]);
   const [hrAccounts, setHrAccounts] = useState<HrEmployeeAccount[]>([]);
   const [hrLoading, setHrLoading] = useState(false);
   const [hrError, setHrError] = useState<string | null>(null);
@@ -421,12 +432,25 @@ export default function App() {
     setHrLoading(true);
     setHrError(null);
     try {
-      const [personnel, docs, leaves, travels, locators, accounts] = await Promise.all([
+      const [
+        personnel,
+        docs,
+        leaves,
+        travels,
+        locators,
+        docRequests,
+        profileUpdates,
+        schoolMemos,
+        accounts,
+      ] = await Promise.all([
         fetchHrPersonnel(),
         fetchHr201Documents(),
         fetchHrLeaveApplications(),
         fetchHrTravelAuthorities(),
         fetchHrLocatorSlips(),
+        fetchHrDocRequests(),
+        fetchHrProfileUpdates(),
+        fetchHrSchoolMemos(),
         fetchHrEmployeeAccounts(),
       ]);
       setHrPersonnel(personnel);
@@ -434,6 +458,9 @@ export default function App() {
       setHrLeaves(leaves);
       setHrTravels(travels);
       setHrLocators(locators);
+      setHrDocRequests(docRequests);
+      setHrProfileUpdates(profileUpdates);
+      setHrSchoolMemos(schoolMemos);
       setHrAccounts(accounts);
     } catch (err) {
       setHrError(
@@ -451,6 +478,9 @@ export default function App() {
       setHrLeaves([]);
       setHrTravels([]);
       setHrLocators([]);
+      setHrDocRequests([]);
+      setHrProfileUpdates([]);
+      setHrSchoolMemos([]);
       setHrAccounts([]);
       setHrError(null);
       return;
@@ -1399,10 +1429,7 @@ export default function App() {
     }
   };
 
-  const handleDataSetFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const handleImportDataSetWithModal = async (file: File) => {
     const stayOnPage = dataSetStayOnHrRef.current;
     dataSetStayOnHrRef.current = false;
     setDsModalOpen(true);
@@ -1426,6 +1453,13 @@ export default function App() {
         detail: result.error,
       });
     }
+  };
+
+  const handleDataSetFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await handleImportDataSetWithModal(file);
   };
 
   const handleLogout = async () => {
@@ -2541,6 +2575,10 @@ export default function App() {
                   const pendingLocatorsCount = hrLocators.filter(
                     (l) => l.status === 'Pending' || l.status === 'Endorsed'
                   ).length;
+                  const pendingDocAndUpdatesCount =
+                    hrDocRequests.filter(
+                      (r) => r.status === 'Pending' || r.status === 'Processing'
+                    ).length + hrProfileUpdates.filter((u) => u.status === 'Pending').length;
                   const countText =
                     item.id === 'hr-leave' && pendingLeavesCount > 0
                       ? `${pendingLeavesCount}`
@@ -2548,6 +2586,8 @@ export default function App() {
                       ? `${pendingTravelsCount}`
                       : item.id === 'hr-locator' && pendingLocatorsCount > 0
                       ? `${pendingLocatorsCount}`
+                      : item.id === 'hr-requests' && pendingDocAndUpdatesCount > 0
+                      ? `${pendingDocAndUpdatesCount}`
                       : item.id === 'hr-personnel' && hrPersonnel.length > 0
                       ? `${hrPersonnel.length}`
                       : item.id === 'dataset' && employees.length > 0
@@ -3068,6 +3108,9 @@ export default function App() {
                 leaveApplications={hrLeaves}
                 travelAuthorities={hrTravels}
                 locatorSlips={hrLocators}
+                docRequests={hrDocRequests}
+                profileUpdates={hrProfileUpdates}
+                schoolMemos={hrSchoolMemos}
                 loading={hrLoading}
                 error={hrError}
                 onNavigate={(sec) => {
@@ -3214,6 +3257,38 @@ export default function App() {
               />
             )}
 
+            {section === 'hr-requests' && (
+              <HrDocRequestsView
+                employees={employees}
+                settings={settings}
+                docRequests={hrDocRequests}
+                profileUpdates={hrProfileUpdates}
+                schoolMemos={hrSchoolMemos}
+                loading={hrLoading}
+                adminUsername={adminUsername}
+                onDocRequestUpdated={(item) =>
+                  setHrDocRequests((prev) => prev.map((r) => (r.id === item.id ? item : r)))
+                }
+                onDocRequestDeleted={(id) =>
+                  setHrDocRequests((prev) => prev.filter((r) => r.id !== id))
+                }
+                onProfileUpdateUpdated={(item) =>
+                  setHrProfileUpdates((prev) => prev.map((u) => (u.id === item.id ? item : u)))
+                }
+                onProfileUpdateDeleted={(id) =>
+                  setHrProfileUpdates((prev) => prev.filter((u) => u.id !== id))
+                }
+                onMemoCreated={(item) => setHrSchoolMemos((prev) => [item, ...prev])}
+                onMemoDeleted={(id) =>
+                  setHrSchoolMemos((prev) => prev.filter((m) => m.id !== id))
+                }
+                onPersonnelReloadNeeded={() => {
+                  void loadHrPortalData();
+                }}
+                onToast={showToast}
+              />
+            )}
+
             {section === 'dashboard' && (
               <DashboardView
                 settings={settings}
@@ -3327,6 +3402,7 @@ export default function App() {
                   setDataSetEndRow(e);
                 }}
                 onTriggerDataSetUpload={() => dataSetInputRef.current?.click()}
+                onDropDataSetFile={(file) => void handleImportDataSetWithModal(file)}
                 onUpsertEmployee={handleUpsertEmployee}
                 onDeleteEmployee={handleDeleteEmployee}
                 onClearRoster={handleClearRoster}

@@ -1,0 +1,411 @@
+/**
+ * ============================================================================
+ * DASHBOARD AGGREGATOR, EMPLOYEE DETAILS & ASYNC PHOTO HYDRATION
+ * ============================================================================
+ */
+
+// invalidateDashboardCache_ and clearChunkedCache_ are centralized in Config.gs.
+
+function normalizePhotoKey_(str) {
+  return String(str || "")
+    .toUpperCase()
+    .replace(/\.[A-Z0-9]{2,4}$/i, "")
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+function extractNameSearchKeys_(rawName) {
+  var clean = String(rawName || "")
+    .toUpperCase()
+    .replace(/\.[A-Z0-9]{2,4}$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return [];
+
+  var keys = [];
+  var addKey = function(val) {
+    var k = normalizePhotoKey_(val);
+    if (k && k.length >= 2 && keys.indexOf(k) === -1) {
+      keys.push(k);
+    }
+  };
+
+  // 1. Full normalized string
+  addKey(clean);
+
+  // 2. Leading or trailing numeric DepEd ID (4+ digits)
+  var idMatch = clean.match(/\b(\d{4,})\b/);
+  if (idMatch) addKey(idMatch[1]);
+
+  var suffixes = /^(JR|SR|II|III|IV|V)$/;
+  if (clean.indexOf(",") !== -1) {
+    // Format: "LASTNAME, FIRSTNAME MIDDLENAME"
+    var parts = clean.split(",");
+    var lastPart = parts[0].trim();
+    var restWords = parts.slice(1).join(" ").trim().split(/\s+/).filter(Boolean);
+    var firstWord = restWords[0] || "";
+
+    if (lastPart && firstWord) {
+      addKey(lastPart + firstWord); // e.g., INTERINOLINO
+      addKey(firstWord + lastPart); // e.g., LINOINTERINO
+    }
+    if (lastPart) addKey(lastPart); // e.g., INTERINO
+  } else {
+    // Format: "FIRSTNAME MIDDLENAME LASTNAME" (e.g., "LINO DANSICO INTERINO")
+    var words = clean.replace(/[^A-Z0-9\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+    while (words.length > 1 && suffixes.test(words[words.length - 1])) {
+      words.pop();
+    }
+    if (words.length >= 2) {
+      var first = words[0];
+      var last = words[words.length - 1];
+      addKey(last + first); // e.g., INTERINOLINO
+      addKey(first + last); // e.g., LINOINTERINO
+      addKey(last);         // e.g., INTERINO
+      addKey(first);        // e.g., LINO (if file was saved by first name)
+    } else if (words.length === 1) {
+      addKey(words[0]);
+    }
+  }
+
+  return keys;
+}
+
+function fetchDriveThumbnailDataUri_(file, oauthToken) {
+  var fileId = file.getId();
+  try {
+    // Fetch compact 160px thumbnail via Drive v3 API with OAuth token
+    var metaUrl = "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?fields=thumbnailLink";
+    var metaRes = UrlFetchApp.fetch(metaUrl, {
+      headers: { Authorization: "Bearer " + oauthToken },
+      muteHttpExceptions: true
+    });
+    if (metaRes.getResponseCode() === 200) {
+      var meta = JSON.parse(metaRes.getContentText());
+      if (meta && meta.thumbnailLink) {
+        var thumbUrl = meta.thumbnailLink.replace(/=s\d+$/, "=s160");
+        var imgRes = UrlFetchApp.fetch(thumbUrl, {
+          headers: { Authorization: "Bearer " + oauthToken },
+          muteHttpExceptions: true
+        });
+        if (imgRes.getResponseCode() === 200) {
+          var blob = imgRes.getBlob();
+          var cType = String(blob.getContentType() || "");
+          if (cType.indexOf("image/") === 0) {
+            return "data:" + cType + ";base64," + Utilities.base64Encode(blob.getBytes());
+          }
+        }
+      }
+    }
+    // Fallback: direct blob if under 60 KB
+    var rawBlob = file.getBlob();
+    var rawType = String(rawBlob.getContentType() || "");
+    var bytes = rawBlob.getBytes();
+    if (rawType.indexOf("image/") === 0 && bytes.length < 60000) {
+      return "data:" + rawType + ";base64," + Utilities.base64Encode(bytes);
+    }
+  } catch (e) {}
+  return "https://lh3.googleusercontent.com/d/" + fileId + "=s160";
+}
+
+function getEmployeePhotoMap_(forceRefresh) {
+  var photoCacheKey = (typeof PHOTO_CACHE_KEY !== "undefined" && PHOTO_CACHE_KEY)
+    ? PHOTO_CACHE_KEY
+    : "TNHS_HRIS_PHOTO_MAP_V1";
+  var photoCacheTtl = (typeof PHOTO_CACHE_TTL !== "undefined" && PHOTO_CACHE_TTL)
+    ? Number(PHOTO_CACHE_TTL)
+    : 600;
+
+  if (!forceRefresh && typeof readChunkedCache_ === "function") {
+    var cached = readChunkedCache_(photoCacheKey);
+    if (cached && Object.keys(cached).length > 0) return cached;
+  }
+
+  var map = {};
+  var photoFolderId = (typeof EMPLOYEE_PHOTO_FOLDER_ID !== "undefined" && EMPLOYEE_PHOTO_FOLDER_ID)
+    ? String(EMPLOYEE_PHOTO_FOLDER_ID).trim()
+    : "";
+  if (!photoFolderId) return map;
+
+  try {
+    var oauthToken = ScriptApp.getOAuthToken();
+    var folder = DriveApp.getFolderById(photoFolderId);
+    var files = folder.getFiles();
+    while (files.hasNext()) {
+      var f = files.next();
+      var mime = f.getMimeType();
+      if (mime && mime.indexOf("image/") === 0) {
+        var dataUri = fetchDriveThumbnailDataUri_(f, oauthToken);
+        var keys = extractNameSearchKeys_(f.getName());
+        for (var k = 0; k < keys.length; k++) {
+          if (!map[keys[k]]) {
+            map[keys[k]] = dataUri;
+          }
+        }
+      }
+    }
+    if (Object.keys(map).length > 0 && typeof writeChunkedCache_ === "function") {
+      writeChunkedCache_(photoCacheKey, map, photoCacheTtl);
+    }
+  } catch (e) {
+    Logger.log("Photo folder error: " + e.message);
+  }
+  return map;
+}
+
+function resolveEmployeePhoto_(emp, photoMap) {
+  if (!photoMap || !emp) return "";
+
+  var kId = normalizePhotoKey_(emp.empId);
+  if (kId && photoMap[kId]) return photoMap[kId];
+
+  var nameKeys = extractNameSearchKeys_(emp.empName);
+  for (var i = 0; i < nameKeys.length; i++) {
+    if (photoMap[nameKeys[i]]) return photoMap[nameKeys[i]];
+  }
+
+  if (emp.surname) {
+    var kSur = normalizePhotoKey_(emp.surname);
+    if (kSur && photoMap[kSur]) return photoMap[kSur];
+  }
+
+  // Fallback substring match for filenames containing the surname or full name
+  var targetFull = normalizePhotoKey_(emp.empName);
+  var targetSur = normalizePhotoKey_(emp.surname || (nameKeys[nameKeys.length - 1] || ""));
+  var mapKeys = Object.keys(photoMap);
+  for (var m = 0; m < mapKeys.length; m++) {
+    var mk = mapKeys[m];
+    if (mk.length >= 5) {
+      if ((targetFull && mk.indexOf(targetFull) !== -1) ||
+          (targetSur && targetSur.length >= 5 && mk.indexOf(targetSur) !== -1)) {
+        return photoMap[mk];
+      }
+    }
+  }
+
+  return "";
+}
+
+function getEmployeePhotosBatch(forceRefresh) {
+  var ss = getSpreadsheet_();
+  var seeds = collectRosterSeeds_(ss);
+  var photoMap = getEmployeePhotoMap_(Boolean(forceRefresh));
+  var out = {};
+  for (var i = 0; i < seeds.length; i++) {
+    var url = resolveEmployeePhoto_(seeds[i], photoMap);
+    if (url) out[seeds[i].empId] = url;
+  }
+  return out;
+}
+
+function buildDashboardPayload_(selectedEmpId, skipCache) {
+  var dashCacheKey = (typeof DASHBOARD_CACHE_KEY !== "undefined" && DASHBOARD_CACHE_KEY)
+    ? DASHBOARD_CACHE_KEY
+    : "TNHS_HRIS_DASHBOARD_V1";
+  var dashCacheTtl = (typeof DASHBOARD_CACHE_TTL !== "undefined" && DASHBOARD_CACHE_TTL)
+    ? Number(DASHBOARD_CACHE_TTL)
+    : 300;
+  var photoCacheKey = (typeof PHOTO_CACHE_KEY !== "undefined" && PHOTO_CACHE_KEY)
+    ? PHOTO_CACHE_KEY
+    : "TNHS_HRIS_PHOTO_MAP_V1";
+  var wellnessMax = (typeof WELLNESS_ALLOWANCE !== "undefined" && WELLNESS_ALLOWANCE)
+    ? Number(WELLNESS_ALLOWANCE)
+    : 5;
+
+  if (!skipCache && typeof readChunkedCache_ === "function") {
+    var cached = readChunkedCache_(dashCacheKey);
+    if (cached && cached.roster && cached.roster.length > 0) {
+      var targetEmp = cached.activeEmployee || cached.roster[0];
+      if (selectedEmpId) {
+        var reqLower = String(selectedEmpId).toLowerCase();
+        for (var c = 0; c < cached.roster.length; c++) {
+          if (String(cached.roster[c].empId || "").toLowerCase() === reqLower) {
+            targetEmp = cached.roster[c];
+            break;
+          }
+        }
+      }
+      if (targetEmp) {
+        cached.activeEmployee = targetEmp;
+        var detail = getEmployeeDetailData(targetEmp);
+        cached.ledgers = detail.ledgers;
+        cached.hris = detail.hris;
+        cached.activeEmployee.wUsed = detail.wellnessStats.wUsed;
+        cached.activeEmployee.wLeft = detail.wellnessStats.wLeft;
+      }
+      return cached;
+    }
+  }
+
+  var ss = getSpreadsheet_();
+  var roster = collectRosterSeeds_(ss);
+  var portalMap = readPortalLinksMap_(ss);
+  var cachedPhotos = (typeof readChunkedCache_ === "function") ? readChunkedCache_(photoCacheKey) : null;
+
+  var totalEarned = 0;
+  var totalUsed = 0;
+  var totalAvailable = 0;
+  var anyMissingPhoto = false;
+
+  for (var i = 0; i < roster.length; i++) {
+    var emp = roster[i];
+    var idKey = String(emp.empId || "").toLowerCase();
+    var nameKey = String(emp.empName || "").toLowerCase();
+    var linkInfo = (idKey && portalMap[idKey]) || (nameKey && portalMap[nameKey]) || {};
+    emp.accessCode = linkInfo.accessCode || emp.accessCode || "";
+    emp.portalUrl = linkInfo.portalUrl || emp.portalUrl || "";
+    emp.sharingStatus = linkInfo.status || "Active";
+    emp.wUsed = 0;
+    emp.wLeft = wellnessMax;
+
+    if (cachedPhotos) {
+      emp.photoUrl = resolveEmployeePhoto_(emp, cachedPhotos);
+    }
+    if (!emp.photoUrl) {
+      anyMissingPhoto = true;
+    }
+
+    totalEarned += Number(emp.earned || 0);
+    totalUsed += Number(emp.used || 0);
+    totalAvailable += Number(emp.available || 0);
+  }
+
+  var activeEmp = null;
+  if (selectedEmpId) {
+    var selLower = String(selectedEmpId).toLowerCase();
+    for (var j = 0; j < roster.length; j++) {
+      if (String(roster[j].empId || "").toLowerCase() === selLower) {
+        activeEmp = roster[j];
+        break;
+      }
+    }
+  }
+  if (!activeEmp && roster.length > 0) {
+    activeEmp = roster[0];
+  }
+
+  var ledgers = { earned: [], used: [], wellness: [] };
+  var hris = { pds: {}, files201: [], serviceRecords: [], trainings: [], empRecords: [] };
+
+  if (activeEmp) {
+    var detailData = getEmployeeDetailData(activeEmp);
+    ledgers = detailData.ledgers;
+    hris = detailData.hris;
+    activeEmp.wUsed = detailData.wellnessStats.wUsed;
+    activeEmp.wLeft = detailData.wellnessStats.wLeft;
+  }
+
+  var hrisCounters = computeHrisDashboardCounters_(ss, roster.length);
+  var adminUser = (typeof ADMIN_USERNAME !== "undefined" && ADMIN_USERNAME) ? ADMIN_USERNAME : "TNHS-ADMIN";
+
+  var payload = {
+    adminEmail: adminUser,
+    spreadsheetName: ss.getName(),
+    spreadsheetUrl: ss.getUrl(),
+    wellnessYear: new Date().getFullYear(),
+    stats: {
+      employeeCount: roster.length,
+      activeEmployees: hrisCounters.activeEmployees,
+      onLeaveAbsent: hrisCounters.onLeaveAbsent,
+      pendingAppointments: hrisCounters.pendingAppointments,
+      totalEarned: totalEarned,
+      totalUsed: totalUsed,
+      totalAvailable: totalAvailable
+    },
+    roster: roster,
+    activeEmployee: activeEmp,
+    ledgers: ledgers,
+    hris: hris,
+    logs: { filingLogs: [], formResponses: [] },
+    logsDeferred: true,
+    wellnessDeferred: true,
+    photosPending: !Boolean(cachedPhotos) || anyMissingPhoto
+  };
+
+  if (typeof writeChunkedCache_ === "function") {
+    writeChunkedCache_(dashCacheKey, payload, dashCacheTtl);
+  }
+  return payload;
+}
+
+function getAdminDashboardDataFast_(selectedEmpId, skipCache) {
+  return buildDashboardPayload_(selectedEmpId, skipCache);
+}
+
+function getAdminDashboardData(selectedEmpId, skipCache) {
+  return buildDashboardPayload_(selectedEmpId, Boolean(skipCache));
+}
+
+function getEmployeeDetailData(empObj) {
+  var wellnessMax = (typeof WELLNESS_ALLOWANCE !== "undefined" && WELLNESS_ALLOWANCE)
+    ? Number(WELLNESS_ALLOWANCE)
+    : 5;
+  var ss = getSpreadsheet_();
+  var sheets = resolveEmployeeSheets_(ss, empObj);
+  var earned = sheets.earned ? readStandardLedgerRows_(sheets.earned, "earned") : [];
+  var used = sheets.used ? readStandardLedgerRows_(sheets.used, "used") : [];
+  var wellness = sheets.wellness ? readWellnessLedgerRows_(sheets.wellness) : [];
+
+  var wUsed = 0;
+  for (var i = 0; i < wellness.length; i++) {
+    wUsed += Number(wellness[i].amount || 1);
+  }
+  var wLeft = Math.max(0, wellnessMax - wUsed);
+
+  var pds = readPdsProfileForEmployee_(ss, empObj.empId);
+  var files201 = readHrisModuleRows_(ss, "HRIS_201_Files", empObj.empId, 5);
+  var serviceRecords = readHrisModuleRows_(ss, "HRIS_Service_Records", empObj.empId, 7);
+  var trainings = readHrisModuleRows_(ss, "HRIS_Trainings", empObj.empId, 6);
+  var empRecords = readHrisModuleRows_(ss, "HRIS_Employee_Records", empObj.empId, 5);
+
+  return {
+    ledgers: {
+      earned: earned,
+      used: used,
+      wellness: wellness
+    },
+    wellnessStats: {
+      wUsed: wUsed,
+      wLeft: wLeft
+    },
+    hris: {
+      pds: pds,
+      files201: files201,
+      serviceRecords: serviceRecords,
+      trainings: trainings,
+      empRecords: empRecords
+    }
+  };
+}
+
+function getLogsAndResponsesOnly() {
+  var ss = getSpreadsheet_();
+  return readLogsAndResponses_(ss);
+}
+
+function getAllWellnessSummaryBatch() {
+  var wellnessMax = (typeof WELLNESS_ALLOWANCE !== "undefined" && WELLNESS_ALLOWANCE)
+    ? Number(WELLNESS_ALLOWANCE)
+    : 5;
+  var ss = getSpreadsheet_();
+  var roster = collectRosterSeeds_(ss);
+  var out = {};
+  for (var i = 0; i < roster.length; i++) {
+    var emp = roster[i];
+    var sheets = resolveEmployeeSheets_(ss, emp);
+    var wRows = sheets.wellness ? readWellnessLedgerRows_(sheets.wellness) : [];
+    var wUsed = 0;
+    for (var j = 0; j < wRows.length; j++) {
+      wUsed += Number(wRows[j].amount || 1);
+    }
+    out[emp.empId] = {
+      wUsed: wUsed,
+      wLeft: Math.max(0, wellnessMax - wUsed)
+    };
+  }
+  return out;
+}
+
+function prewarmAdminPortalCache() {
+  getEmployeePhotoMap_(true);
+  buildDashboardPayload_("", true);
+}

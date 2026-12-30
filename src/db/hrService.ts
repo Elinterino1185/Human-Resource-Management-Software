@@ -52,15 +52,36 @@ import {
   getHrLocatorByIdSqlite,
   listHrLocatorSlipsForEmployeeSqlite,
   listHrLocatorSlipsSqlite,
+  listHrDocRequestsSqlite,
+  getHrDocRequestByIdSqlite,
+  getHrDocRequestAttachmentSqlite,
+  createHrDocRequestSqlite,
+  updateHrDocRequestStatusSqlite,
+  deleteHrDocRequestSqlite,
+  listHrProfileUpdatesSqlite,
+  createHrProfileUpdateSqlite,
+  updateHrProfileUpdateStatusSqlite,
+  deleteHrProfileUpdateSqlite,
+  listHrSchoolMemosSqlite,
+  getHrSchoolMemoFileSqlite,
+  createHrSchoolMemoSqlite,
+  deleteHrSchoolMemoSqlite,
+  findOverlappingFilingsSqlite,
+  supersedeOverlappingFilingsSqlite,
 } from './hrSqliteStore.ts';
 import type {
+  FilingConflictItem,
   Hr201Document,
+  HrDocumentRequest,
   HrEmployeeAccount,
   HrLeaveApplication,
   HrLocatorSlip,
   HrLocatorType,
   HrPersonnelRecord,
+  HrProfileUpdateRequest,
   HrRequestStatus,
+  HrSchoolMemoItem,
+  HrSchoolMemoKind,
   HrSummaryPayload,
   HrTravelAccompanyingPerson,
   HrTravelAuthority,
@@ -1348,5 +1369,152 @@ export async function deleteHrLocatorSlip(id: number): Promise<boolean> {
   }
   return await deleteHrLocatorSlipSqlite(id);
 }
+
+// ---- HR Document Requests, Profile Corrections, School Memos & Overlap Helpers ----
+
+export async function listHrDocRequests(employeeKey?: string): Promise<HrDocumentRequest[]> {
+  try {
+    return await listHrDocRequestsSqlite(employeeKey);
+  } catch (err) {
+    wrapDbError('listHrDocRequests:sqlite', err);
+  }
+}
+
+export async function getHrDocRequestById(id: number): Promise<HrDocumentRequest | null> {
+  try {
+    return await getHrDocRequestByIdSqlite(id);
+  } catch (err) {
+    wrapDbError('getHrDocRequestById:sqlite', err);
+  }
+}
+
+export async function getHrDocRequestAttachment(id: number) {
+  try {
+    return await getHrDocRequestAttachmentSqlite(id);
+  } catch (err) {
+    wrapDbError('getHrDocRequestAttachment:sqlite', err);
+  }
+}
+
+export async function createHrDocRequest(
+  input: Parameters<typeof createHrDocRequestSqlite>[0]
+): Promise<HrDocumentRequest> {
+  try {
+    return await createHrDocRequestSqlite(input);
+  } catch (err) {
+    wrapDbError('createHrDocRequest:sqlite', err);
+  }
+}
+
+export async function updateHrDocRequestStatus(
+  id: number,
+  params: Parameters<typeof updateHrDocRequestStatusSqlite>[1]
+): Promise<HrDocumentRequest | null> {
+  try {
+    return await updateHrDocRequestStatusSqlite(id, params);
+  } catch (err) {
+    wrapDbError('updateHrDocRequestStatus:sqlite', err);
+  }
+}
+
+export async function deleteHrDocRequest(id: number): Promise<boolean> {
+  try {
+    return await deleteHrDocRequestSqlite(id);
+  } catch (err) {
+    wrapDbError('deleteHrDocRequest:sqlite', err);
+  }
+}
+
+export async function listHrProfileUpdates(employeeKey?: string): Promise<HrProfileUpdateRequest[]> {
+  try {
+    return await listHrProfileUpdatesSqlite(employeeKey);
+  } catch (err) {
+    wrapDbError('listHrProfileUpdates:sqlite', err);
+  }
+}
+
+export async function createHrProfileUpdate(
+  input: Parameters<typeof createHrProfileUpdateSqlite>[0]
+): Promise<HrProfileUpdateRequest> {
+  try {
+    return await createHrProfileUpdateSqlite(input);
+  } catch (err) {
+    wrapDbError('createHrProfileUpdate:sqlite', err);
+  }
+}
+
+export async function updateHrProfileUpdateStatus(
+  id: number,
+  params: Parameters<typeof updateHrProfileUpdateStatusSqlite>[1]
+): Promise<HrProfileUpdateRequest | null> {
+  try {
+    return await updateHrProfileUpdateStatusSqlite(id, params);
+  } catch (err) {
+    wrapDbError('updateHrProfileUpdateStatus:sqlite', err);
+  }
+}
+
+export async function deleteHrProfileUpdate(id: number): Promise<boolean> {
+  try {
+    return await deleteHrProfileUpdateSqlite(id);
+  } catch (err) {
+    wrapDbError('deleteHrProfileUpdate:sqlite', err);
+  }
+}
+
+export async function listHrSchoolMemos(kind?: HrSchoolMemoKind): Promise<HrSchoolMemoItem[]> {
+  try {
+    return await listHrSchoolMemosSqlite(kind);
+  } catch (err) {
+    wrapDbError('listHrSchoolMemos:sqlite', err);
+  }
+}
+
+export async function getHrSchoolMemoFile(id: number) {
+  try {
+    return await getHrSchoolMemoFileSqlite(id);
+  } catch (err) {
+    wrapDbError('getHrSchoolMemoFile:sqlite', err);
+  }
+}
+
+export async function createHrSchoolMemo(
+  input: Parameters<typeof createHrSchoolMemoSqlite>[0]
+): Promise<HrSchoolMemoItem> {
+  try {
+    return await createHrSchoolMemoSqlite(input);
+  } catch (err) {
+    wrapDbError('createHrSchoolMemo:sqlite', err);
+  }
+}
+
+export async function deleteHrSchoolMemo(id: number): Promise<boolean> {
+  try {
+    return await deleteHrSchoolMemoSqlite(id);
+  } catch (err) {
+    wrapDbError('deleteHrSchoolMemo:sqlite', err);
+  }
+}
+
+export async function findOverlappingFilings(
+  params: Parameters<typeof findOverlappingFilingsSqlite>[0]
+): Promise<FilingConflictItem[]> {
+  try {
+    return await findOverlappingFilingsSqlite(params);
+  } catch (err) {
+    wrapDbError('findOverlappingFilings:sqlite', err);
+  }
+}
+
+export async function supersedeOverlappingFilings(
+  params: Parameters<typeof supersedeOverlappingFilingsSqlite>[0]
+): Promise<FilingConflictItem[]> {
+  try {
+    return await supersedeOverlappingFilingsSqlite(params);
+  } catch (err) {
+    wrapDbError('supersedeOverlappingFilings:sqlite', err);
+  }
+}
+
 
 

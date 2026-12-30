@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { FileDropzone } from '../ui/FileDropzone';
 import {
   AlertCircle,
   Building2,
@@ -167,8 +168,8 @@ export function SettingsView({
   onApplyHolidayRulesToDashboard,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'profile');
-  const logoInputRef = useRef<HTMLInputElement>(null);
   const [logoBusy, setLogoBusy] = useState(false);
+  const [logoDragging, setLogoDragging] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const [logoSaved, setLogoSaved] = useState<string | null>(null);
 
@@ -238,7 +239,6 @@ export function SettingsView({
     return () => unsubscribe?.();
   }, []);
 
-  const dbInputRef = useRef<HTMLInputElement>(null);
   const [dbDownloading, setDbDownloading] = useState(false);
   const [dbRestoring, setDbRestoring] = useState(false);
   const [pendingDbFile, setPendingDbFile] = useState<File | null>(null);
@@ -263,9 +263,7 @@ export function SettingsView({
     }
   };
 
-  const handleDbFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handleDbFileSelected = (file: File | undefined) => {
     if (!file) return;
     setDbNotice(null);
     setPendingDbFile(file);
@@ -402,9 +400,7 @@ export function SettingsView({
     ? settings.schoolLogoDataUrl
     : null;
 
-  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handleLogoFileSelected = async (file: File | undefined) => {
     if (!file) return;
     setLogoError(null);
     setLogoSaved(null);
@@ -1361,13 +1357,6 @@ export function SettingsView({
 
       {/* SQLite Database & Portable Backup */}
       <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5">
-        <input
-          ref={dbInputRef}
-          type="file"
-          accept=".db,.sqlite,.sqlite3"
-          onChange={handleDbFileSelected}
-          className="hidden"
-        />
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
           <div className="flex items-start gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-[#1e352d] dark:text-[#7fd4b8]">
@@ -1414,23 +1403,26 @@ export function SettingsView({
                 Download Database (.db)
               </button>
             )}
-            {onRestoreSqliteDb && (
-              <button
-                type="button"
-                disabled={dbRestoring || !dbStats}
-                onClick={() => dbInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)] hover:border-teal-600/50 hover:bg-[var(--app-surface-muted)] disabled:opacity-60 whitespace-nowrap"
-              >
-                {dbRestoring ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Upload className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
-                )}
-                Restore Database (.db)
-              </button>
-            )}
           </div>
         </div>
+
+        {onRestoreSqliteDb && (
+          <div className="mt-4">
+            <FileDropzone
+              compact
+              accept=".db,.sqlite,.sqlite3"
+              disabled={dbRestoring || !dbStats}
+              busy={dbRestoring}
+              busyText="Restoring SQLite database..."
+              title="Drop a SQLite backup file (.db) here to restore, or click to browse"
+              subtitle="Supports .db, .sqlite, and .sqlite3 backups exported from this portal"
+              fileName={pendingDbFile?.name}
+              icon={<Upload className="h-4 w-4" />}
+              onFilesSelected={(files) => handleDbFileSelected(files[0])}
+              onClear={() => setPendingDbFile(null)}
+            />
+          </div>
+        )}
 
         {pendingDbFile && (
           <div className="mt-4 flex flex-col justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 sm:flex-row sm:items-center dark:border-amber-800 dark:bg-[#2c2516] dark:text-[#ebd090]">
@@ -1491,10 +1483,32 @@ export function SettingsView({
       {activeTab === 'profile' && (
         <div className="space-y-6">
       {/* School Logo & Branding */}
-      <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5">
+      <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5 space-y-4">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setLogoDragging(true);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setLogoDragging(false);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setLogoDragging(false);
+                if (!logoBusy && e.dataTransfer?.files?.[0]) {
+                  void handleLogoFileSelected(e.dataTransfer.files[0]);
+                }
+              }}
+              className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-dashed transition-colors ${
+                logoDragging
+                  ? 'border-teal-600 bg-teal-50/80 dark:border-teal-400 dark:bg-teal-950/40'
+                  : 'border-[var(--app-border)] bg-[var(--app-surface-muted)]'
+              }`}
+            >
               {safeLogo ? (
                 <img
                   src={safeLogo}
@@ -1510,44 +1524,34 @@ export function SettingsView({
                 School Logo
               </h2>
               <p className="mt-0.5 text-xs leading-relaxed text-[var(--app-ink-secondary)]">
-                Upload your official school seal (PNG, JPG, or WebP, max 5 MB). Shown in the sidebar, login page, and Form 7, MPWRS, and Transmittal headers.
+                Drag and drop or upload your official school seal (PNG, JPG, or WebP, max 5 MB). Shown in the sidebar, login page, and Form 7, MPWRS, and Transmittal headers.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <input
-              ref={logoInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-              onChange={(e) => void handleLogoFileChange(e)}
-              className="hidden"
-            />
+          {safeLogo && (
             <button
               type="button"
-              disabled={logoBusy}
-              onClick={() => logoInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
+              onClick={handleRemoveLogo}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-medium text-[var(--app-ink-secondary)] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:hover:border-rose-800 dark:hover:bg-[#301b1e] dark:hover:text-[#f0b4ba] whitespace-nowrap"
             >
-              {logoBusy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ImagePlus className="h-3.5 w-3.5" />
-              )}
-              {safeLogo ? 'Replace Logo' : 'Upload Logo'}
+              <Trash2 className="h-3.5 w-3.5" />
+              Remove Logo
             </button>
-            {safeLogo && (
-              <button
-                type="button"
-                onClick={handleRemoveLogo}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-medium text-[var(--app-ink-secondary)] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:hover:border-rose-800 dark:hover:bg-[#301b1e] dark:hover:text-[#f0b4ba] whitespace-nowrap"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Remove
-              </button>
-            )}
-          </div>
+          )}
         </div>
+
+        <FileDropzone
+          compact
+          accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+          disabled={logoBusy}
+          busy={logoBusy}
+          busyText="Optimizing school logo..."
+          title={safeLogo ? 'Drop a new school seal here to replace, or click to browse' : 'Drop your school seal image here, or click to browse'}
+          subtitle="PNG, JPG, or WebP up to 5 MB"
+          icon={<ImagePlus className="h-4 w-4" />}
+          onFilesSelected={(files) => void handleLogoFileSelected(files[0])}
+        />
 
         {logoError && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-[#311c20] dark:text-[#f0b4ba]">

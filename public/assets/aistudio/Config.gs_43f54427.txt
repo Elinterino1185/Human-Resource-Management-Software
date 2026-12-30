@@ -1,0 +1,1932 @@
+// ============================================================================
+// TNHS HUMAN RESOURCES & LEAVE MANAGEMENT PORTAL - CONFIG & SHARED HELPERS
+// ============================================================================
+
+var MASTER_SPREADSHEET_ID = "1HdqQaaOCLQFJi_WCbp-ZlLctf6NNe5OjxmSSGWkVM5M";
+var LEAVE_FORM_SPREADSHEET_ID = "1jsayOlW3DfqgaE_RzOElmgwRii4MrxypIq41PbEzo24";
+var ROOT_DRIVE_FOLDER_ID = "1ygoQq54ta29ioWRB3q0L3bsuzgRpBmu7";
+var EMPLOYEE_PHOTO_FOLDER_ID = "1XKLdEbUH_ybnQ-F6B3bOMiftmpAkq-3p";
+var DTR_DRIVE_FOLDER_ID = "1WR0B-1Y5HJL3CcTnpnheMPcY_tkqMB_A";
+var EMPLOYEE_DIRECTORY_SPREADSHEET_ID = "1lVWfddz1seyN4BGmLYZ7DZIpNJVHgaI-Zztk2v6u5Kk";
+var IPCRF_ROOT_FOLDER_ID = "178F9J_-RZp0_d4k9EOLMoJa7DBnKsPRj";
+var HRIS_IPCRF_SHEET = "HRIS_IPCRF";
+var ADMIN_USERNAME = "TNHS-ADMIN";
+var DEFAULT_ADMIN_PASSWORD = "tnhs2026";
+var PASSWORD_MAX_AGE_DAYS = 60;
+var WELLNESS_ALLOWANCE = 5;
+
+var DASHBOARD_CACHE_KEY = "TNHS_ADMIN_DASH_V3";
+var ADMIN_PORTAL_STATE_CACHE_KEY = "TNHS_ADMIN_STATE_V3";
+var DASHBOARD_CACHE_TTL = 300; // 5 minutes
+var PHOTO_CACHE_KEY = "TNHS_EMP_PHOTOS_V1";
+var PHOTO_CACHE_TTL = 21600; // 6 hours
+
+// Web App Entrypoint
+function doGet(e) {
+  var tpl = HtmlService.createTemplateFromFile("AdminView");
+  tpl.logoUrl = getSchoolLogoDataUri_();
+  return tpl
+    .evaluate()
+    .setTitle("TNHS Human Resources Management Portal")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag("viewport", "width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover");
+}
+
+// HTML Template Partial Includer (used by AdminView.html)
+function include(filename) {
+  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+}
+
+// Loads school logo from Drive if configured, or returns direct lh3 URL fallback
+function getSchoolLogoDataUri_() {
+  var defaultLogoId = "1DsZ0L2vMXnCeBxafcU8cbww_fe7onJtK";
+  var logoId = defaultLogoId;
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var savedId = props.getProperty("TNHS_LOGO_FILE_ID");
+    if (savedId) logoId = savedId;
+  } catch (propErr) {
+    Logger.log("ScriptProperties transient error (using default logo): " + propErr.message);
+  }
+  if (!logoId) return "";
+  try {
+    var file = DriveApp.getFileById(logoId);
+    var blob = file.getBlob();
+    var bytes = blob.getBytes();
+    if (bytes.length < 150000) {
+      return "data:" + blob.getContentType() + ";base64," + Utilities.base64Encode(bytes);
+    }
+  } catch (err) {
+    Logger.log("Logo load error: " + err.message);
+  }
+  return "https://lh3.googleusercontent.com/d/" + logoId + "=s240";
+}
+
+// Spreadsheet Accessors (with automatic retry on transient Google INTERNAL storage errors)
+var __cachedSpreadsheetsById_ = {};
+function openSpreadsheetWithRetry_(id) {
+  var cacheKey = id || "__ACTIVE__";
+  if (__cachedSpreadsheetsById_[cacheKey]) {
+    return __cachedSpreadsheetsById_[cacheKey];
+  }
+  var lastErr = null;
+  for (var attempt = 0; attempt < 3; attempt++) {
+    try {
+      var opened = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+      __cachedSpreadsheetsById_[cacheKey] = opened;
+      return opened;
+    } catch (e) {
+      lastErr = e;
+      Utilities.sleep(400 * (attempt + 1));
+    }
+  }
+  throw lastErr;
+}
+
+function getSpreadsheet_() {
+  if (MASTER_SPREADSHEET_ID && MASTER_SPREADSHEET_ID.indexOf("REPLACE_WITH") === -1) {
+    return openSpreadsheetWithRetry_(MASTER_SPREADSHEET_ID);
+  }
+  return openSpreadsheetWithRetry_(null);
+}
+
+function getLeaveFormWorkbook_() {
+  if (LEAVE_FORM_SPREADSHEET_ID && LEAVE_FORM_SPREADSHEET_ID.indexOf("REPLACE_WITH") === -1) {
+    try {
+      return openSpreadsheetWithRetry_(LEAVE_FORM_SPREADSHEET_ID);
+    } catch (e) {
+      return null;
+    }
+  }
+  return null;
+}
+
+// Chunked CacheService Helpers (bypasses 100KB single-entry limit & catches transient INTERNAL errors)
+function writeChunkedCache_(baseKey, obj, ttlSeconds) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var json = JSON.stringify(obj);
+    var chunkSize = 90000;
+    var numChunks = Math.ceil(json.length / chunkSize);
+    var entries = {};
+    entries[baseKey + "_META"] = JSON.stringify({ chunks: numChunks });
+    for (var i = 0; i < numChunks; i++) {
+      entries[baseKey + "_" + i] = json.substring(i * chunkSize, (i + 1) * chunkSize);
+    }
+    cache.putAll(entries, ttlSeconds || 300);
+  } catch (e) {}
+}
+
+function readChunkedCache_(baseKey) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var metaRaw = cache.get(baseKey + "_META");
+    if (!metaRaw) return null;
+    var meta = JSON.parse(metaRaw);
+    if (!meta || !meta.chunks) return null;
+    var keys = [];
+    for (var i = 0; i < meta.chunks; i++) {
+      keys.push(baseKey + "_" + i);
+    }
+    var parts = cache.getAll(keys);
+    var full = "";
+    for (var j = 0; j < keys.length; j++) {
+      if (!parts[keys[j]]) return null;
+      full += parts[keys[j]];
+    }
+    return JSON.parse(full);
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearChunkedCache_(baseKey) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var metaRaw = cache.get(baseKey + "_META");
+    var count = 15;
+    if (metaRaw) {
+      try {
+        var meta = JSON.parse(metaRaw);
+        if (meta && meta.chunks) count = Math.max(count, Number(meta.chunks));
+      } catch (ignore) {}
+    }
+    var keys = [baseKey + "_META", baseKey + "_COUNT"];
+    for (var i = 0; i < count; i++) {
+      keys.push(baseKey + "_" + i);
+    }
+    cache.removeAll(keys);
+  } catch (e) {}
+}
+
+function invalidateDashboardCache_() {
+  try {
+    if (typeof DASHBOARD_CACHE_KEY !== "undefined" && DASHBOARD_CACHE_KEY) {
+      clearChunkedCache_(DASHBOARD_CACHE_KEY);
+    }
+  } catch (e) {}
+  try {
+    if (typeof ADMIN_PORTAL_STATE_CACHE_KEY !== "undefined" && ADMIN_PORTAL_STATE_CACHE_KEY) {
+      clearChunkedCache_(ADMIN_PORTAL_STATE_CACHE_KEY);
+    }
+  } catch (e) {}
+  try {
+    clearChunkedCache_("TNHS_ADMIN_DASH_V2");
+    clearChunkedCache_("TNHS_ADMIN_DASHBOARD_V1");
+    clearChunkedCache_("TNHS_HRIS_DASHBOARD_V1");
+    clearChunkedCache_("TNHS_LEAVE_QUEUE_V1");
+    clearChunkedCache_("TNHS_HR_REQ_QUEUE_V1");
+  } catch (e) {}
+  try {
+    if (typeof PHOTO_CACHE_KEY !== "undefined" && PHOTO_CACHE_KEY) {
+      clearChunkedCache_(PHOTO_CACHE_KEY);
+    }
+  } catch (e) {}
+  bumpAdminPortalSyncStamp_();
+}
+
+var PORTAL_SYNC_TAB_NAME_ = "_Portal_Sync";
+
+function readAdminPortalSyncState_(ss) {
+  try {
+    if (!ss) return { syncMs: 0, syncEvent: "" };
+    var sh = ss.getSheetByName(PORTAL_SYNC_TAB_NAME_);
+    if (!sh) return { syncMs: 0, syncEvent: "" };
+    var vals = sh.getRange(2, 2, 1, 2).getValues()[0];
+    var ms = Number(vals[0] || 0);
+    var ev = String(vals[1] || "").trim();
+    return {
+      syncMs: isNaN(ms) ? 0 : ms,
+      syncEvent: ev
+    };
+  } catch (e) {
+    return { syncMs: 0, syncEvent: "" };
+  }
+}
+
+function bumpAdminPortalSyncStamp_(optSs, optReason) {
+  try {
+    var ss = optSs || (typeof getSpreadsheet_ === "function" ? getSpreadsheet_() : null);
+    if (!ss) return 0;
+    var reason = String(optReason || "ADMIN").trim().toUpperCase();
+    var sh = ss.getSheetByName(PORTAL_SYNC_TAB_NAME_);
+    var prevMs = 0;
+    if (!sh) {
+      sh = ss.insertSheet(PORTAL_SYNC_TAB_NAME_);
+      var initMs = Date.now();
+      sh.getRange(1, 1, 2, 3).setValues([
+        ["Key", "Updated_Ms", "Last_Event"],
+        ["portal_sync", initMs, reason]
+      ]);
+      try { sh.hideSheet(); } catch (he) {}
+      return initMs;
+    }
+    try {
+      prevMs = Number(sh.getRange(2, 2).getValue() || 0);
+      if (isNaN(prevMs)) prevMs = 0;
+    } catch (pe) {
+      prevMs = 0;
+    }
+    var nextMs = Math.max(Date.now(), prevMs + 1);
+    sh.getRange(1, 3).setValue("Last_Event");
+    sh.getRange(2, 1, 1, 3).setValues([["portal_sync", nextMs, reason]]);
+    return nextMs;
+  } catch (e) {
+    Logger.log("bumpAdminPortalSyncStamp_ warning: " + e.message);
+    return 0;
+  }
+}
+
+function getAdminPortalSyncStamp(payload) {
+  if (typeof verifyAdminSession_ === "function") verifyAdminSession_(payload);
+  try {
+    var ss = getSpreadsheet_();
+    var st = readAdminPortalSyncState_(ss);
+    return { ok: true, syncMs: st.syncMs, syncEvent: st.syncEvent };
+  } catch (e) {
+    return { ok: false, syncMs: 0, syncEvent: "" };
+  }
+}
+
+// Display & URL Helpers
+function formatCellDisplay_(val, tz) {
+  if (val === null || val === undefined) return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, tz || Session.getScriptTimeZone() || "Asia/Manila", "MMM dd, yyyy");
+  }
+  return String(val).trim();
+}
+
+function normalizeMonthPeriod_(val, tz) {
+  if (val === null || val === undefined) return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, tz || Session.getScriptTimeZone() || "Asia/Manila", "yyyy-MM");
+  }
+  return parseFlexibleYearMonth_(String(val).trim()) || String(val).trim();
+}
+
+function buildDirectDownloadUrl_(url) {
+  var s = String(url || "").trim();
+  var m = s.match(/\/d\/([a-zA-Z0-9_-]{15,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+  if (m && m[1]) {
+    return "https://drive.google.com/uc?export=download&id=" + m[1];
+  }
+  return "";
+}
+
+function parseFlexibleYearMonth_(raw) {
+  var s = String(raw || "").trim();
+  if (!s) return "";
+
+  var ym = s.match(/(\d{4})[-_\/](\d{1,2})/);
+  if (ym) {
+    var mNum = Number(ym[2]);
+    if (mNum >= 1 && mNum <= 12) {
+      return ym[1] + "-" + (mNum < 10 ? "0" + mNum : String(mNum));
+    }
+  }
+
+  var my = s.match(/\b(\d{1,2})[-_\/](\d{4})\b/);
+  if (my) {
+    var mNum2 = Number(my[1]);
+    if (mNum2 >= 1 && mNum2 <= 12) {
+      return my[2] + "-" + (mNum2 < 10 ? "0" + mNum2 : String(mNum2));
+    }
+  }
+
+  var months = {
+    january: "01", jan: "01",
+    february: "02", feb: "02",
+    march: "03", mar: "03",
+    april: "04", apr: "04",
+    may: "05",
+    june: "06", jun: "06",
+    july: "07", jul: "07",
+    august: "08", aug: "08",
+    september: "09", sep: "09", sept: "09",
+    october: "10", oct: "10",
+    november: "11", nov: "11",
+    december: "12", dec: "12"
+  };
+
+  var nameYear = s.toLowerCase().match(/\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)[\s._,-]*(\d{4})\b/);
+  if (nameYear) {
+    return nameYear[2] + "-" + months[nameYear[1]];
+  }
+
+  var yearName = s.toLowerCase().match(/\b(\d{4})[\s._,-]*(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\b/);
+  if (yearName) {
+    return yearName[1] + "-" + months[yearName[2]];
+  }
+
+  return "";
+}
+
+function lookupEmployeeNameById_(empId) {
+  var cleanId = String(empId || "").trim();
+  if (!cleanId) return "";
+  try {
+    var ss = getSpreadsheet_();
+    var sheets = ss.getSheets();
+    for (var s = 0; s < sheets.length; s++) {
+      var sh = sheets[s];
+      var lastRow = sh.getLastRow();
+      if (lastRow < 2) continue;
+      var maxCols = Math.min(sh.getLastColumn(), 8);
+      var vals = sh.getRange(1, 1, Math.min(lastRow, 200), maxCols).getValues();
+      var idCol = -1;
+      var nameCol = -1;
+      for (var c = 0; c < vals[0].length; c++) {
+        var hdr = String(vals[0][c] || "").toLowerCase().trim();
+        if (idCol === -1 && /(emp(loyee)?\s*(id|no|number)|id\s*no)/i.test(hdr)) idCol = c;
+        if (nameCol === -1 && /(emp(loyee)?\s*name|full\s*name|\bname\b)/i.test(hdr)) nameCol = c;
+      }
+      if (idCol !== -1 && nameCol !== -1) {
+        for (var r = 1; r < vals.length; r++) {
+          if (String(vals[r][idCol] || "").trim() === cleanId) {
+            return String(vals[r][nameCol] || "").trim();
+          }
+        }
+      }
+    }
+  } catch (e) {}
+  return "";
+}
+
+function matchesEmployeeText_(haystack, empId, empName) {
+  var cleanId = String(empId || "").trim().toLowerCase();
+  var cleanName = String(empName || "").trim().toLowerCase();
+  if (!cleanId && !cleanName) return true;
+
+  var text = String(haystack || "").toLowerCase();
+  if (cleanId && text.indexOf(cleanId) !== -1) return true;
+
+  if (cleanName) {
+    var tokens = cleanName.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(function (t) {
+      return t.length >= 2;
+    });
+    if (tokens.length === 1 && text.indexOf(tokens[0]) !== -1) return true;
+    if (tokens.length >= 2) {
+      var matched = 0;
+      for (var i = 0; i < tokens.length; i++) {
+        if (text.indexOf(tokens[i]) !== -1) matched++;
+      }
+      if (matched >= 2) return true;
+    }
+  }
+  return false;
+}
+
+function getOrCreateDtrSheet_() {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName("DTR_Logs");
+  if (!sheet) {
+    sheet = ss.insertSheet("DTR_Logs");
+    sheet.appendRow([
+      "Record ID",
+      "Timestamp",
+      "Employee ID",
+      "Employee Name",
+      "Month Period",
+      "Days Present",
+      "Tardiness / Undertime",
+      "Absences / Leave",
+      "Status",
+      "File Name",
+      "File URL",
+      "File ID"
+    ]);
+    sheet.getRange(1, 1, 1, 12).setFontWeight("bold");
+  }
+  return sheet;
+}
+
+// Instant Drive query scoped strictly to DTR_DRIVE_FOLDER_ID (< 0.2s)
+function searchDtrFilesInDrive_(empId, empName) {
+  var results = [];
+  if (!DTR_DRIVE_FOLDER_ID) return results;
+
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var cleanId = String(empId || "").trim();
+  var cleanName = String(empName || "").trim();
+
+  var searchToken = "";
+  if (cleanName) {
+    var surname = cleanName.indexOf(",") !== -1
+      ? cleanName.split(",")[0].trim()
+      : cleanName.split(/\s+/)[0].trim();
+    if (surname.length >= 3) searchToken = surname.replace(/'/g, "\\'");
+  }
+  if (!searchToken && cleanId) {
+    searchToken = cleanId.replace(/'/g, "\\'");
+  }
+  if (!searchToken) return results;
+
+  try {
+    var q = "'" + DTR_DRIVE_FOLDER_ID + "' in parents and trashed = false and title contains '" + searchToken + "'";
+    var files = DriveApp.searchFiles(q);
+    var count = 0;
+
+    while (files.hasNext() && count < 30) {
+      var f = files.next();
+      count++;
+      var fName = f.getName();
+      if (!matchesEmployeeText_(fName, cleanId, cleanName)) continue;
+
+      results.push({
+        fileId: f.getId(),
+        fileName: fName,
+        fileUrl: f.getUrl(),
+        inferredMonth:
+          parseFlexibleYearMonth_(fName) ||
+          Utilities.formatDate(f.getDateCreated(), tz, "yyyy-MM"),
+        createdText: formatCellDisplay_(f.getDateCreated(), tz)
+      });
+    }
+  } catch (e) {
+    Logger.log("searchDtrFilesInDrive_ error: " + e.message);
+  }
+
+  return results;
+}
+
+// Reads an existing Drive DTR PDF/Image, runs schedule-aware counting, and logs/updates DTR_Logs
+function scanExistingDriveDtrFile(payload) {
+  if (!payload || !payload.fileId) {
+    throw new Error("Missing Drive file ID.");
+  }
+
+  var file = DriveApp.getFileById(payload.fileId);
+  var blob = file.getBlob();
+  var base64Data = Utilities.base64Encode(blob.getBytes());
+  var mimeType = blob.getContentType() || "application/pdf";
+
+  var counts = extractDtrCountsFromFile_(
+    base64Data,
+    mimeType,
+    payload.empId || "",
+    payload.monthPeriod || "",
+    payload.empName || "",
+    payload.fileId
+  );
+
+  var daysPresent = counts.daysPresent || "—";
+  var tardiness = counts.tardiness || "—";
+  var absences = counts.absences || "—";
+
+  var sheet = getOrCreateDtrSheet_();
+  var data = sheet.getDataRange().getValues();
+  var existingRow = -1;
+  for (var r = 1; r < data.length; r++) {
+    if (String(data[r][11] || "").trim() === String(file.getId()).trim()) {
+      existingRow = r + 1;
+      break;
+    }
+  }
+
+  var statusText = (daysPresent !== "—")
+    ? ("Verified (" + (counts.source || "Schedule-Matched") + ")")
+    : "Needs Manual Entry";
+
+  if (existingRow > 1) {
+    sheet.getRange(existingRow, 6, 1, 4).setValues([[daysPresent, tardiness, absences, statusText]]);
+  } else {
+    var recordId = "DTR-" + new Date().getTime();
+    sheet.appendRow([
+      recordId,
+      new Date(),
+      String(payload.empId || "").trim(),
+      String(payload.empName || "").trim(),
+      payload.monthPeriod ? "'" + String(payload.monthPeriod).trim() : "",
+      daysPresent,
+      tardiness,
+      absences,
+      statusText,
+      file.getName(),
+      file.getUrl(),
+      file.getId()
+    ]);
+  }
+
+  return {
+    success: true,
+    fileId: file.getId(),
+    daysPresent: daysPresent,
+    tardiness: tardiness,
+    absences: absences,
+    source: counts.source || "none"
+  };
+}
+
+// Fetches DTR logs from Master Workbook + instant Drive title search (< 0.4s)
+function getMonthlyDtrRecords(empId, monthFilter, empName) {
+  var sheet = getOrCreateDtrSheet_();
+  var data = sheet.getDataRange().getValues();
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var records = [];
+  var knownFileIds = {};
+  var cleanEmpFilter = String(empId || "").trim();
+  var cleanEmpName = String(empName || "").trim() || lookupEmployeeNameById_(cleanEmpFilter);
+  var cleanMonthFilter = String(monthFilter || "").trim();
+
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    if (!row[0] && !row[9] && !row[11]) continue;
+
+    var rowEmpId = String(row[2] || "").trim();
+    var rowEmpName = String(row[3] || "").trim();
+    var rowMonth = normalizeMonthPeriod_(row[4], tz);
+
+    var empMatches =
+      (!cleanEmpFilter && !cleanEmpName) ||
+      (cleanEmpFilter && rowEmpId === cleanEmpFilter) ||
+      matchesEmployeeText_(rowEmpId + " " + rowEmpName + " " + String(row[9] || ""), cleanEmpFilter, cleanEmpName);
+
+    if (!empMatches) continue;
+    if (cleanMonthFilter && rowMonth && rowMonth !== cleanMonthFilter) continue;
+
+    var fId = String(row[11] || "").trim();
+    if (fId) knownFileIds[fId] = true;
+
+    records.push({
+      recordId: String(row[0] || ""),
+      timestamp: formatCellDisplay_(row[1], tz),
+      empId: rowEmpId || cleanEmpFilter,
+      empName: rowEmpName || cleanEmpName,
+      monthPeriod: rowMonth,
+      daysPresent: String(row[5] || "—"),
+      tardiness: String(row[6] || "—"),
+      absences: String(row[7] || "—"),
+      status: String(row[8] || "Uploaded"),
+      fileName: String(row[9] || "DTR File"),
+      fileUrl: String(row[10] || ""),
+      fileId: fId,
+      source: "sheet"
+    });
+  }
+
+  var driveFiles = searchDtrFilesInDrive_(cleanEmpFilter, cleanEmpName);
+  if (!driveFiles.length && DTR_DRIVE_FOLDER_ID) {
+    try {
+      var root = DriveApp.getFolderById(DTR_DRIVE_FOLDER_ID);
+      var subs = root.getFolders();
+      var subChecked = 0;
+      while (subs.hasNext() && subChecked < 15) {
+        var sub = subs.next();
+        subChecked++;
+        var subMonth = parseFlexibleYearMonth_(sub.getName());
+        if (cleanMonthFilter && subMonth && subMonth !== cleanMonthFilter) continue;
+
+        var searchToken = cleanEmpName.indexOf(",") !== -1
+          ? cleanEmpName.split(",")[0].trim()
+          : cleanEmpName.split(/\s+/)[0].trim();
+        if (!searchToken) continue;
+
+        var subFiles = sub.searchFiles("trashed = false and title contains '" + searchToken.replace(/'/g, "\\'") + "'");
+        while (subFiles.hasNext()) {
+          var sf = subFiles.next();
+          var sfName = sf.getName();
+          if (!matchesEmployeeText_(sfName, cleanEmpFilter, cleanEmpName)) continue;
+          driveFiles.push({
+            fileId: sf.getId(),
+            fileName: sfName,
+            fileUrl: sf.getUrl(),
+            inferredMonth: parseFlexibleYearMonth_(sfName) || subMonth || Utilities.formatDate(sf.getDateCreated(), tz, "yyyy-MM"),
+            createdText: formatCellDisplay_(sf.getDateCreated(), tz)
+          });
+        }
+      }
+    } catch (subErr) {
+      Logger.log("Subfolder DTR search note: " + subErr.message);
+    }
+  }
+
+  for (var d = 0; d < driveFiles.length; d++) {
+    var item = driveFiles[d];
+    if (knownFileIds[item.fileId]) continue;
+    if (cleanMonthFilter && item.inferredMonth !== cleanMonthFilter) continue;
+
+    knownFileIds[item.fileId] = true;
+    records.push({
+      recordId: "DRIVE-" + item.fileId.slice(0, 8),
+      timestamp: item.createdText,
+      empId: cleanEmpFilter,
+      empName: cleanEmpName,
+      monthPeriod: item.inferredMonth,
+      daysPresent: "—",
+      tardiness: "—",
+      absences: "—",
+      status: "In Drive Folder",
+      fileName: item.fileName,
+      fileUrl: item.fileUrl,
+      fileId: item.fileId,
+      source: "drive"
+    });
+  }
+
+  return records;
+}
+
+// Returns available Month Periods (from DTR_Logs, Drive subfolders, and recent 12 months)
+function getDtrAvailableMonths() {
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var monthMap = {};
+
+  var now = new Date();
+  for (var m = 0; m < 12; m++) {
+    var d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+    var ym = Utilities.formatDate(d, tz, "yyyy-MM");
+    monthMap[ym] = Utilities.formatDate(d, tz, "MMMM yyyy");
+  }
+
+  try {
+    var sheet = getOrCreateDtrSheet_();
+    if (sheet.getLastRow() > 1) {
+      var data = sheet.getDataRange().getValues();
+      for (var i = 1; i < data.length; i++) {
+        var existingMonth = normalizeMonthPeriod_(data[i][4], tz);
+        if (/^\d{4}-\d{2}$/.test(existingMonth) && !monthMap[existingMonth]) {
+          var parts = existingMonth.split("-");
+          var parsedDate = new Date(Number(parts[0]), Number(parts[1]) - 1, 1);
+          monthMap[existingMonth] = Utilities.formatDate(parsedDate, tz, "MMMM yyyy");
+        }
+      }
+    }
+  } catch (e) {}
+
+  if (DTR_DRIVE_FOLDER_ID) {
+    try {
+      var rootFolder = DriveApp.getFolderById(DTR_DRIVE_FOLDER_ID);
+      var subs = rootFolder.getFolders();
+      var checked = 0;
+      while (subs.hasNext() && checked < 24) {
+        checked++;
+        var subName = parseFlexibleYearMonth_(subs.next().getName());
+        if (/^\d{4}-\d{2}$/.test(subName) && !monthMap[subName]) {
+          var p = subName.split("-");
+          var dt = new Date(Number(p[0]), Number(p[1]) - 1, 1);
+          monthMap[subName] = Utilities.formatDate(dt, tz, "MMMM yyyy");
+        }
+      }
+    } catch (e) {}
+  }
+
+  return Object.keys(monthMap)
+    .sort(function (a, b) { return b.localeCompare(a); })
+    .map(function (key) {
+      return { value: key, label: monthMap[key] + " (" + key + ")" };
+    });
+}
+
+// Formats a cell value from the Schedule sheet (Date object or string) into "7:00 AM"
+function formatScheduleTime_(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone() || "Asia/Manila", "h:mm a");
+  }
+  return String(val).trim();
+}
+
+// Converts "8:00 AM" / "07:07:23 AM" / "15:20" into whole minutes since midnight
+function timeStrToMinutes_(str) {
+  var s = String(str || "").trim().toUpperCase();
+  var m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/);
+  if (!m) return null;
+  var hr = Number(m[1]);
+  var min = Number(m[2]);
+  var mer = m[4] || "";
+  if (mer === "PM" && hr < 12) hr += 12;
+  if (mer === "AM" && hr === 12) hr = 0;
+  return (hr * 60) + min;
+}
+
+// Dynamically locates the Schedule tab (gid=693308251 or name "Schedule") and reads exact Mon-Fri AM/PM times
+function getEmployeeWorkSchedule_(empName) {
+  var fallback = {
+    found: false,
+    summaryText: "Monday to Friday: AM 8:00 AM - 12:00 PM, PM 1:00 PM - 5:00 PM (Default Schedule)",
+    days: {
+      Monday:    { amIn: "8:00 AM", amOut: "12:00 PM", pmIn: "1:00 PM", pmOut: "5:00 PM" },
+      Tuesday:   { amIn: "8:00 AM", amOut: "12:00 PM", pmIn: "1:00 PM", pmOut: "5:00 PM" },
+      Wednesday: { amIn: "8:00 AM", amOut: "12:00 PM", pmIn: "1:00 PM", pmOut: "5:00 PM" },
+      Thursday:  { amIn: "8:00 AM", amOut: "12:00 PM", pmIn: "1:00 PM", pmOut: "5:00 PM" },
+      Friday:    { amIn: "8:00 AM", amOut: "12:00 PM", pmIn: "1:00 PM", pmOut: "5:00 PM" }
+    }
+  };
+
+  var rawName = String(empName || "").trim().toUpperCase();
+  if (!rawName || !EMPLOYEE_DIRECTORY_SPREADSHEET_ID) return fallback;
+
+  try {
+    var dirSs = openSpreadsheetWithRetry_(EMPLOYEE_DIRECTORY_SPREADSHEET_ID);
+    var schedSheet = dirSs.getSheetByName("Schedule");
+    if (!schedSheet) {
+      var allSheets = dirSs.getSheets();
+      for (var s = 0; s < allSheets.length; s++) {
+        if (String(allSheets[s].getSheetId()) === "693308251") {
+          schedSheet = allSheets[s];
+          break;
+        }
+      }
+    }
+    if (!schedSheet) return fallback;
+
+    var data = schedSheet.getDataRange().getValues();
+    var dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+
+    // 1. Dynamically detect which column each weekday (MONDAY..FRIDAY) starts on
+    var dayStartCols = { Monday: 3, Tuesday: 7, Wednesday: 11, Thursday: 15, Friday: 19 };
+    for (var hr = 0; hr < Math.min(8, data.length); hr++) {
+      for (var hc = 0; hc < data[hr].length; hc++) {
+        var cellTxt = String(data[hr][hc] || "").trim().toUpperCase();
+        if (cellTxt === "MONDAY") dayStartCols.Monday = hc;
+        else if (cellTxt === "TUESDAY") dayStartCols.Tuesday = hc;
+        else if (cellTxt === "WEDNESDAY") dayStartCols.Wednesday = hc;
+        else if (cellTxt === "THURSDAY") dayStartCols.Thursday = hc;
+        else if (cellTxt === "FRIDAY") dayStartCols.Friday = hc;
+      }
+    }
+
+    // 2. Match employee name across the first 4 columns (handles both single-cell & split Last/First columns)
+    var nameTokens = rawName.replace(/[^A-Z0-9\s]/g, " ").split(/\s+/).filter(function (t) { return t.length >= 2; });
+
+    for (var r = 1; r < data.length; r++) {
+      var row = data[r];
+      var rowNameHaystack = [row[0], row[1], row[2], row[3]].map(function (v) {
+        return String(v || "").trim().toUpperCase();
+      }).join(" ");
+      if (!rowNameHaystack.trim()) continue;
+
+      var matchedTokens = 0;
+      for (var t = 0; t < nameTokens.length; t++) {
+        if (rowNameHaystack.indexOf(nameTokens[t]) !== -1) matchedTokens++;
+      }
+
+      if (matchedTokens >= Math.min(2, nameTokens.length)) {
+        var daysObj = {};
+        var lines = [];
+        var hasAnyTime = false;
+
+        for (var d = 0; d < dayNames.length; d++) {
+          var dName = dayNames[d];
+          var baseCol = dayStartCols[dName];
+          var amIn = formatScheduleTime_(row[baseCol]);
+          var amOut = formatScheduleTime_(row[baseCol + 1]);
+          var pmIn = formatScheduleTime_(row[baseCol + 2]);
+          var pmOut = formatScheduleTime_(row[baseCol + 3]);
+
+          // Normalize afternoon times entered without PM (e.g. "12:15 AM" -> "12:15 PM", "3:15 AM" -> "3:15 PM")
+          if (/^(12|1|2|3|4|5|6):\d{2}\s*AM$/i.test(pmIn)) {
+            pmIn = pmIn.replace(/AM$/i, "PM");
+          }
+          if (/^(12|1|2|3|4|5|6):\d{2}\s*AM$/i.test(pmOut)) {
+            pmOut = pmOut.replace(/AM$/i, "PM");
+          }
+
+          if (amIn || pmIn) hasAnyTime = true;
+          daysObj[dName] = { amIn: amIn, amOut: amOut, pmIn: pmIn, pmOut: pmOut };
+          lines.push(
+            dName + ": AM " + (amIn || "—") + " to " + (amOut || "—") +
+            " | PM " + (pmIn || "—") + " to " + (pmOut || "—")
+          );
+        }
+
+        if (!hasAnyTime) return fallback;
+
+        return {
+          found: true,
+          summaryText: lines.join("\n"),
+          days: daysObj
+        };
+      }
+    }
+  } catch (err) {
+    Logger.log("getEmployeeWorkSchedule_ lookup note: " + err.message);
+  }
+
+  return fallback;
+}
+
+// Uses Google Drive API v3 native PDF/Image OCR conversion
+function extractTextViaGoogleDriveOcr_(blob, existingFileId) {
+  if (typeof Drive === "undefined" || !Drive.Files) {
+    Logger.log("Advanced Drive API v3 service is not enabled in Apps Script Services.");
+    return "";
+  }
+
+  var tempDocId = null;
+  try {
+    var resource = {
+      name: "TMP_DTR_OCR_" + new Date().getTime(),
+      mimeType: "application/vnd.google-apps.document"
+    };
+
+    var copied = null;
+    if (existingFileId && typeof Drive.Files.copy === "function") {
+      copied = Drive.Files.copy(resource, existingFileId);
+    } else if (blob && typeof Drive.Files.create === "function") {
+      copied = Drive.Files.create(resource, blob);
+    }
+
+    if (copied && copied.id) {
+      tempDocId = copied.id;
+      var text = DocumentApp.openById(tempDocId).getBody().getText();
+      return String(text || "");
+    }
+  } catch (err) {
+    Logger.log("extractTextViaGoogleDriveOcr_ note: " + err.message);
+  } finally {
+    if (tempDocId) {
+      try { DriveApp.getFileById(tempDocId).setTrashed(true); } catch (cleanErr) {}
+    }
+  }
+  return "";
+}
+
+// Schedule-aware parser for CS Form No. 48 text
+function parseCsForm48Text_(text, monthPeriod, scheduleInfo) {
+  var clean = String(text || "").replace(/\s+/g, " ");
+  if (!clean) return null;
+
+  var ym = String(monthPeriod || "").match(/^(\d{4})-(\d{2})$/);
+  var year = ym ? Number(ym[1]) : new Date().getFullYear();
+  var monthIdx = ym ? (Number(ym[2]) - 1) : new Date().getMonth();
+  var daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  var dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+  // CS Form No. 48 prints two identical side-by-side copies per page; deduplicate timestamps per day
+  var dayPunches = {};
+  var tokenRegex = /\b([1-9]|[12]\d|3[01])\b|(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM))/gi;
+  var activeDay = null;
+  var match;
+  while ((match = tokenRegex.exec(clean)) !== null) {
+    if (match[1]) {
+      var num = Number(match[1]);
+      if (num >= 1 && num <= daysInMonth && (!activeDay || num >= activeDay)) {
+        activeDay = num;
+        if (!dayPunches[activeDay]) dayPunches[activeDay] = [];
+      }
+    } else if (match[2] && activeDay) {
+      var ts = match[2].toUpperCase().replace(/\s+/g, " ");
+      if (dayPunches[activeDay].indexOf(ts) === -1) {
+        dayPunches[activeDay].push(ts);
+      }
+    }
+  }
+
+  var presentDays = 0;
+  var absentDays = 0;
+  var totalTardyUtMins = 0;
+  var schedDays = (scheduleInfo && scheduleInfo.days) ? scheduleInfo.days : {};
+
+  for (var d = 1; d <= daysInMonth; d++) {
+    var dow = new Date(year, monthIdx, d).getDay();
+    if (dow === 0 || dow === 6) continue; // Skip Saturday & Sunday
+
+    var punches = dayPunches[d] || [];
+    if (punches.length === 0) {
+      absentDays++;
+      continue;
+    }
+
+    presentDays++;
+    var dayName = dayNames[dow];
+    var daySched = schedDays[dayName] || { amIn: "8:00 AM", amOut: "12:00 PM", pmIn: "1:00 PM", pmOut: "5:00 PM" };
+
+    var schedAmIn = timeStrToMinutes_(daySched.amIn);
+    var schedAmOut = timeStrToMinutes_(daySched.amOut);
+    var schedPmIn = timeStrToMinutes_(daySched.pmIn);
+    var schedPmOut = timeStrToMinutes_(daySched.pmOut);
+
+    var minsList = punches
+      .map(timeStrToMinutes_)
+      .filter(function (v) { return v !== null; })
+      .sort(function (a, b) { return a - b; });
+    if (!minsList.length) continue;
+
+    // 1. Morning Arrival vs Scheduled AM IN
+    var firstPunch = minsList[0];
+    if (schedAmIn !== null && firstPunch > schedAmIn) {
+      totalTardyUtMins += (firstPunch - schedAmIn);
+    }
+
+    // 2. Afternoon Departure vs Scheduled PM OUT
+    var lastPunch = minsList[minsList.length - 1];
+    if (schedPmOut !== null && lastPunch < schedPmOut) {
+      totalTardyUtMins += (schedPmOut - lastPunch);
+    }
+
+    // 3. Midday AM Departure & PM Arrival (when 4 punches are recorded)
+    if (minsList.length >= 4) {
+      var amOutPunch = minsList[1];
+      var pmInPunch = minsList[2];
+      if (schedAmOut !== null && amOutPunch < schedAmOut) {
+        totalTardyUtMins += (schedAmOut - amOutPunch);
+      }
+      if (schedPmIn !== null && pmInPunch > schedPmIn) {
+        totalTardyUtMins += (pmInPunch - schedPmIn);
+      }
+    }
+  }
+
+  if (presentDays === 0) return null;
+
+  var hrs = Math.floor(totalTardyUtMins / 60);
+  var remMins = totalTardyUtMins % 60;
+  var tardyLabel = totalTardyUtMins === 0
+    ? "0 mins"
+    : (hrs > 0 ? (hrs + " hr" + (hrs > 1 ? "s " : " ") + remMins + " mins") : (remMins + " mins"));
+
+  return {
+    daysPresent: String(presentDays),
+    tardiness: tardyLabel,
+    absences: String(absentDays)
+  };
+}
+
+// Extracts Days Present, Tardiness/UT, and Absences from a PDF or image CS Form No. 48
+function extractDtrCountsFromFile_(base64Data, mimeType, empId, monthPeriod, empName, existingFileId) {
+  var result = { daysPresent: "", tardiness: "", absences: "", source: "none" };
+  var cleanBase64 = String(base64Data || "");
+  var commaIdx = cleanBase64.indexOf(",");
+  if (commaIdx !== -1 && cleanBase64.substring(0, commaIdx).indexOf("base64") !== -1) {
+    cleanBase64 = cleanBase64.substring(commaIdx + 1);
+  }
+  if (!cleanBase64 && !existingFileId) return result;
+
+  var resolvedName = String(empName || "").trim() || lookupEmployeeNameById_(empId);
+  var scheduleInfo = getEmployeeWorkSchedule_(resolvedName);
+
+  // 1. NATIVE GOOGLE DRIVE API v3 OCR: Works on all Crystal Reports, biometric, and scanned DTR PDFs/images
+  var blob = cleanBase64
+    ? Utilities.newBlob(Utilities.base64Decode(cleanBase64), mimeType || "application/pdf", "dtr_scan.pdf")
+    : null;
+  var extractedText = extractTextViaGoogleDriveOcr_(blob, existingFileId);
+  if (extractedText) {
+    var parsed = parseCsForm48Text_(extractedText, monthPeriod, scheduleInfo);
+    if (parsed) {
+      parsed.source = scheduleInfo.found ? "schedule_matched" : "default_schedule";
+      return parsed;
+    }
+  }
+
+  // 2. Gemini Vision API (optional fallback if GEMINI_API_KEY is set in Script Properties)
+  try {
+    var apiKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
+    if (apiKey && cleanBase64) {
+      var prompt =
+        "You are reading a Philippine Civil Service Form No. 48 (Daily Time Record / DTR) for employee: " + (resolvedName || empId || "Unknown") +
+        " for period: " + (monthPeriod || "Unknown") + ".\n\n" +
+        "OFFICIAL WEEKLY WORK SCHEDULE FOR THIS EMPLOYEE:\n" +
+        scheduleInfo.summaryText + "\n\n" +
+        "Compare each weekday's AM Arrival/Departure and PM Arrival/Departure against this official schedule. " +
+        "Return ONLY valid JSON with keys: daysPresent (string), tardiness (string), absences (string).";
+
+      var payload = {
+        contents: [{
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: mimeType || "application/pdf", data: cleanBase64 } }
+          ]
+        }],
+        generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
+      };
+
+      var resp = UrlFetchApp.fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey),
+        { method: "post", contentType: "application/json", payload: JSON.stringify(payload), muteHttpExceptions: true }
+      );
+
+      if (resp.getResponseCode() === 200) {
+        var json = JSON.parse(resp.getContentText());
+        var aiParsed = JSON.parse(json.candidates[0].content.parts[0].text);
+        if (aiParsed && aiParsed.daysPresent !== undefined) {
+          return {
+            daysPresent: String(aiParsed.daysPresent || "").trim() || "—",
+            tardiness: String(aiParsed.tardiness || "").trim() || "0 mins",
+            absences: String(aiParsed.absences || "").trim() || "0",
+            source: "gemini_vision"
+          };
+        }
+      }
+    }
+  } catch (aiErr) {
+    Logger.log("Gemini DTR OCR fallback: " + aiErr.message);
+  }
+
+  return result;
+}
+
+// Callable from AdminScripts.html to preview auto-counted DTR figures before saving
+function analyzeDtrScanPreview(payload) {
+  if (!payload || !payload.base64Data) {
+    throw new Error("No DTR file provided for scanning.");
+  }
+  return extractDtrCountsFromFile_(
+    payload.base64Data,
+    payload.mimeType || "application/pdf",
+    payload.empId || "",
+    payload.monthPeriod || "",
+    payload.empName || "",
+    null
+  );
+}
+
+// Uploads a monthly DTR file directly into the designated Drive folder and logs it
+function uploadMonthlyDtrFile(payload) {
+  if (!payload || !payload.base64Data || !payload.fileName) {
+    throw new Error("Missing file data for DTR upload.");
+  }
+
+  var monthPeriod = String(payload.monthPeriod || "").trim();
+  var daysPresent = String(payload.daysPresent || "").trim();
+  var tardiness = String(payload.tardiness || "").trim();
+  var absences = String(payload.absences || "").trim();
+
+  if (!daysPresent || daysPresent === "—" || !tardiness || !absences) {
+    var autoCounts = extractDtrCountsFromFile_(
+      payload.base64Data,
+      payload.mimeType,
+      payload.empId,
+      monthPeriod,
+      payload.empName,
+      null
+    );
+    if (!daysPresent || daysPresent === "—") daysPresent = autoCounts.daysPresent || "—";
+    if (!tardiness) tardiness = autoCounts.tardiness || "0 mins";
+    if (!absences) absences = autoCounts.absences || "0";
+  }
+
+  var rootFolder = DriveApp.getFolderById(DTR_DRIVE_FOLDER_ID);
+  var targetFolder = rootFolder;
+
+  if (monthPeriod) {
+    var subFolders = rootFolder.getFoldersByName(monthPeriod);
+    targetFolder = subFolders.hasNext() ? subFolders.next() : rootFolder.createFolder(monthPeriod);
+  }
+
+  var cleanEmpId = String(payload.empId || "UNASSIGNED").trim();
+  var cleanEmpName = String(payload.empName || "").trim();
+  var prefix = cleanEmpId + (cleanEmpName ? "_" + cleanEmpName.replace(/[^a-zA-Z0-9_-]/g, "_") : "");
+  var finalFileName = prefix + "_DTR_" + (monthPeriod || "MONTHLY") + "_" + payload.fileName;
+
+  var rawBase64 = String(payload.base64Data);
+  var commaIdx = rawBase64.indexOf(",");
+  if (commaIdx !== -1 && rawBase64.substring(0, commaIdx).indexOf("base64") !== -1) {
+    rawBase64 = rawBase64.substring(commaIdx + 1);
+  }
+
+  var bytes = Utilities.base64Decode(rawBase64);
+  var blob = Utilities.newBlob(bytes, payload.mimeType || "application/pdf", finalFileName);
+  var createdFile = targetFolder.createFile(blob);
+
+  var sheet = getOrCreateDtrSheet_();
+  var recordId = "DTR-" + new Date().getTime();
+  sheet.appendRow([
+    recordId,
+    new Date(),
+    cleanEmpId,
+    cleanEmpName,
+    monthPeriod ? "'" + monthPeriod : "",
+    daysPresent || "—",
+    tardiness || "0 mins",
+    absences || "0",
+    "Verified / Uploaded",
+    createdFile.getName(),
+    createdFile.getUrl(),
+    createdFile.getId()
+  ]);
+
+  bumpAdminPortalSyncStamp_(null, "DTR");
+
+  return {
+    success: true,
+    recordId: recordId,
+    fileName: createdFile.getName(),
+    fileUrl: createdFile.getUrl(),
+    daysPresent: daysPresent,
+    tardiness: tardiness,
+    absences: absences
+  };
+}
+
+/**
+ * Client RPC wrapper expected by AdminScripts.html (uploadMonthlyDtrRecord).
+ */
+function uploadMonthlyDtrRecord(payload) {
+  payload = payload || {};
+  var f = payload.file || {};
+  var merged = {
+    empId: String(payload.empId || "").trim(),
+    empName: String(payload.empName || "").trim() || lookupEmployeeNameById_(String(payload.empId || "").trim()),
+    monthPeriod: String(payload.monthPeriod || payload.month || "").trim(),
+    daysPresent: payload.daysPresent,
+    tardiness: payload.tardiness,
+    absences: payload.absences,
+    fileName: String(payload.fileName || f.fileName || f.name || "DTR.pdf").trim(),
+    mimeType: String(payload.mimeType || f.mimeType || f.type || "application/pdf").trim(),
+    base64Data: String(payload.base64Data || f.base64Data || "").trim()
+  };
+  var res = uploadMonthlyDtrFile(merged);
+  return { ok: true, data: res };
+}
+
+/* ============================================================================
+ * MONTHLY SCHOOL CALENDAR (SHARED DRIVE FOLDER WITH EMPLOYEE PORTAL)
+ * Folder: https://drive.google.com/drive/folders/19P_GQff8Js3Quj-fSIvxWSN5_oAbWKUP
+ * ============================================================================ */
+
+var SCHOOL_CALENDARS_FOLDER_ID = "19P_GQff8Js3Quj-fSIvxWSN5_oAbWKUP";
+
+function getAdminMonthlySchoolCalendars(payload) {
+  payload = payload || {};
+  var forceRefresh = Boolean(payload === true || payload.forceRefresh);
+  var folderId = SCHOOL_CALENDARS_FOLDER_ID;
+  var cacheKey = "TNHS_CAL_LIST_V1_" + folderId;
+  var cache = CacheService.getScriptCache();
+
+  if (!forceRefresh) {
+    try {
+      var raw = cache.get(cacheKey);
+      if (raw) {
+        var cached = JSON.parse(raw);
+        if (cached && Array.isArray(cached.items)) return cached;
+      }
+    } catch (ce) {}
+  }
+
+  try {
+    var tz = Session.getScriptTimeZone() || "Asia/Manila";
+    var folder = DriveApp.getFolderById(folderId);
+    var items = [];
+    var seen = {};
+
+    function scanCalDir_(dir, folderLabel) {
+      var files = dir.getFiles();
+      while (files.hasNext()) {
+        var f = files.next();
+        if (f.isTrashed()) continue;
+        var id = f.getId();
+        if (seen[id]) continue;
+        seen[id] = true;
+
+        var name = String(f.getName() || "").trim();
+        var mime = String(f.getMimeType() || "");
+        if (mime === "application/vnd.google-apps.folder") continue;
+        var isImg = mime.indexOf("image/") === 0 || /\.(png|jpe?g|webp|gif)$/i.test(name);
+        var isPdf = mime === "application/pdf" || /\.pdf$/i.test(name);
+        if (!isImg && !isPdf) continue;
+
+        var sizeBytes = Number(f.getSize() || 0);
+        var updated = f.getLastUpdated();
+        items.push({
+          id: id,
+          title: name.replace(/\.[^/.]+$/, ""),
+          fileName: name,
+          folderLabel: folderLabel || "School Calendars",
+          mimeType: mime,
+          isImage: isImg,
+          sizeBytes: sizeBytes,
+          sizeLabel: sizeBytes >= 1048576
+            ? (sizeBytes / 1048576).toFixed(2) + " MB"
+            : (sizeBytes / 1024).toFixed(1) + " KB",
+          previewUrl: "https://drive.google.com/file/d/" + id + "/preview",
+          viewUrl: f.getUrl(),
+          downloadUrl: "https://drive.google.com/uc?export=download&id=" + id,
+          updatedMs: updated ? updated.getTime() : 0,
+          updatedLabel: updated ? Utilities.formatDate(updated, tz, "MMM dd, yyyy hh:mm a") : ""
+        });
+      }
+    }
+
+    scanCalDir_(folder, "School Calendars");
+    var subs = folder.getFolders();
+    while (subs.hasNext()) {
+      var sf = subs.next();
+      if (!sf.isTrashed()) scanCalDir_(sf, sf.getName());
+    }
+
+    items.sort(function(a, b) {
+      return (b.updatedMs || 0) - (a.updatedMs || 0);
+    });
+
+    var res = {
+      ok: true,
+      folderId: folderId,
+      folderUrl: folder.getUrl(),
+      items: items
+    };
+    try {
+      var json = JSON.stringify(res);
+      if (json.length < 95000) cache.put(cacheKey, json, 600);
+    } catch (cw) {}
+    return res;
+  } catch (err) {
+    return {
+      ok: false,
+      message: err && err.message ? err.message : String(err),
+      folderId: folderId,
+      folderUrl: "https://drive.google.com/drive/folders/" + folderId,
+      items: []
+    };
+  }
+}
+
+function getAdminCalendarImageDataUri(payload) {
+  try {
+    var cleanId = (payload && typeof payload === "object")
+      ? String(payload.fileId || payload.id || "").trim()
+      : String(payload || "").trim();
+    if (!cleanId) return { ok: false, message: "Missing file ID." };
+
+    var cache = CacheService.getScriptCache();
+    var metaKey = "TNHS_CAL_IMG_M_" + cleanId;
+    try {
+      var metaRaw = cache.get(metaKey);
+      if (metaRaw) {
+        var meta = JSON.parse(metaRaw);
+        if (meta && meta.chunks > 0) {
+          var keys = [];
+          for (var i = 0; i < meta.chunks; i++) keys.push("TNHS_CAL_IMG_" + cleanId + "_" + i);
+          var parts = cache.getAll(keys);
+          var full = "";
+          var okAll = true;
+          for (var j = 0; j < keys.length; j++) {
+            if (!parts[keys[j]]) { okAll = false; break; }
+            full += parts[keys[j]];
+          }
+          if (okAll && full) {
+            return {
+              ok: true,
+              dataUri: full,
+              mimeType: meta.mimeType || "image/png",
+              fileName: meta.fileName || ""
+            };
+          }
+        }
+      }
+    } catch (cr) {}
+
+    var file = DriveApp.getFileById(cleanId);
+    if (file.isTrashed()) return { ok: false, message: "Calendar file is in Trash." };
+
+    var size = Number(file.getSize() || 0);
+    if (size > 2 * 1024 * 1024) {
+      return {
+        ok: false,
+        tooLarge: true,
+        previewUrl: "https://drive.google.com/file/d/" + cleanId + "/preview",
+        message: "Image exceeds 2 MB; using Drive preview frame."
+      };
+    }
+
+    var blob = file.getBlob();
+    var mime = blob.getContentType() || file.getMimeType() || "image/png";
+    var fileName = file.getName();
+    var dataUri = "data:" + mime + ";base64," + Utilities.base64Encode(blob.getBytes());
+
+    if (dataUri.length <= 450000) {
+      try {
+        var chunkSize = 90000;
+        var numChunks = Math.ceil(dataUri.length / chunkSize);
+        var entries = {};
+        entries[metaKey] = JSON.stringify({ chunks: numChunks, mimeType: mime, fileName: fileName });
+        for (var k = 0; k < numChunks; k++) {
+          entries["TNHS_CAL_IMG_" + cleanId + "_" + k] = dataUri.substring(k * chunkSize, (k + 1) * chunkSize);
+        }
+        cache.putAll(entries, 21600);
+      } catch (cw) {}
+    }
+
+    return {
+      ok: true,
+      dataUri: dataUri,
+      mimeType: mime,
+      fileName: fileName
+    };
+  } catch (err) {
+    return { ok: false, message: err && err.message ? err.message : String(err) };
+  }
+}
+
+function uploadSchoolCalendarFile(payload) {
+  payload = payload || {};
+  var rawName = String(payload.fileName || payload.name || "").trim();
+  var customTitle = String(payload.title || "").trim();
+  var rawMime = String(payload.mimeType || "image/png").trim();
+  var rawB64 = String(payload.base64Data || "").trim();
+
+  if (!rawB64) throw new Error("No file data received. Please select a calendar image or PDF.");
+
+  // Strip optional data URL prefix
+  var commaIdx = rawB64.indexOf(",");
+  if (rawB64.indexOf("data:") === 0 && commaIdx !== -1) {
+    var mimeMatch = rawB64.substring(0, commaIdx).match(/^data:([^;]+)/i);
+    if (mimeMatch) rawMime = mimeMatch[1];
+    rawB64 = rawB64.substring(commaIdx + 1);
+  }
+
+  var isAllowedMime = rawMime.indexOf("image/") === 0 || rawMime === "application/pdf";
+  var isAllowedExt = /\.(png|jpe?g|webp|gif|pdf)$/i.test(rawName);
+  if (!isAllowedMime && !isAllowedExt) {
+    throw new Error("Unsupported file type. Please upload a PNG, JPG, WEBP, GIF image or PDF.");
+  }
+
+  var bytes = Utilities.base64Decode(rawB64);
+  if (bytes.length > 10 * 1024 * 1024) {
+    throw new Error("File exceeds the 10 MB upload limit.");
+  }
+
+  var extMatch = rawName.match(/\.(png|jpe?g|webp|gif|pdf)$/i);
+  var ext = extMatch ? extMatch[0].toLowerCase() : (rawMime === "application/pdf" ? ".pdf" : ".png");
+  var baseTitle = customTitle
+    ? customTitle.replace(/[\\/:*?"<>|]+/g, " ").trim()
+    : (rawName.replace(/\.[^/.]+$/, "").trim() || ("School_Calendar_" + Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Manila", "yyyy-MM")));
+  var finalName = baseTitle.toLowerCase().endsWith(ext) ? baseTitle : (baseTitle + ext);
+
+  var folder = DriveApp.getFolderById(SCHOOL_CALENDARS_FOLDER_ID);
+  var blob = Utilities.newBlob(bytes, rawMime, finalName);
+  var created = folder.createFile(blob);
+
+  try {
+    created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (shareErr) {}
+
+  try {
+    CacheService.getScriptCache().remove("TNHS_CAL_LIST_V1_" + SCHOOL_CALENDARS_FOLDER_ID);
+  } catch (ce) {}
+  bumpAdminPortalSyncStamp_(null, "CALENDAR");
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("UPLOAD_CALENDAR", "Uploaded Monthly School Calendar: " + finalName + " (ID: " + created.getId() + ")");
+  }
+
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var id = created.getId();
+  var isImg = rawMime.indexOf("image/") === 0 || /\.(png|jpe?g|webp|gif)$/i.test(finalName);
+  var sizeBytes = Number(created.getSize() || bytes.length);
+
+  return {
+    ok: true,
+    message: "Uploaded \"" + finalName + "\" to School Calendars folder.",
+    file: {
+      id: id,
+      title: finalName.replace(/\.[^/.]+$/, ""),
+      fileName: finalName,
+      mimeType: rawMime,
+      isImage: isImg,
+      sizeBytes: sizeBytes,
+      sizeLabel: sizeBytes >= 1048576
+        ? (sizeBytes / 1048576).toFixed(2) + " MB"
+        : (sizeBytes / 1024).toFixed(1) + " KB",
+      previewUrl: "https://drive.google.com/file/d/" + id + "/preview",
+      viewUrl: created.getUrl(),
+      downloadUrl: "https://drive.google.com/uc?export=download&id=" + id,
+      updatedMs: new Date().getTime(),
+      updatedLabel: Utilities.formatDate(new Date(), tz, "MMM dd, yyyy hh:mm a")
+    }
+  };
+}
+
+// ==================== HR DOCUMENT REQUESTS QUEUE (HR_Requests TAB) ====================
+var HR_REQ_CACHE_KEY_ = "TNHS_HR_REQ_QUEUE_V1";
+var HR_REQ_TAB_NAME_ = "HR_Requests";
+
+function getAdminHrDocRequests(payload) {
+  if (typeof verifyAdminSession_ === "function") verifyAdminSession_(payload);
+  var forceRefresh = Boolean(payload && payload.forceRefresh);
+
+  if (!forceRefresh && typeof readChunkedCache_ === "function") {
+    var cached = readChunkedCache_(HR_REQ_CACHE_KEY_);
+    if (cached && Array.isArray(cached.items)) {
+      return cached;
+    }
+  }
+
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(HR_REQ_TAB_NAME_);
+  if (!sh) {
+    sh = ss.insertSheet(HR_REQ_TAB_NAME_);
+    sh.getRange(1, 1, 1, 10).setValues([[
+      "Timestamp", "Tracking_No", "Emp_ID", "Emp_Name", "Document_Type", "Purpose", "Status", "Remarks", "Supporting_Docs", "First_Day_Date"
+    ]]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+  }
+
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var items = [];
+  var pendingCount = 0;
+
+  if (sh.getLastRow() >= 2) {
+    var vals = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(10, sh.getLastColumn())).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      var r = vals[i];
+      var trk = String(r[1] || "").trim();
+      var empId = String(r[2] || "").trim().replace(/\.0$/, "");
+      var empName = String(r[3] || "").trim();
+      var docType = String(r[4] || "").trim();
+      if (!trk && !empName && !docType) continue;
+
+      var status = String(r[6] || "Pending").trim() || "Pending";
+      if (/pending/i.test(status)) pendingCount++;
+
+      var tsCell = r[0];
+      var tsLabel = tsCell instanceof Date
+        ? Utilities.formatDate(tsCell, tz, "MMM dd, yyyy hh:mm a")
+        : String(tsCell || "").trim();
+      var tsMs = tsCell instanceof Date ? tsCell.getTime() : (Date.parse(String(tsCell || "")) || 0);
+
+      var fdCell = r[9];
+      var fdStr = fdCell instanceof Date
+        ? Utilities.formatDate(fdCell, tz, "yyyy-MM-dd")
+        : String(fdCell || "").trim();
+
+      items.push({
+        rowNum: i + 2,
+        timestamp: tsLabel,
+        tsMs: tsMs,
+        trackingNo: trk || ("HR-ROW-" + (i + 2)),
+        empId: empId,
+        empName: empName || "Employee",
+        docType: docType || "HR Document",
+        purpose: String(r[5] || "").trim(),
+        status: status,
+        remarks: String(r[7] || "").trim(),
+        supportingDocs: String(r[8] || "").trim(),
+        firstDayDate: fdStr
+      });
+    }
+  }
+
+  // Sort newest first
+  items.sort(function (a, b) {
+    return (b.tsMs || 0) - (a.tsMs || 0) || (b.rowNum - a.rowNum);
+  });
+
+  var result = {
+    ok: true,
+    items: items,
+    pendingCount: pendingCount,
+    totalCount: items.length
+  };
+
+  if (typeof writeChunkedCache_ === "function") {
+    writeChunkedCache_(HR_REQ_CACHE_KEY_, result, 30);
+  }
+  return result;
+}
+
+function updateAdminHrDocRequestStatus(payload) {
+  if (typeof verifyAdminSession_ === "function") verifyAdminSession_(payload);
+  if (!payload) throw new Error("Missing request update payload.");
+
+  var targetTrk = String(payload.trackingNo || "").trim();
+  var targetRowNum = parseInt(payload.rowNum, 10) || 0;
+  var newStatus = String(payload.status || "Pending").trim();
+  var remarks = String(payload.remarks || "").trim();
+
+  var allowed = ["Pending", "Processing", "Ready for Release", "Released", "Disapproved"];
+  if (allowed.indexOf(newStatus) === -1) {
+    throw new Error("Invalid status: " + newStatus);
+  }
+
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(HR_REQ_TAB_NAME_);
+  if (!sh || sh.getLastRow() < 2) throw new Error("HR_Requests sheet has no records.");
+
+  var lastRow = sh.getLastRow();
+  var vals = sh.getRange(2, 1, lastRow - 1, Math.max(8, sh.getLastColumn())).getValues();
+  var foundRow = -1;
+  var rowVals = null;
+
+  var isSyntheticTrk = !targetTrk || /^HR-ROW-\d+$/i.test(targetTrk);
+  if (!isSyntheticTrk) {
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][1] || "").trim().toLowerCase() === targetTrk.toLowerCase()) {
+        foundRow = i + 2;
+        rowVals = vals[i];
+        break;
+      }
+    }
+  }
+  if (foundRow === -1 && isSyntheticTrk && targetRowNum >= 2 && targetRowNum <= lastRow) {
+    foundRow = targetRowNum;
+    rowVals = vals[targetRowNum - 2];
+  }
+  if (foundRow === -1) {
+    throw new Error("HR document request not found: " + (targetTrk || ("Row " + targetRowNum)));
+  }
+
+  sh.getRange(foundRow, 7).setValue(newStatus);
+  sh.getRange(foundRow, 8).setValue(remarks);
+
+  if (typeof clearChunkedCache_ === "function") {
+    clearChunkedCache_(HR_REQ_CACHE_KEY_);
+  }
+  bumpAdminPortalSyncStamp_(ss, "HR_REQ");
+
+  var empId = String(rowVals[2] || "").trim().replace(/\.0$/, "");
+  var empName = String(rowVals[3] || "Employee").trim();
+  var docType = String(rowVals[4] || "HR Document").trim();
+  var trkLabel = String(rowVals[1] || targetTrk || ("HR-ROW-" + foundRow)).trim();
+
+  // Best-effort employee email notification on key status transitions
+  var emailSent = false;
+  if (newStatus === "Ready for Release" || newStatus === "Released" || newStatus === "Disapproved") {
+    try {
+      var empEmail = "";
+      if (typeof lookupEmployeeProfileForPdf_ === "function") {
+        var prof = lookupEmployeeProfileForPdf_(empId, empName);
+        if (prof && prof.email) empEmail = String(prof.email).trim();
+      }
+      if (empEmail && empEmail.indexOf("@") !== -1) {
+        var subj = "[TNHS HRIS] HR Document Request " + newStatus + " (" + trkLabel + ")";
+        var body =
+          "Dear " + empName + ",\n\n" +
+          "Your HR Document Request (" + trkLabel + " — " + docType + ") has been updated to: " +
+          newStatus.toUpperCase() + ".\n" +
+          (remarks ? ("\nHR Remarks / Instructions:\n" + remarks + "\n") : "") +
+          "\n— TNHS Human Resource & Leave Administration";
+        MailApp.sendEmail(empEmail, subj, body);
+        emailSent = true;
+      }
+    } catch (mailErr) {
+      Logger.log("HR request email notice skipped: " + mailErr.message);
+    }
+  }
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("HR_REQUEST_UPDATE", trkLabel + " (" + docType + ") → " + newStatus + (remarks ? " | " + remarks : ""));
+  }
+
+  return {
+    ok: true,
+    trackingNo: trkLabel,
+    status: newStatus,
+    emailSent: emailSent,
+    message: "Updated " + trkLabel + " to \"" + newStatus + "\"" + (emailSent ? " and emailed the employee." : ".")
+  };
+}
+
+function deleteAdminHrDocRequest(payload) {
+  if (typeof verifyAdminSession_ === "function") verifyAdminSession_(payload);
+  if (!payload) throw new Error("Missing request delete payload.");
+
+  var targetTrk = String(payload.trackingNo || "").trim();
+  var targetRowNum = parseInt(payload.rowNum, 10) || 0;
+
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(HR_REQ_TAB_NAME_);
+  if (!sh || sh.getLastRow() < 2) throw new Error("HR_Requests sheet has no records.");
+
+  var lastRow = sh.getLastRow();
+  var vals = sh.getRange(2, 1, lastRow - 1, Math.max(5, sh.getLastColumn())).getValues();
+  var foundRow = -1;
+  var rowVals = null;
+
+  var isSyntheticTrk = !targetTrk || /^HR-ROW-\d+$/i.test(targetTrk);
+  if (!isSyntheticTrk) {
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][1] || "").trim().toLowerCase() === targetTrk.toLowerCase()) {
+        foundRow = i + 2;
+        rowVals = vals[i];
+        break;
+      }
+    }
+  }
+  if (foundRow === -1 && isSyntheticTrk && targetRowNum >= 2 && targetRowNum <= lastRow) {
+    foundRow = targetRowNum;
+    rowVals = vals[targetRowNum - 2];
+  }
+  if (foundRow === -1) {
+    throw new Error("HR document request not found: " + (targetTrk || ("Row " + targetRowNum)));
+  }
+
+  var trkLabel = String(rowVals[1] || targetTrk || ("HR-ROW-" + foundRow)).trim();
+  var empName = String(rowVals[3] || "Employee").trim();
+  var docType = String(rowVals[4] || "HR Document").trim();
+
+  sh.deleteRow(foundRow);
+
+  if (typeof clearChunkedCache_ === "function") {
+    clearChunkedCache_(HR_REQ_CACHE_KEY_);
+  }
+  bumpAdminPortalSyncStamp_(ss, "HR_REQ");
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("HR_REQUEST_DELETE", trkLabel + " (" + empName + " — " + docType + ")");
+  }
+
+  return {
+    ok: true,
+    trackingNo: trkLabel,
+    message: "Deleted " + trkLabel + "."
+  };
+}
+
+// ==================== CERTIFICATE OF FIRST DAY OF SERVICE PDF GENERATOR ====================
+function escapeCertHtml_(str) {
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatFormalCertName_(rawName) {
+  var s = String(rawName || "").trim();
+  if (!s) return "";
+  var commaIdx = s.indexOf(",");
+  if (commaIdx > 0) {
+    var last = s.slice(0, commaIdx).trim();
+    var rest = s.slice(commaIdx + 1).trim();
+    return (rest + " " + last).replace(/\s+/g, " ").toUpperCase();
+  }
+  return s.replace(/\s+/g, " ").toUpperCase();
+}
+
+function getOrdinalDaySuffix_(dayNum) {
+  var n = Number(dayNum) || 0;
+  var mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return n + "th";
+  switch (n % 10) {
+    case 1: return n + "st";
+    case 2: return n + "nd";
+    case 3: return n + "rd";
+    default: return n + "th";
+  }
+}
+
+function formatCertLongDate_(rawVal, tz) {
+  var s = String(rawVal || "").trim();
+  if (!s) return "";
+  var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    var d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    return Utilities.formatDate(d, tz || "Asia/Manila", "MMMM d, yyyy");
+  }
+  var parsed = Date.parse(s);
+  if (!isNaN(parsed)) {
+    return Utilities.formatDate(new Date(parsed), tz || "Asia/Manila", "MMMM d, yyyy");
+  }
+  return s;
+}
+
+function normalizeDateToIso_(rawVal, tz) {
+  var s = String(rawVal || "").trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  var parsed = Date.parse(s);
+  if (!isNaN(parsed)) {
+    return Utilities.formatDate(new Date(parsed), tz || "Asia/Manila", "yyyy-MM-dd");
+  }
+  return "";
+}
+
+function loadCertLogoDataUri_() {
+  var props = PropertiesService.getScriptProperties();
+  var candidateIds = [
+    props.getProperty("DEPED_LOGO_FILE_ID") || "",
+    "1DsZ0L2vMXnCeBxafcU8cbww_fe7onJtK"
+  ];
+  for (var i = 0; i < candidateIds.length; i++) {
+    var fid = String(candidateIds[i] || "").trim();
+    if (!fid) continue;
+    try {
+      var file = DriveApp.getFileById(fid);
+      if (file && !file.isTrashed()) {
+        var blob = file.getBlob();
+        var mime = blob.getContentType() || "image/png";
+        var b64 = Utilities.base64Encode(blob.getBytes());
+        return "data:" + mime + ";base64," + b64;
+      }
+    } catch (e) {}
+  }
+  return "";
+}
+
+function resolveEmployeeCertFolderAdmin_(empId, empName) {
+  var cleanId = String(empId || "").trim().toUpperCase();
+  var cleanName = String(empName || "").trim().toUpperCase();
+  var lastName = cleanName.indexOf(",") > -1 ? cleanName.split(",")[0].trim() : cleanName;
+
+  var rootCandidates = [
+    (typeof EMPLOYEE_201_ROOT_FOLDER_ID !== "undefined" ? EMPLOYEE_201_ROOT_FOLDER_ID : "1pYz5QYtkEE80wz953Usrdr0dI3-jsuBo"),
+    "1ygoQq54ta29ioWRB3q0L3bsuzgRpBmu7"
+  ];
+  for (var i = 0; i < rootCandidates.length; i++) {
+    var rid = String(rootCandidates[i] || "").trim();
+    if (!rid) continue;
+    try {
+      var root = DriveApp.getFolderById(rid);
+      var subs = root.getFolders();
+      var nameMatch = null;
+      while (subs.hasNext()) {
+        var f = subs.next();
+        if (f.isTrashed()) continue;
+        var title = f.getName().toUpperCase();
+        if (cleanId && (title.indexOf(cleanId + " -") === 0 || title.indexOf(cleanId + "-") === 0 || title.indexOf(cleanId) !== -1)) {
+          return f;
+        }
+        if (!nameMatch && cleanName && title.indexOf(cleanName) !== -1) nameMatch = f;
+        if (!nameMatch && lastName && lastName.length >= 3 && title.indexOf(lastName) !== -1) nameMatch = f;
+      }
+      if (nameMatch) return nameMatch;
+      if (i === 0 && (cleanId || cleanName)) {
+        return root.createFolder([cleanId, cleanName].filter(Boolean).join(" - "));
+      }
+    } catch (e) {}
+  }
+  return DriveApp.getRootFolder();
+}
+
+function getFirstDayOfServiceDefaults(payload) {
+  if (typeof verifyAdminSession_ === "function") verifyAdminSession_(payload);
+  var empId = String((payload && payload.empId) || "").trim();
+  var empName = String((payload && payload.empName) || "").trim();
+  var reqFirstDay = String((payload && payload.firstDayDate) || "").trim();
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+
+  var position = "";
+  var empStatus = "";
+  var firstDayRaw = reqFirstDay;
+
+  try {
+    var ss = getSpreadsheet_();
+    if (typeof collectRosterSeeds_ === "function") {
+      var roster = collectRosterSeeds_(ss) || [];
+      var idNorm = empId.toLowerCase();
+      var nameNorm = empName.toLowerCase();
+      for (var i = 0; i < roster.length; i++) {
+        var r = roster[i];
+        if ((idNorm && String(r.empId || "").trim().toLowerCase() === idNorm) ||
+            (nameNorm && String(r.empName || "").trim().toLowerCase() === nameNorm)) {
+          position = String(r.position || r.designation || "").trim();
+          empStatus = String(r.empStatus || "").trim();
+          break;
+        }
+      }
+    }
+    if (typeof readPdsProfileForEmployee_ === "function" && empId) {
+      var pds = readPdsProfileForEmployee_(ss, empId) || {};
+      if (!empStatus && pds.employmentStatus) empStatus = String(pds.employmentStatus).trim();
+      if (!firstDayRaw && pds.originalAppointment) firstDayRaw = String(pds.originalAppointment).trim();
+    }
+  } catch (e) {
+    Logger.log("getFirstDayOfServiceDefaults warning: " + e.message);
+  }
+
+  var settings = (typeof getPortalSettings_ === "function") ? getPortalSettings_() : {};
+  var rawHead = String(settings.schoolHeadName || "NERWIN R. IBARRIENTOS, PhD").trim();
+  if (/^NERWIN R\. IBARRIENTOS$/i.test(rawHead)) rawHead = "NERWIN R. IBARRIENTOS, PhD";
+  var rawTitle = String(settings.schoolHeadTitle || "Secondary School Principal II").trim();
+  if (/^Principal II \/ School Head$/i.test(rawTitle)) rawTitle = "Secondary School Principal II";
+
+  return {
+    ok: true,
+    fullName: formatFormalCertName_(empName),
+    position: position,
+    empStatus: empStatus || "Permanent",
+    firstDayIso: normalizeDateToIso_(firstDayRaw, tz),
+    firstDayText: firstDayRaw,
+    issueDateIso: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd"),
+    signatoryName: rawHead,
+    signatoryTitle: rawTitle
+  };
+}
+
+function generateFirstDayOfServicePdfAdmin(payload) {
+  if (typeof verifyAdminSession_ === "function") verifyAdminSession_(payload);
+  if (!payload) throw new Error("Missing certificate payload.");
+
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var trackingNo = String(payload.trackingNo || "").trim();
+  var targetRowNum = parseInt(payload.rowNum, 10) || 0;
+  var empId = String(payload.empId || "").trim();
+  var fullName = String(payload.fullName || formatFormalCertName_(payload.empName || "")).trim().toUpperCase();
+  var positionTitle = String(payload.position || "").trim();
+  var empStatus = String(payload.empStatus || "Permanent").trim();
+  var firstDayDisplay = formatCertLongDate_(payload.firstDayOfService, tz);
+  var issueIso = String(payload.issueDate || Utilities.formatDate(new Date(), tz, "yyyy-MM-dd")).trim();
+  var signatoryName = String(payload.signatoryName || "NERWIN R. IBARRIENTOS, PhD").trim();
+  var signatoryTitle = String(payload.signatoryTitle || "Secondary School Principal II").trim();
+
+  if (!fullName) throw new Error("Employee name is required.");
+  if (!positionTitle) throw new Error("Position Title is required.");
+  if (!empStatus) throw new Error("Employment Status is required.");
+  if (!firstDayDisplay) throw new Error("First Day of Service date is required.");
+
+  var issueParts = issueIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  var issueDateObj = issueParts
+    ? new Date(Number(issueParts[1]), Number(issueParts[2]) - 1, Number(issueParts[3]))
+    : new Date();
+  var dayOrdinal = getOrdinalDaySuffix_(Utilities.formatDate(issueDateObj, tz, "d"));
+  var monthYearStr = Utilities.formatDate(issueDateObj, tz, "MMMM, yyyy");
+
+  var logoUri = loadCertLogoDataUri_();
+  var logoHtml = logoUri
+    ? '<img src="' + logoUri + '" style="width:74px;height:74px;object-fit:contain;display:block;margin:0 auto 6px;" alt="DepEd Logo" />'
+    : '';
+
+  var html =
+    '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>' +
+      '@page { size: A4 portrait; margin: 0.7in 0.85in 0.75in 0.85in; }' +
+      'body { font-family: "Times New Roman", Georgia, serif; color: #111111; font-size: 12pt; line-height: 1.6; margin: 0; padding: 0; }' +
+      '.header { text-align: center; line-height: 1.25; margin-bottom: 14px; }' +
+      '.header .rep { font-size: 10.5pt; font-style: italic; }' +
+      '.header .dept { font-size: 13pt; font-weight: bold; }' +
+      '.header .reg { font-size: 10pt; font-weight: bold; letter-spacing: 0.3px; margin-top: 2px; }' +
+      '.header .div { font-size: 9.5pt; font-weight: bold; }' +
+      '.header .sch { font-size: 11pt; font-weight: bold; margin-top: 2px; }' +
+      '.header .addr { font-size: 9pt; margin-top: 1px; }' +
+      '.rule-top { border: none; border-top: 2px solid #111111; margin: 10px 0 2px; }' +
+      '.rule-sub { border: none; border-top: 0.75px solid #111111; margin: 0 0 38px; }' +
+      '.title { text-align: center; font-size: 18pt; font-weight: bold; letter-spacing: 0.4px; margin: 0 0 38px; }' +
+      '.salutation { font-size: 12pt; margin: 0 0 22px; }' +
+      '.body-p { font-size: 12pt; text-align: justify; text-indent: 0.5in; margin: 0 0 18px; line-height: 1.75; }' +
+      '.sig-wrap { margin-top: 86px; text-align: center; }' +
+      '.sig-name { font-size: 12pt; font-weight: bold; letter-spacing: 0.3px; text-decoration: underline; }' +
+      '.sig-title { font-size: 11pt; margin-top: 2px; }' +
+      '.tracking { margin-top: 96px; font-size: 9.5pt; color: #333333; font-family: Arial, sans-serif; }' +
+    '</style></head><body>' +
+      '<div class="header">' +
+        logoHtml +
+        '<div class="rep">Republika ng Pilipinas</div>' +
+        '<div class="dept">Kagawaran ng Edukasyon</div>' +
+        '<div class="reg">REHIYON V-BICOL</div>' +
+        '<div class="div">TANGGAPAN NG MGA PAARALANG PANSANGAY NG CAMARINES SUR</div>' +
+        '<div class="sch">MATAAS NA PAMBANSANG PAARALAN NG TINAWAGAN</div>' +
+        '<div class="addr">PUROK 5, TINAWAGAN, TIGAON, CAMARINES SUR</div>' +
+      '</div>' +
+      '<hr class="rule-top"><hr class="rule-sub">' +
+      '<div class="title">Certificate of First Day of Service</div>' +
+      '<p class="salutation">To whom it may concern:</p>' +
+      '<p class="body-p">This is to certify that <strong>' + escapeCertHtml_(fullName) + '</strong>, appointed as <strong>' + escapeCertHtml_(positionTitle) + '</strong> under <strong>' + escapeCertHtml_(empStatus) + '</strong> status at Tinawagan National High School, Schools Division of Camarines Sur, has officially reported for duty and rendered his/her first day of service on <strong>' + escapeCertHtml_(firstDayDisplay) + '</strong>.</p>' +
+      '<p class="body-p">This certification is issued to attest to the actual assumption of duty of the above-named personnel and to serve as supporting documentation for the processing of appointment, salary, and other pertinent personnel records.</p>' +
+      '<p class="body-p">Issued this <strong>' + escapeCertHtml_(dayOrdinal) + '</strong> day of <strong>' + escapeCertHtml_(monthYearStr) + '</strong> at Tinawagan National High School, Camarines Sur, Philippines.</p>' +
+      '<div class="sig-wrap">' +
+        '<div class="sig-name">' + escapeCertHtml_(signatoryName) + '</div>' +
+        '<div class="sig-title">' + escapeCertHtml_(signatoryTitle) + '</div>' +
+      '</div>' +
+      '<div class="tracking">' + escapeCertHtml_(trackingNo) + '</div>' +
+    '</body></html>';
+
+  var safeName = (trackingNo ? trackingNo + "_" : "") + "First_Day_of_Service_" + fullName.replace(/[^A-Za-z0-9]+/g, "_") + ".pdf";
+  var pdfBlob = HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName(safeName);
+  var targetFolder = resolveEmployeeCertFolderAdmin_(empId, payload.empName || fullName);
+  var pdfFile = targetFolder.createFile(pdfBlob);
+  try {
+    if (pdfFile.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) {
+      pdfFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    }
+  } catch (se) {}
+
+  var viewUrl = "https://drive.google.com/file/d/" + pdfFile.getId() + "/view";
+  var previewUrl = "https://drive.google.com/file/d/" + pdfFile.getId() + "/preview";
+
+  // Persist PDF URL in HR_Requests Remarks (col H) & advance Status to Ready for Release
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(HR_REQ_TAB_NAME_);
+  if (sh && sh.getLastRow() >= 2) {
+    var lastRow = sh.getLastRow();
+    var vals = sh.getRange(2, 1, lastRow - 1, Math.max(10, sh.getLastColumn())).getValues();
+    var foundRow = -1;
+    var isSyntheticTrk = !trackingNo || /^HR-ROW-\d+$/i.test(trackingNo);
+    if (!isSyntheticTrk) {
+      for (var i = 0; i < vals.length; i++) {
+        if (String(vals[i][1] || "").trim().toLowerCase() === trackingNo.toLowerCase()) {
+          foundRow = i + 2;
+          break;
+        }
+      }
+    }
+    if (foundRow === -1 && isSyntheticTrk && targetRowNum >= 2 && targetRowNum <= lastRow) {
+      foundRow = targetRowNum;
+    }
+    if (foundRow !== -1) {
+      if (sh.getLastColumn() < 10 || !String(sh.getRange(1, 10).getValue() || "").trim()) {
+        sh.getRange(1, 9, 1, 2).setValues([["Supporting_Docs", "First_Day_Date"]]).setFontWeight("bold");
+      }
+      sh.getRange(foundRow, 7).setValue("Ready for Release");
+      sh.getRange(foundRow, 8).setValue(viewUrl);
+      sh.getRange(foundRow, 10).setValue(String(payload.firstDayOfService || "").trim());
+    }
+  }
+
+  if (typeof clearChunkedCache_ === "function") {
+    clearChunkedCache_(HR_REQ_CACHE_KEY_);
+  }
+  bumpAdminPortalSyncStamp_(ss, "HR_REQ");
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("HR_CERT_GENERATED", trackingNo + " — First Day of Service PDF generated for " + fullName);
+  }
+
+  return {
+    ok: true,
+    pdfUrl: viewUrl,
+    previewUrl: previewUrl,
+    fileName: safeName,
+    message: "Certificate PDF generated for " + fullName + " and marked Ready for Release."
+  };
+}

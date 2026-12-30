@@ -2,15 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateCalendarDaysInclusive,
+  calculateTimeDurationLabel,
   calculateWorkingDaysInclusive,
   compute201Completeness,
   computeProfileCompleteness,
   daysUntilDate,
+  findOverlappingActiveFilings,
   formatControlNumber,
+  formatShortDateRange,
+  formatShortMonthDate,
+  formatTimeRange12h,
   listWeekdaysInRange,
   sanitizeUploadFileName,
   validate201FileDataUrl,
+  validateMemoFileDataUrl,
 } from './hrRules';
+import { validateLeaveFilingRules } from './cscLeaveRules';
 
 test('calculateWorkingDaysInclusive excludes weekends and holidays', () => {
   // Dec 2026: 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun, 7=Mon
@@ -70,15 +77,195 @@ test('daysUntilDate calculates day delta reliably', () => {
 test('formatControlNumber pads sequences cleanly', () => {
   assert.equal(formatControlNumber('LA', 2026, 7), 'LA-2026-0007');
   assert.equal(formatControlNumber('AT', 2026, 123), 'AT-2026-0123');
+  assert.equal(formatControlNumber('HR', 2026, 12), 'HR-2026-0012');
+  assert.equal(formatControlNumber('PU', 2026, 3), 'PU-2026-0003');
+});
+
+test('formatShortMonthDate and formatTimeRange12h match DepEd form date style', () => {
+  assert.equal(formatShortMonthDate('2026-12-04'), 'Dec. 4, 2026');
+  assert.equal(formatShortMonthDate('2026-05-04'), 'May 4, 2026');
+  assert.equal(formatShortDateRange('2026-12-04', '2026-12-04'), 'Dec. 4, 2026');
+  assert.equal(formatShortDateRange('2026-12-04', '2026-12-06'), 'Dec. 4, 2026 – Dec. 6, 2026');
+  assert.equal(calculateTimeDurationLabel('08:30', '11:00'), '2 hrs 30 mins');
+  assert.equal(calculateTimeDurationLabel('14:00', '13:00'), '');
+  assert.equal(formatTimeRange12h('08:30', '13:15'), '08:30 AM - 01:15 PM');
 });
 
 test('sanitizeUploadFileName removes path traversal and unsafe characters', () => {
   assert.equal(sanitizeUploadFileName('../../secret/file:name?.pdf'), 'file_name_.pdf');
 });
 
-test('validate201FileDataUrl accepts safe PDFs and blocks SVG/HTML', () => {
+test('validate201FileDataUrl and validateMemoFileDataUrl enforce safe formats', () => {
   assert.equal(validate201FileDataUrl('').ok, true);
   assert.equal(validate201FileDataUrl('data:application/pdf;base64,JVBERi0xLjQK').ok, true);
   assert.equal(validate201FileDataUrl('data:image/svg+xml;base64,PHN2Zz4=').ok, false);
   assert.equal(validate201FileDataUrl('javascript:alert(1)').ok, false);
+  assert.equal(validateMemoFileDataUrl('data:image/png;base64,iVBORw0KGgo=').ok, true);
+  assert.equal(validateMemoFileDataUrl('data:text/html;base64,PGh0bWw+').ok, false);
 });
+
+test('validateLeaveFilingRules enforces non-backdating, Wellness caps, SPL cap, teaching rules, and VL LWOP warning', () => {
+  // Non-backdating
+  assert.equal(
+    validateLeaveFilingRules({
+      leaveTypeId: 'sl_paid',
+      startDate: '2026-12-01',
+      endDate: '2026-12-01',
+      workingDays: 1,
+      todayIso: '2026-12-10',
+    }).ok,
+    false
+  );
+
+  // Wellness Leave max 3 consecutive days
+  assert.equal(
+    validateLeaveFilingRules({
+      leaveTypeId: 'wellness',
+      startDate: '2026-12-14',
+      endDate: '2026-12-17',
+      workingDays: 4,
+      todayIso: '2026-12-10',
+    }).ok,
+    false
+  );
+
+  // Wellness Leave 5-day yearly cap
+  assert.equal(
+    validateLeaveFilingRules({
+      leaveTypeId: 'wellness',
+      startDate: '2026-12-14',
+      endDate: '2026-12-16',
+      workingDays: 3,
+      todayIso: '2026-12-10',
+      existingLeaves: [
+        { leaveTypeId: 'wellness', startDate: '2026-06-01', workingDays: 3, status: 'Approved' },
+      ],
+    }).ok,
+    false
+  );
+
+  // SPL 3-day yearly cap & non-teaching restriction
+  assert.equal(
+    validateLeaveFilingRules({
+      leaveTypeId: 'spl',
+      startDate: '2026-12-14',
+      endDate: '2026-12-15',
+      workingDays: 2,
+      todayIso: '2026-12-10',
+      employee: { department: 'JHS', positionTitle: 'Teacher I', personnelCategory: 'teaching' },
+    }).ok,
+    false
+  );
+
+  // VL insufficient credits returns ok=true with LWOP warning
+  const vlWarn = validateLeaveFilingRules({
+    leaveTypeId: 'vl_paid',
+    startDate: '2026-12-14',
+    endDate: '2026-12-18',
+    workingDays: 5,
+    todayIso: '2026-12-10',
+    employee: { department: 'NTP', positionTitle: 'ADAS II', personnelCategory: 'non_teaching' },
+    availableCredits: { vlRemaining: 2 },
+  });
+  assert.equal(vlWarn.ok, true);
+  assert.equal(vlWarn.paidDays, 2);
+  assert.equal(vlWarn.lwopDays, 3);
+  assert.ok(vlWarn.warning && vlWarn.warning.includes('LWOP'));
+});
+
+test('findOverlappingActiveFilings detects overlapping active leaves, travels, and locators only', () => {
+  const conflicts = findOverlappingActiveFilings({
+    employeeKey: 'emp-1',
+    startDate: '2026-12-15',
+    endDate: '2026-12-16',
+    leaves: [
+      {
+        id: 1,
+        controlNo: 'LA-2026-0001',
+        employeeKey: 'emp-1',
+        employeeName: 'A',
+        empNo: '1',
+        department: 'JHS',
+        positionTitle: 'T1',
+        monthlySalary: 0,
+        leaveTypeId: 'wellness',
+        leaveTypeLabel: 'Wellness Leave',
+        withPay: true,
+        dateFiled: '2026-12-10',
+        startDate: '2026-12-15',
+        endDate: '2026-12-15',
+        workingDays: 1,
+        commutation: 'Not Requested',
+        locationDetail: '',
+        reason: '',
+        creditBalanceAtFiling: 5,
+        status: 'Approved',
+        approverName: '',
+        approverRemarks: '',
+        decidedAt: '',
+        postedToDtr: false,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 2,
+        controlNo: 'LA-2026-0002',
+        employeeKey: 'emp-1',
+        employeeName: 'A',
+        empNo: '1',
+        department: 'JHS',
+        positionTitle: 'T1',
+        monthlySalary: 0,
+        leaveTypeId: 'wellness',
+        leaveTypeLabel: 'Wellness Leave',
+        withPay: true,
+        dateFiled: '2026-12-10',
+        startDate: '2026-12-15',
+        endDate: '2026-12-16',
+        workingDays: 2,
+        commutation: 'Not Requested',
+        locationDetail: '',
+        reason: '',
+        creditBalanceAtFiling: 5,
+        status: 'Cancelled',
+        approverName: '',
+        approverRemarks: '',
+        decidedAt: '',
+        postedToDtr: false,
+        createdAt: '',
+        updatedAt: '',
+      },
+    ],
+    locators: [
+      {
+        id: 9,
+        controlNo: 'LS-2026-0009',
+        employeeKey: 'emp-1',
+        employeeName: 'A',
+        empNo: '1',
+        department: 'JHS',
+        positionTitle: 'T1',
+        permanentStation: '',
+        dateFiled: '2026-12-10',
+        locatorDate: '2026-12-16',
+        timeRange: '08:00 AM - 12:00 PM',
+        locatorType: 'On Official Business',
+        destination: 'Division Office',
+        purpose: 'Submit report',
+        status: 'Pending',
+        approverName: '',
+        approverRemarks: '',
+        decidedAt: '',
+        postedToDtr: false,
+        createdAt: '',
+        updatedAt: '',
+      },
+    ],
+  });
+  assert.equal(conflicts.length, 2);
+  assert.deepEqual(
+    conflicts.map((c) => c.controlNo),
+    ['LA-2026-0001', 'LS-2026-0009']
+  );
+});
+

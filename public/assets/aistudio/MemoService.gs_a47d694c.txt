@@ -1,0 +1,294 @@
+/**
+ * MemoService.gs — Scans the School Memos Drive folder & series subfolders
+ * Uses chunked CacheService (V2), never caches empty/failed scans, supports
+ * Drive shortcuts & optional Shared Drive fallback, and reports real errors.
+ */
+var MEMO_CACHE_PREFIX_ = "TNHS_SCHOOL_MEMOS_V2_";
+var MEMO_CACHE_TTL_SEC_ = 900; // 15 minutes
+var MEMO_CACHE_CHUNK_SIZE_ = 90000;
+
+function writeMemoChunkedCache_(baseKey, memos, ttlSec) {
+  if (!Array.isArray(memos) || !memos.length) return false;
+  try {
+    var cache = CacheService.getScriptCache();
+    var json = JSON.stringify(memos);
+    var numChunks = Math.ceil(json.length / MEMO_CACHE_CHUNK_SIZE_);
+    if (numChunks > 20) return false;
+    var entries = {};
+    entries[baseKey + "_META"] = JSON.stringify({ chunks: numChunks, count: memos.length });
+    for (var i = 0; i < numChunks; i++) {
+      entries[baseKey + "_" + i] = json.substring(i * MEMO_CACHE_CHUNK_SIZE_, (i + 1) * MEMO_CACHE_CHUNK_SIZE_);
+    }
+    cache.putAll(entries, ttlSec || MEMO_CACHE_TTL_SEC_);
+    return true;
+  } catch (e) {
+    Logger.log("Memo chunked cache write warning: " + e);
+    return false;
+  }
+}
+
+function readMemoChunkedCache_(baseKey) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var metaRaw = cache.get(baseKey + "_META");
+    if (metaRaw) {
+      var meta = JSON.parse(metaRaw);
+      if (meta && meta.chunks > 0) {
+        var keys = [];
+        for (var i = 0; i < meta.chunks; i++) keys.push(baseKey + "_" + i);
+        var parts = cache.getAll(keys);
+        var full = "";
+        for (var j = 0; j < keys.length; j++) {
+          if (!parts[keys[j]]) return null;
+          full += parts[keys[j]];
+        }
+        var parsed = JSON.parse(full);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    }
+  } catch (e) {
+    Logger.log("Memo chunked cache read warning: " + e);
+  }
+  return null;
+}
+
+function clearMemoChunkedCache_(folderId) {
+  if (!folderId) return;
+  try {
+    var cache = CacheService.getScriptCache();
+    var baseKey = MEMO_CACHE_PREFIX_ + folderId;
+    var keys = [baseKey + "_META", "TNHS_SCHOOL_MEMOS_V1_" + folderId];
+    for (var i = 0; i < 20; i++) keys.push(baseKey + "_" + i);
+    cache.removeAll(keys);
+  } catch (e) {}
+}
+
+function formatMemoItem_(id, rawName, modDate, seriesLabel, tz) {
+  var fid = String(id || "").trim();
+  if (!fid) return null;
+  var name = String(rawName || "Memorandum").trim();
+  var title = name.replace(/\.(pdf|docx?|xlsx?|pptx?|png|jpe?g)$/i, "").trim() || name;
+  var ts = modDate instanceof Date ? modDate.getTime() : (typeof modDate === "string" ? (new Date(modDate).getTime() || 0) : 0);
+  var formattedDate = ts ? Utilities.formatDate(new Date(ts), tz, "MMM dd, yyyy") : "";
+  return {
+    id: fid,
+    title: title,
+    fileName: name,
+    series: seriesLabel || "Unnumbered / General",
+    updated: formattedDate,
+    dateLabel: formattedDate,
+    sortTs: ts,
+    previewUrl: "https://drive.google.com/file/d/" + fid + "/preview",
+    viewUrl: "https://drive.google.com/file/d/" + fid + "/view",
+    downloadUrl: "https://drive.google.com/uc?export=download&id=" + fid
+  };
+}
+
+function scanMemosWithDriveApiV3_(folderId, tz) {
+  if (typeof Drive === "undefined" || !Drive.Files || !Drive.Files.list) return null;
+  var memos = [];
+  var seenFiles = {};
+  var seenFolders = {};
+
+  function walk(fid, seriesLabel, depth) {
+    if (!fid || seenFolders[fid]) return;
+    seenFolders[fid] = true;
+    var pageToken = null;
+    do {
+      var res = Drive.Files.list({
+        q: "'" + fid + "' in parents and trashed = false",
+        fields: "nextPageToken, files(id, name, mimeType, modifiedTime, shortcutDetails)",
+        pageSize: 100,
+        pageToken: pageToken || undefined,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true
+      });
+      var files = (res && res.files) || [];
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i];
+        var mime = String(f.mimeType || "").toLowerCase();
+        if (mime === "application/vnd.google-apps.folder") {
+          if (depth < 3) walk(f.id, f.name || seriesLabel, depth + 1);
+          continue;
+        }
+        var targetId = f.id;
+        if (mime === "application/vnd.google-apps.shortcut" && f.shortcutDetails) {
+          var targetMime = String(f.shortcutDetails.targetMimeType || "").toLowerCase();
+          targetId = f.shortcutDetails.targetId || "";
+          if (targetMime === "application/vnd.google-apps.folder") {
+            if (depth < 3 && targetId) walk(targetId, f.name || seriesLabel, depth + 1);
+            continue;
+          }
+        }
+        if (!targetId || seenFiles[targetId]) continue;
+        seenFiles[targetId] = true;
+        var item = formatMemoItem_(targetId, f.name, f.modifiedTime, seriesLabel, tz);
+        if (item) memos.push(item);
+      }
+      pageToken = res && res.nextPageToken ? res.nextPageToken : null;
+    } while (pageToken);
+  }
+
+  walk(folderId, "Unnumbered / General", 0);
+  return memos;
+}
+
+function scanSchoolMemosResult_(forceRefresh) {
+  var folderId = String((typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.SCHOOL_MEMOS_FOLDER_ID) || "").trim();
+  var folderUrl = folderId ? ("https://drive.google.com/drive/folders/" + folderId) : "";
+  if (!folderId) {
+    return {
+      ok: false,
+      memos: [],
+      folderUrl: "",
+      error: "SCHOOL_MEMOS_FOLDER_ID is empty in Config.gs."
+    };
+  }
+
+  var cacheBaseKey = MEMO_CACHE_PREFIX_ + folderId;
+  if (!forceRefresh) {
+    var cached = readMemoChunkedCache_(cacheBaseKey);
+    if (cached && cached.length > 0) {
+      return { ok: true, memos: cached, folderUrl: folderUrl, fromCache: true };
+    }
+  } else {
+    clearMemoChunkedCache_(folderId);
+  }
+
+  var memos = [];
+  var seenFiles = {};
+  var seenFolders = {};
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var driveAppErr = null;
+
+  function collectFolderFiles_(folder, seriesLabel, depth) {
+    var curFolderId = "";
+    try { curFolderId = folder.getId(); } catch (e) {}
+    if (curFolderId && seenFolders[curFolderId]) return;
+    if (curFolderId) seenFolders[curFolderId] = true;
+
+    var files = folder.getFiles();
+    while (files.hasNext()) {
+      var f = files.next();
+      try {
+        if (f.isTrashed()) continue;
+        var mime = String(f.getMimeType() || "").toLowerCase();
+        if (mime === "application/vnd.google-apps.folder") continue;
+
+        var targetId = f.getId();
+        var rawName = String(f.getName() || "").trim();
+        var modDate = f.getLastUpdated();
+
+        if (mime === "application/vnd.google-apps.shortcut") {
+          var sTargetId = "";
+          var sTargetMime = "";
+          try {
+            sTargetId = f.getTargetId ? String(f.getTargetId() || "") : "";
+            sTargetMime = f.getTargetMimeType ? String(f.getTargetMimeType() || "").toLowerCase() : "";
+          } catch (se) {
+            continue;
+          }
+          if (!sTargetId) continue;
+          if (sTargetMime === "application/vnd.google-apps.folder") {
+            if (depth < 3) {
+              try {
+                collectFolderFiles_(DriveApp.getFolderById(sTargetId), rawName || seriesLabel, depth + 1);
+              } catch (sfe) {}
+            }
+            continue;
+          }
+          targetId = sTargetId;
+        }
+
+        if (!targetId || seenFiles[targetId]) continue;
+        seenFiles[targetId] = true;
+
+        var item = formatMemoItem_(targetId, rawName, modDate, seriesLabel, tz);
+        if (item) memos.push(item);
+      } catch (fileErr) {
+        Logger.log("Skipping inaccessible memo file: " + fileErr);
+      }
+    }
+
+    if (depth < 3) {
+      var subFolders = folder.getFolders();
+      while (subFolders.hasNext()) {
+        var sf = subFolders.next();
+        try {
+          if (sf.isTrashed()) continue;
+          collectFolderFiles_(sf, sf.getName() || seriesLabel, depth + 1);
+        } catch (subErr) {
+          Logger.log("Skipping inaccessible memo subfolder: " + subErr);
+        }
+      }
+    }
+  }
+
+  try {
+    collectFolderFiles_(DriveApp.getFolderById(folderId), "Unnumbered / General", 0);
+  } catch (e) {
+    driveAppErr = e;
+    Logger.log("School Memos DriveApp scan error: " + e);
+  }
+
+  // Fallback for Shared Drives or DriveApp quirks when Advanced Drive API v3 is enabled
+  if (driveAppErr || memos.length === 0) {
+    try {
+      var v3Memos = scanMemosWithDriveApiV3_(folderId, tz);
+      if (Array.isArray(v3Memos) && (v3Memos.length > 0 || driveAppErr)) {
+        memos = v3Memos;
+        driveAppErr = null;
+      }
+    } catch (v3Err) {
+      Logger.log("School Memos Drive API v3 fallback error: " + v3Err);
+    }
+  }
+
+  if (driveAppErr) {
+    return {
+      ok: false,
+      memos: [],
+      folderUrl: folderUrl,
+      error: "Unable to read School Memos Drive folder (" + folderId + "): " +
+        (driveAppErr && driveAppErr.message ? driveAppErr.message : String(driveAppErr))
+    };
+  }
+
+  memos.sort(function(a, b) { return (b.sortTs || 0) - (a.sortTs || 0); });
+
+  // Never cache an empty array so a transient empty scan cannot poison the cache for 15 minutes
+  if (memos.length > 0) {
+    writeMemoChunkedCache_(cacheBaseKey, memos, MEMO_CACHE_TTL_SEC_);
+  }
+
+  return {
+    ok: true,
+    memos: memos,
+    folderUrl: folderUrl,
+    fromCache: false
+  };
+}
+
+function getSchoolMemosFromDrive_(forceRefresh) {
+  var res = scanSchoolMemosResult_(forceRefresh);
+  return res.memos || [];
+}
+
+function refreshSchoolMemosCache() {
+  try {
+    var res = scanSchoolMemosResult_(true);
+    return {
+      ok: !!res.ok,
+      memos: res.memos || [],
+      folderUrl: res.folderUrl || "",
+      error: res.error || ""
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      memos: [],
+      folderUrl: "",
+      error: "Memo sync error: " + (err && err.message ? err.message : String(err))
+    };
+  }
+}

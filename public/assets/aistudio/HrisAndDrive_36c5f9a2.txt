@@ -1,0 +1,2709 @@
+/**
+ * ============================================================================
+ * HRIS MODULES (PDS, 201 FILES, SERVICE RECORD, L&D) & DRIVE FOLDER ENGINE
+ * ============================================================================
+ */
+
+var EMPLOYEE_201_ROOT_FOLDER_ID = "1pYz5QYtkEE80wz953Usrdr0dI3-jsuBo";
+var CS_FORM6_TEMPLATE_DOC_ID = "1yNx-bAqHctycN_gDg95aZVIwwHrpvzBOlO7D5vamSxo";
+var IPCRF_CACHE_TTL_SEC = 600; // 10 minutes
+var IPCRF_MAP_CACHE_KEY = "HRIS_IPCRF_MAP_V7";
+var IPCRF_DRIVE_INDEX_CACHE_KEY = "HRIS_IPCRF_DRIVE_IDX_V7";
+var TRAVEL_AUTHORITY_TEMPLATE_DOC_ID = "1GOpk_sPI1ijhd2BfcG3KUGOm1M8LVbAAC35yYIcXF5k";
+var LOCATOR_SLIP_TEMPLATE_DOC_ID = "1lMWVI7dufAgon1T8zwp8w0BH5wFofM-q7Rylce0rp9o";
+
+function ensureSheetGridCapacity_(sheet, minRow, minCol) {
+  if (!sheet) return;
+  var reqCols = minCol || 1;
+  var curCols = sheet.getMaxColumns();
+  if (curCols < reqCols) {
+    sheet.insertColumnsAfter(curCols, reqCols - curCols);
+  }
+
+  var reqRows = minRow || 1;
+  var curRows = sheet.getMaxRows();
+  if (reqRows > curRows) {
+    sheet.insertRowsAfter(curRows, reqRows - curRows);
+  }
+}
+
+function ensureHrisMasterSheets_(ss) {
+  var defs = [
+    {
+      name: "HRIS_PDS_Profiles",
+      headers: [
+        "Employee ID", "Employee Name", "Date of Birth", "Place of Birth", "Sex",
+        "Civil Status", "Citizenship", "Mobile No.", "TIN", "GSIS BP No.",
+        "PhilHealth No.", "Pag-IBIG MID", "Plantilla Item No.", "Date of Original Appointment",
+        "Employment Status", "Civil Service Eligibility", "Highest Educational Attainment", "Residential Address"
+      ]
+    },
+    {
+      name: "HRIS_201_Files",
+      headers: ["Employee ID", "Employee Name", "Category", "Document Title", "Date Issued", "Drive Link", "Remarks"]
+    },
+    {
+      name: "HRIS_Service_Records",
+      headers: ["Employee ID", "Employee Name", "Inclusive Dates", "Designation", "Status", "Salary", "Station", "Branch", "Remarks"]
+    },
+    {
+      name: "HRIS_Trainings",
+      headers: ["Employee ID", "Employee Name", "Training Title", "Inclusive Dates", "Hours", "Type of L&D", "Sponsor", "Certificate URL"]
+    },
+    {
+      name: "HRIS_Employee_Records",
+      headers: ["Employee ID", "Employee Name", "Record Type", "Effective Date", "Reference No.", "Details", "Status"]
+    }
+  ];
+
+  for (var i = 0; i < defs.length; i++) {
+    var sh = ss.getSheetByName(defs[i].name);
+    var colCount = defs[i].headers.length;
+    if (!sh) {
+      sh = ss.insertSheet(defs[i].name);
+      ensureSheetGridCapacity_(sh, 2, colCount);
+      sh.appendRow(defs[i].headers);
+    } else {
+      ensureSheetGridCapacity_(sh, 2, colCount);
+      if (sh.getLastRow() === 0) {
+        sh.appendRow(defs[i].headers);
+      }
+    }
+  }
+}
+
+function readPdsProfileForEmployee_(ss, empId) {
+  var sh = ss.getSheetByName("HRIS_PDS_Profiles");
+  if (!sh) return {};
+  var lastRow = Math.min(sh.getLastRow(), sh.getMaxRows());
+  var lastCol = Math.min(sh.getLastColumn(), sh.getMaxColumns());
+  if (lastRow < 2 || lastCol < 1) return {};
+
+  var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][0] || "").trim().toLowerCase() === String(empId).trim().toLowerCase()) {
+      var row = vals[r];
+      return {
+        dob: formatCellDisplay_(row[2], tz),
+        pob: formatCellDisplay_(row[3], tz),
+        sex: formatCellDisplay_(row[4], tz),
+        civilStatus: formatCellDisplay_(row[5], tz),
+        citizenship: formatCellDisplay_(row[6], tz),
+        mobile: formatCellDisplay_(row[7], tz),
+        tin: formatCellDisplay_(row[8], tz),
+        gsis: formatCellDisplay_(row[9], tz),
+        philhealth: formatCellDisplay_(row[10], tz),
+        pagibig: formatCellDisplay_(row[11], tz),
+        plantillaItem: formatCellDisplay_(row[12], tz),
+        originalAppointment: formatCellDisplay_(row[13], tz),
+        employmentStatus: formatCellDisplay_(row[14], tz),
+        eligibility: formatCellDisplay_(row[15], tz),
+        education: formatCellDisplay_(row[16], tz),
+        address: formatCellDisplay_(row[17], tz)
+      };
+    }
+  }
+  return {};
+}
+
+function readHrisModuleRows_(ss, sheetName, empId, numCols) {
+  var sh = ss.getSheetByName(sheetName);
+  if (!sh) return [];
+  var lastRow = Math.min(sh.getLastRow(), sh.getMaxRows());
+  var lastCol = Math.min(sh.getLastColumn(), sh.getMaxColumns());
+  if (lastRow < 2 || lastCol < 1) return [];
+
+  var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var out = [];
+
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][0] || "").trim().toLowerCase() === String(empId).trim().toLowerCase()) {
+      var item = { sheetRow: r + 1 };
+      for (var c = 1; c <= numCols; c++) {
+        item["col" + c] = formatCellDisplay_(vals[r][c + 1], tz);
+      }
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function computeHrisDashboardCounters_(ss, rosterCount) {
+  var activeEmployees = rosterCount;
+  var onLeaveAbsent = 0;
+  var pendingAppointments = 0;
+
+  var recSh = ss.getSheetByName("HRIS_Employee_Records");
+  if (recSh) {
+    var lastRow = Math.min(recSh.getLastRow(), recSh.getMaxRows());
+    var lastCol = Math.min(recSh.getLastColumn(), recSh.getMaxColumns());
+    if (lastRow >= 2 && lastCol >= 1) {
+      var vals = recSh.getRange(1, 1, lastRow, lastCol).getValues();
+      for (var r = 1; r < vals.length; r++) {
+        var type = String(vals[r][2] || "").toLowerCase();
+        var status = String(vals[r][6] || "").toLowerCase();
+        if (status.indexOf("pending") !== -1) pendingAppointments++;
+        if (type.indexOf("leave") !== -1 && status.indexOf("active") !== -1) onLeaveAbsent++;
+      }
+    }
+  }
+
+  return {
+    activeEmployees: Math.max(0, activeEmployees - onLeaveAbsent),
+    onLeaveAbsent: onLeaveAbsent,
+    pendingAppointments: pendingAppointments
+  };
+}
+
+function saveEmployeePdsProfile(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  if (!empId) throw new Error("Employee ID is required.");
+
+  var ss = getSpreadsheet_();
+  ensureHrisMasterSheets_(ss);
+  var sh = ss.getSheetByName("HRIS_PDS_Profiles");
+  var lastRow = Math.min(sh.getLastRow(), sh.getMaxRows());
+  var lastCol = Math.min(sh.getLastColumn(), sh.getMaxColumns());
+  var vals = (lastRow >= 2 && lastCol >= 1) ? sh.getRange(1, 1, lastRow, lastCol).getValues() : [];
+
+  var rowData = [
+    empId,
+    String(payload.empName || "").trim(),
+    payload.dob || "",
+    payload.pob || "",
+    payload.sex || "",
+    payload.civilStatus || "",
+    payload.citizenship || "Filipino",
+    payload.mobile || "",
+    payload.tin || "",
+    payload.gsis || "",
+    payload.philhealth || "",
+    payload.pagibig || "",
+    payload.plantillaItem || "",
+    payload.originalAppointment || "",
+    payload.employmentStatus || "Permanent",
+    payload.eligibility || "",
+    payload.education || "",
+    payload.address || ""
+  ];
+
+  var targetRow = -1;
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][0] || "").trim().toLowerCase() === empId.toLowerCase()) {
+      targetRow = r + 1;
+      break;
+    }
+  }
+
+  ensureSheetGridCapacity_(sh, Math.max(2, targetRow > 0 ? targetRow : sh.getLastRow() + 1), rowData.length);
+
+  if (targetRow === -1) {
+    sh.appendRow(rowData);
+  } else {
+    sh.getRange(targetRow, 1, 1, rowData.length).setValues([rowData]);
+  }
+
+  invalidateDashboardCache_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, "PROFILE"); } catch (e) {}
+  }
+  return buildDashboardPayload_(empId, true);
+}
+
+function saveHrisModuleEntry(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  var empName = String(payload.empName || "").trim();
+  var modType = String(payload.moduleType || "").trim();
+
+  var ss = getSpreadsheet_();
+  ensureHrisMasterSheets_(ss);
+
+  var col4 = String(payload.col4 || "").trim();
+  if (modType === "file201" && payload.fileBase64 && payload.fileName) {
+    var folder = getOrCreateEmployee201Folder_(empId, empName);
+    var bytes = Utilities.base64Decode(payload.fileBase64);
+    var blob = Utilities.newBlob(bytes, payload.fileMime || "application/octet-stream", payload.fileName);
+    var created = folder.createFile(blob);
+    col4 = created.getUrl();
+  }
+
+  var ipcrfSheetName = (typeof HRIS_IPCRF_SHEET !== "undefined" && HRIS_IPCRF_SHEET) ? HRIS_IPCRF_SHEET : "HRIS_IPCRF";
+  var map = {
+    file201: { sheet: "HRIS_201_Files", cols: [payload.col1, payload.col2, payload.col3, col4, payload.col5] },
+    service_record: { sheet: "HRIS_Service_Records", cols: [payload.col1, payload.col2, payload.col3, payload.col4, payload.col5, payload.col6, payload.col7] },
+    training_ld: { sheet: "HRIS_Trainings", cols: [payload.col1, payload.col2, payload.col3, payload.col4, payload.col5, payload.col6] },
+    emp_record: { sheet: "HRIS_Employee_Records", cols: [payload.col1, payload.col2, payload.col3, payload.col4, payload.col5] },
+    ipcrf: { sheet: ipcrfSheetName, cols: [payload.col1, payload.col2, payload.col3, payload.col4, payload.col5, payload.col6] }
+  };
+
+  var spec = map[modType];
+  if (!spec) throw new Error("Unknown HRIS module type: " + modType);
+
+  var sh = ss.getSheetByName(spec.sheet);
+  if (!sh && modType === "ipcrf") {
+    sh = ss.insertSheet(ipcrfSheetName);
+    sh.appendRow(["Employee ID", "Employee Name", "School Year", "Numerical Rating", "Adjectival Rating", "Rater", "Document URL", "Remarks"]);
+  }
+  var fullRow = [empId, empName].concat(spec.cols);
+  ensureSheetGridCapacity_(sh, Math.max(2, sh.getLastRow() + 1), fullRow.length);
+  sh.appendRow(fullRow);
+
+  invalidateDashboardCache_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, modType === "ipcrf" ? "IPCRF" : "HRIS"); } catch (e) {}
+  }
+  return buildDashboardPayload_(empId, true);
+}
+
+function uploadEmployee201Document(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  var empName = String(payload.empName || "").trim();
+  var category = String(payload.category || "").trim();
+  var fileName = String(payload.fileName || "201_Document").trim();
+  var mimeType = String(payload.mimeType || "application/octet-stream").trim();
+  var base64Data = String(payload.base64Data || "").trim();
+
+  if (!empId || !category || !base64Data) {
+    throw new Error("Employee ID, 201 category, and file data are required.");
+  }
+
+  var ss = getSpreadsheet_();
+  ensureHrisMasterSheets_(ss);
+
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var dateIssued = String(payload.dateIssued || "").trim() || Utilities.formatDate(new Date(), tz, "MMM dd, yyyy");
+  var remarks = String(payload.remarks || "Uploaded").trim();
+
+  var cleanPrefix = category.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").substring(0, 45);
+  var storedFileName = cleanPrefix ? (cleanPrefix + "_" + fileName) : fileName;
+
+  var folder = getOrCreateEmployee201Folder_(empId, empName);
+  var bytes = Utilities.base64Decode(base64Data);
+  var blob = Utilities.newBlob(bytes, mimeType, storedFileName);
+  var created = folder.createFile(blob);
+
+  var sh = ss.getSheetByName("HRIS_201_Files");
+  var rowToAdd = [empId, empName, category, fileName, dateIssued, created.getUrl(), remarks];
+  ensureSheetGridCapacity_(sh, Math.max(2, sh.getLastRow() + 1), rowToAdd.length);
+  sh.appendRow(rowToAdd);
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("201 File Upload", empName + " (" + empId + ") — " + category + ": " + fileName);
+  }
+
+  invalidateDashboardCache_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, "HRIS"); } catch (e) {}
+  }
+  return buildDashboardPayload_(empId, true);
+}
+
+function deleteHrisModuleEntry(empId, modType, sheetRow) {
+  var sheetMap = {
+    file201: "HRIS_201_Files",
+    service_record: "HRIS_Service_Records",
+    training_ld: "HRIS_Trainings",
+    emp_record: "HRIS_Employee_Records",
+    ipcrf: (typeof HRIS_IPCRF_SHEET !== "undefined" && HRIS_IPCRF_SHEET) ? HRIS_IPCRF_SHEET : "HRIS_IPCRF"
+  };
+  var sheetName = sheetMap[modType];
+  if (!sheetName) throw new Error("Invalid module type.");
+
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(sheetName);
+  var rowNum = Number(sheetRow);
+  if (sh && rowNum >= 2 && rowNum <= sh.getMaxRows()) {
+    if (modType === "file201" && sh.getMaxColumns() >= 6) {
+      try {
+        var linkVal = String(sh.getRange(rowNum, 6).getValue() || "").trim();
+        var m = linkVal.match(/[-\w]{25,}/);
+        if (m) DriveApp.getFileById(m[0]).setTrashed(true);
+      } catch (e) {}
+    }
+    sh.deleteRow(rowNum);
+    if (modType === "ipcrf") {
+      try { CacheService.getScriptCache().remove(IPCRF_MAP_CACHE_KEY); } catch (ignore) {}
+    }
+  }
+
+  invalidateDashboardCache_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, modType === "ipcrf" ? "IPCRF" : "HRIS"); } catch (e) {}
+  }
+  return buildDashboardPayload_(empId, true);
+}
+
+function getOrCreate201RootFolder_() {
+  var id = (typeof EMPLOYEE_201_ROOT_FOLDER_ID !== "undefined" && EMPLOYEE_201_ROOT_FOLDER_ID)
+    ? String(EMPLOYEE_201_ROOT_FOLDER_ID).trim()
+    : "1pYz5QYtkEE80wz953Usrdr0dI3-jsuBo";
+  return DriveApp.getFolderById(id);
+}
+
+function getOrCreateEmployee201Folder_(empId, empName) {
+  var root201 = getOrCreate201RootFolder_();
+  var idClean = String(empId || "").trim().replace(/\.0$/, "");
+  var nameClean = String(empName || "EMPLOYEE").replace(/[\\/:*?"<>|]+/g, "_").trim();
+  var label = idClean ? (idClean + " - " + nameClean) : nameClean;
+
+  var exact = root201.getFoldersByName(label);
+  if (exact.hasNext()) return exact.next();
+
+  var subIt = root201.getFolders();
+  var idLower = idClean.toLowerCase();
+  var nameLower = nameClean.toLowerCase();
+  while (subIt.hasNext()) {
+    var f = subIt.next();
+    var fn = f.getName().trim().toLowerCase();
+    if (idLower && (fn.indexOf(idLower + " ") === 0 || fn.indexOf(idLower + "-") === 0 || fn === idLower)) {
+      return f;
+    }
+    if (nameLower && fn === nameLower) {
+      return f;
+    }
+  }
+
+  return root201.createFolder(label);
+}
+
+function getOrCreateRootFolder_() {
+  if (typeof ROOT_DRIVE_FOLDER_ID !== "undefined" && ROOT_DRIVE_FOLDER_ID) {
+    try {
+      return DriveApp.getFolderById(ROOT_DRIVE_FOLDER_ID);
+    } catch (e) {}
+  }
+  var folderName = "TNHS_HRIS_Employee_Folders";
+  var iter = DriveApp.getFoldersByName(folderName);
+  if (iter.hasNext()) return iter.next();
+  return DriveApp.createFolder(folderName);
+}
+
+function getOrCreateEmployeeFolder_(empId, empName) {
+  var root = getOrCreateRootFolder_();
+  var label = empId + " - " + empName;
+  var iter = root.getFoldersByName(label);
+  if (iter.hasNext()) return iter.next();
+  return root.createFolder(label);
+}
+
+function getOrCreateSubfolder_(empId, empName, category) {
+  if (String(category || "").trim() === "201_File") {
+    return getOrCreateEmployee201Folder_(empId, empName);
+  }
+  var empFolder = getOrCreateEmployeeFolder_(empId, empName);
+  var iter = empFolder.getFoldersByName(category);
+  if (iter.hasNext()) return iter.next();
+  return empFolder.createFolder(category);
+}
+
+function provisionEmployeeDriveFolders(payload) {
+  return provisionAllEmployeeLeaveFolders();
+}
+
+function provisionAllEmployeeLeaveFolders() {
+  var ss = getSpreadsheet_();
+  var roster = collectRosterSeeds_(ss);
+  var subcats = ["Service_Credits_Evidence", "Leave_Applications", "Certificates_LD"];
+
+  var root201 = getOrCreate201RootFolder_();
+  var existing201 = {};
+  var it201 = root201.getFolders();
+  while (it201.hasNext()) {
+    var f = it201.next();
+    existing201[f.getName().trim().toLowerCase()] = f;
+  }
+
+  var created201Count = 0;
+
+  for (var i = 0; i < roster.length; i++) {
+    var emp = roster[i];
+    var idClean = String(emp.empId || "").trim().replace(/\.0$/, "");
+    var nameClean = String(emp.empName || "EMPLOYEE").replace(/[\\/:*?"<>|]+/g, "_").trim();
+    var folderLabel = idClean ? (idClean + " - " + nameClean) : nameClean;
+    var keyLower = folderLabel.toLowerCase();
+
+    var has201 = Boolean(existing201[keyLower]);
+    if (!has201 && idClean) {
+      var idLow = idClean.toLowerCase();
+      has201 = Object.keys(existing201).some(function (k) {
+        return k.indexOf(idLow + " ") === 0 || k.indexOf(idLow + "-") === 0 || k === idLow;
+      });
+    }
+    if (!has201) {
+      var createdFolder = root201.createFolder(folderLabel);
+      existing201[keyLower] = createdFolder;
+      created201Count++;
+    }
+
+    var empFolder = getOrCreateEmployeeFolder_(emp.empId, emp.empName);
+    for (var s = 0; s < subcats.length; s++) {
+      var it = empFolder.getFoldersByName(subcats[s]);
+      if (!it.hasNext()) empFolder.createFolder(subcats[s]);
+    }
+  }
+
+  return {
+    ok: true,
+    created201: created201Count,
+    totalEmployees: roster.length,
+    message: "Verified 201 & Evidence folders for " + roster.length + " employees (" + created201Count + " new 201 folder(s) created)."
+  };
+}
+
+function getEmployeeCategoryFolderUrl(empId, empName, category) {
+  if (String(category || "").trim() === "201_File") {
+    return getOrCreateEmployee201Folder_(empId, empName).getUrl();
+  }
+  var folder = getOrCreateSubfolder_(empId, empName, category || "Service_Credits_Evidence");
+  return folder.getUrl();
+}
+
+function uploadEmployeeDocumentaryEvidence(empId, empName, fileName, mimeType, base64Data) {
+  if (!empId || !base64Data) {
+    throw new Error("Missing employee ID or file payload.");
+  }
+  var folder = getOrCreateSubfolder_(empId, empName, "Service_Credits_Evidence");
+  var bytes = Utilities.base64Decode(base64Data);
+  var blob = Utilities.newBlob(bytes, mimeType || "application/octet-stream", fileName || "Evidence_File");
+  var file = folder.createFile(blob);
+  return {
+    ok: true,
+    fileId: file.getId(),
+    url: file.getUrl()
+  };
+}
+
+/**
+ * ============================================================================
+ * IPCRF REPOSITORY ENGINE (SINGLE DEFINITION + FAST BATCH + DRIVE v2/v3 OCR)
+ * ============================================================================
+ */
+
+var IPCRF_SHEET_HEADERS_ = [
+  "Record ID", "Employee ID", "Employee Name", "School Year",
+  "Numerical Rating", "Adjectival Rating", "Rater Name",
+  "Date Approved", "PDF File ID", "PDF View URL", "Remarks", "Updated At"
+];
+
+function getOrCreateHrisIpcrfSheet_(ss) {
+  var workbook = ss || getSpreadsheet_();
+  var sheetName = (typeof HRIS_IPCRF_SHEET !== "undefined" && HRIS_IPCRF_SHEET) ? HRIS_IPCRF_SHEET : "HRIS_IPCRF";
+  var sheet = workbook.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = workbook.insertSheet(sheetName);
+    ensureSheetGridCapacity_(sheet, 2, IPCRF_SHEET_HEADERS_.length);
+    sheet.appendRow(IPCRF_SHEET_HEADERS_);
+  } else {
+    ensureSheetGridCapacity_(sheet, 2, IPCRF_SHEET_HEADERS_.length);
+    if (sheet.getLastRow() === 0) sheet.appendRow(IPCRF_SHEET_HEADERS_);
+  }
+  return sheet;
+}
+
+function resolveIpcrfRootFolderId_() {
+  if (typeof IPCRF_ROOT_FOLDER_ID !== "undefined" && IPCRF_ROOT_FOLDER_ID) {
+    return String(IPCRF_ROOT_FOLDER_ID).trim();
+  }
+  if (typeof CFG !== "undefined" && CFG && CFG.IPCRF_ROOT_FOLDER_ID) {
+    return String(CFG.IPCRF_ROOT_FOLDER_ID).trim();
+  }
+  return "178F9J_-RZp0_d4k9EOLMoJa7DBnKsPRj";
+}
+
+function normalizeDocCategory(folderName, fileName) {
+  var text = (String(folderName || "") + " " + String(fileName || "")).toUpperCase();
+  if (/\bIDP\b|DEVELOPMENT\s*PLAN/.test(text)) return "IDP";
+  if (/\bSUMMARY\b|IPR\s*SUMMARY/.test(text)) return "SUMMARY";
+  if (/\bOPCRF\b|\bOPCR\b/.test(text)) return "OPCRF";
+  return "IPCRF";
+}
+
+function cleanCandidateRaterName_(raw) {
+  var s = String(raw || "").replace(/[|_]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+
+  s = s.replace(/^(?:name\s+(?:and\s+signature\s+)?of\s+)?(?:rater|approving\s+authority|approved\s+by|rated\s+by|conforme)\s*[:\-–]?\s*/i, "").trim();
+  s = s.replace(/\s*(?:,|\/|\s-\s|\s–\s)\s*(?:head\s+teacher|master\s+teacher|teacher|principal|school\s+head|oic|officer[\s-]in[\s-]charge|asst\.?\s*principal|assistant\s+principal|administrative\s+officer|ht|mt|t-i+|p-i+|edd|phd|maed).*$/i, "").trim();
+  s = s.replace(/\s+(?:HEAD\s+TEACHER|MASTER\s+TEACHER|SCHOOL\s+PRINCIPAL|PRINCIPAL|OFFICER[\s-]IN[\s-]CHARGE)\s*(?:I|II|III|IV|V|VI)?$/i, "").trim();
+
+  return s.replace(/[,:;]+$/, "").trim();
+}
+
+function isFolderNoiseRater_(val) {
+  var s = cleanCandidateRaterName_(val);
+  if (!s || s.length < 5 || s.length > 55) return true;
+
+  var upper = s.toUpperCase();
+  if (/^(—|-|ROOT|IPCR|IPCRF|SCANNED\s*IPCR|SCANNED\s*IPCRF|IDP|IDPS|SCANNED\s*IDP|SUMMARY|OPCRF|POSITION|DATE|RATING|SIGNATURE|RATER|APPROVING\s*AUTHORITY|RATEE|NONE|N\/A|NAME\s+AND\s+SIGNATURE)$/.test(upper)) {
+    return true;
+  }
+
+  if (/^[a-z]/.test(s)) return true;
+
+  if (/\b(PART\s+(?:I|II|III|IV|V)|SUMMARY\s+OF|DURING|MID-YEAR|REVIEW|EVIDENCED|MOV|BY\s+THE|FOR\s+THE|OF\s+THE|IN\s+THE|INDICATORS|OBJECTIVES|ACCOMPLISHMENTS|SATISFACTORY|OUTSTANDING|UNSATISFACTORY|POOR|RATING|WEIGHT|SCORE|DEPARTMENT|DIVISION|REGION|SCHOOL\s+YEAR|PERFORMANCE|COMPETENCIES|DEVELOPMENT\s+PLAN|SIGNATURE)\b/i.test(s)) {
+    return true;
+  }
+
+  var words = s.replace(/[.,]/g, " ").split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words.length > 6) return true;
+
+  var capWords = 0;
+  for (var i = 0; i < words.length; i++) {
+    if (/^[A-ZÑ][A-Za-zÑñ'-]*$/.test(words[i])) capWords++;
+  }
+  return capWords < 2;
+}
+
+function isSamePersonAsRatee_(candidateName, rateeName) {
+  var cand = cleanCandidateRaterName_(candidateName).toUpperCase();
+  var ratee = String(rateeName || "").toUpperCase();
+  if (!cand || !ratee) return false;
+
+  var candWords = cand.replace(/[.,]/g, " ").split(/\s+/).filter(function (w) { return w.length >= 3; });
+  var rateeWords = ratee.replace(/[.,]/g, " ").split(/\s+/).filter(function (w) { return w.length >= 3; });
+  if (!candWords.length || !rateeWords.length) return false;
+
+  var overlap = 0;
+  for (var i = 0; i < candWords.length; i++) {
+    if (rateeWords.indexOf(candWords[i]) !== -1) overlap++;
+  }
+  return overlap >= Math.min(2, candWords.length);
+}
+
+function getDepedAdjectivalRating_(numStr) {
+  var score = parseFloat(String(numStr || "").replace(",", ".").replace(/[^\d.]/g, ""));
+  if (isNaN(score) || score < 1 || score > 5) return "";
+  if (score >= 4.500) return "Outstanding";
+  if (score >= 3.500) return "Very Satisfactory";
+  if (score >= 2.500) return "Satisfactory";
+  if (score >= 1.500) return "Unsatisfactory";
+  return "Poor";
+}
+
+function extractRatingFromFilename_(fileName) {
+  var clean = String(fileName || "").replace(/20\d{2}\s*[-–_]\s*20\d{2}/g, " ");
+  var m = clean.match(/\b([1-5]\.\d{2,3})\b/);
+  if (m) {
+    var num = m[1];
+    return { numericalRating: num, adjectivalRating: getDepedAdjectivalRating_(num) };
+  }
+  return { numericalRating: "", adjectivalRating: "" };
+}
+
+function isSupportedIpcrfDocument_(fileName, mimeType) {
+  var name = String(fileName || "").toLowerCase();
+  var mime = String(mimeType || "").toLowerCase();
+  if (!name || name.indexOf("tmp_ocr_") === 0 || name.indexOf("~$") === 0) return false;
+  if (
+    mime.indexOf("video/") === 0 || mime.indexOf("audio/") === 0 || mime.indexOf("image/") === 0 ||
+    /\.(mp4|mov|avi|mkv|wmv|mp3|wav|m4a|zip|rar|7z|tar|gz|exe|msi|dmg|iso|psd|ai|png|jpg|jpeg|gif|webp|bmp|heic)$/i.test(name)
+  ) return false;
+  return (
+    mime === MimeType.PDF || mime === MimeType.GOOGLE_DOCS || mime === MimeType.GOOGLE_SHEETS ||
+    mime === MimeType.GOOGLE_SLIDES || mime.indexOf("application/vnd.openxmlformats-officedocument") === 0 ||
+    mime.indexOf("application/vnd.ms-") === 0 || mime.indexOf("text/") === 0 ||
+    /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|csv|txt)$/i.test(name) || !mime
+  );
+}
+
+function listDriveChildrenFast_(parentId, foldersOnly) {
+  var items = [];
+  var pageToken = null;
+  var mimeClause = foldersOnly
+    ? "mimeType = 'application/vnd.google-apps.folder'"
+    : "mimeType != 'application/vnd.google-apps.folder'";
+  var query = "'" + String(parentId).replace(/'/g, "\\'") + "' in parents and trashed = false and " + mimeClause;
+
+  do {
+    var resp = Drive.Files.list({
+      q: query,
+      fields: "nextPageToken, files(id, name, mimeType)",
+      pageSize: 200,
+      pageToken: pageToken || undefined,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true
+    });
+    var batch = (resp && (resp.files || resp.items)) ? (resp.files || resp.items) : [];
+    for (var i = 0; i < batch.length; i++) {
+      items.push({
+        id: batch[i].id,
+        name: batch[i].name || batch[i].title || "",
+        mimeType: batch[i].mimeType || ""
+      });
+    }
+    pageToken = resp ? resp.nextPageToken : null;
+  } while (pageToken);
+
+  return items;
+}
+
+function getCachedIpcrfDriveFiles_(rootFolderId, forceRefresh) {
+  var cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    try {
+      var cached = cache.get(IPCRF_DRIVE_INDEX_CACHE_KEY);
+      if (cached) return JSON.parse(cached);
+    } catch (ignore) {}
+  }
+
+  var resolvedRootId = rootFolderId || resolveIpcrfRootFolderId_();
+  var entries = [];
+
+  if (typeof Drive !== "undefined" && Drive.Files && typeof Drive.Files.list === "function") {
+    try {
+      var syList = listDriveChildrenFast_(resolvedRootId, true);
+      for (var s = 0; s < syList.length; s++) {
+        var syItem = syList[s];
+        var syTitle = syItem.name || "";
+        var syMatch = syTitle.match(/(20\d{2}\s*[-–]\s*20\d{2})/);
+        var schoolYear = syMatch ? ("SY " + syMatch[1].replace(/\s+/g, "")) : syTitle;
+
+        var foldersToScan = [{ id: syItem.id, subName: "Root" }];
+        var subList = listDriveChildrenFast_(syItem.id, true);
+        for (var b = 0; b < subList.length; b++) {
+          var subTitle = subList[b].name || "Subfolder";
+          foldersToScan.push({ id: subList[b].id, subName: subTitle });
+        }
+
+        for (var f = 0; f < foldersToScan.length; f++) {
+          var targetFolder = foldersToScan[f];
+          var fileItems = listDriveChildrenFast_(targetFolder.id, false);
+          for (var k = 0; k < fileItems.length; k++) {
+            var fi = fileItems[k];
+            if (!isSupportedIpcrfDocument_(fi.name, fi.mimeType)) continue;
+            var docCat = normalizeDocCategory(targetFolder.subName, fi.name);
+            entries.push({
+              fileId: fi.id,
+              fileName: fi.name,
+              mimeType: fi.mimeType,
+              schoolYear: schoolYear,
+              subName: targetFolder.subName,
+              docCategory: docCat
+            });
+          }
+        }
+      }
+      try {
+        var json = JSON.stringify(entries);
+        if (json.length < 95000) cache.put(IPCRF_DRIVE_INDEX_CACHE_KEY, json, IPCRF_CACHE_TTL_SEC);
+      } catch (ignore) {}
+      return entries;
+    } catch (fastErr) {
+      Logger.log("Drive.Files.list fallback: " + fastErr.message);
+    }
+  }
+  return entries;
+}
+
+function doesFileMatchEmployeeName_(fileNameOrText, empName, empId) {
+  var normalizeAscii = function (s) {
+    return String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, " ")
+      .trim();
+  };
+
+  var hayNorm = " " + normalizeAscii(fileNameOrText) + " ";
+  var cleanId = normalizeAscii(empId);
+  if (cleanId && hayNorm.indexOf(" " + cleanId + " ") !== -1) return true;
+
+  var parts = String(empName || "").split(",");
+  var lastName = normalizeAscii(parts[0] || "");
+  if (!lastName || lastName.length < 2) return false;
+  if (hayNorm.indexOf(" " + lastName + " ") === -1) return false;
+
+  var givenWords = normalizeAscii(parts[1] || "").split(/\s+/).filter(Boolean);
+  if (!givenWords.length) return true;
+  for (var i = 0; i < givenWords.length; i++) {
+    if (givenWords[i].length >= 2 && hayNorm.indexOf(" " + givenWords[i] + " ") !== -1) return true;
+  }
+  var firstInitial = givenWords[0].charAt(0);
+  return Boolean(firstInitial && hayNorm.indexOf(" " + firstInitial + " ") !== -1);
+}
+
+function parseIpcrfPdfMetadata_(file, fallbackSy, rateeName) {
+  var out = {
+    schoolYear: fallbackSy,
+    numericalRating: "",
+    adjectivalRating: "",
+    raterName: "",
+    dateApproved: ""
+  };
+  var tempDocId = null;
+  try {
+    if (file.getMimeType() === MimeType.PDF && typeof Drive !== "undefined" && Drive.Files) {
+      var created = null;
+      var ocrTitle = "TMP_OCR_" + file.getName();
+      if (typeof Drive.Files.copy === "function") {
+        created = Drive.Files.copy(
+          { name: ocrTitle, mimeType: MimeType.GOOGLE_DOCS },
+          file.getId(),
+          { supportsAllDrives: true }
+        );
+      } else if (typeof Drive.Files.create === "function") {
+        created = Drive.Files.create(
+          { name: ocrTitle, mimeType: MimeType.GOOGLE_DOCS },
+          file.getBlob()
+        );
+      }
+      if (created && created.id) {
+        tempDocId = created.id;
+      }
+
+      if (tempDocId) {
+        var text = DocumentApp.openById(tempDocId).getBody().getText();
+        var normText = text.replace(/([1-5])\s*[.,]\s*(\d{2,3})/g, "$1.$2");
+
+        var overallBlock = normText.match(/(?:RATING\s+FOR\s+OVERALL\s+ACCOMPLISHMENTS|FINAL\s+RATING|OVERALL\s+RATING|AVERAGE\s+RATING|ADJECTIVAL\s+RATING)[\s\S]{0,420}/i);
+        if (overallBlock) {
+          var cleanedBlock = overallBlock[0].replace(/[1-5]\.\d{2,3}\s*[-–—to]+\s*[1-5]\.\d{2,3}/gi, " ");
+          var numsInBlock = cleanedBlock.match(/\b([2-5]\.\d{2,3})\b/g) || [];
+          for (var nb = 0; nb < numsInBlock.length; nb++) {
+            var val = parseFloat(numsInBlock[nb]);
+            if (!isNaN(val) && val >= 2.500 && val <= 5.000) {
+              out.numericalRating = numsInBlock[nb];
+              break;
+            }
+          }
+        }
+
+        if (!out.numericalRating) {
+          var adjNumMatch = normText.match(/\b(?:Outstanding|Very\s+Satisfactory|Satisfactory|Unsatisfactory|Poor)\s+([2-5]\.\d{2,3})\b/i)
+            || normText.match(/\b([2-5]\.\d{2,3})\s+(?:Outstanding|Very\s+Satisfactory|Satisfactory|Unsatisfactory|Poor)\b/i);
+          if (adjNumMatch) {
+            var adjVal = parseFloat(adjNumMatch[1]);
+            if (!isNaN(adjVal) && adjVal >= 2.500 && adjVal <= 5.000) {
+              out.numericalRating = adjNumMatch[1];
+            }
+          }
+        }
+
+        if (!out.numericalRating) {
+          var cleanedAll = normText.replace(/[1-5]\.\d{2,3}\s*[-–—to]+\s*[1-5]\.\d{2,3}/gi, " ");
+          var allDecimals = cleanedAll.match(/\b([2-4]\.\d{3}|5\.000)\b/g) || [];
+          var filteredDecimals = allDecimals.filter(function (norm) {
+            var n = parseFloat(norm);
+            return !isNaN(n) && n >= 2.501 && n <= 5.000 &&
+              norm !== "2.499" && norm !== "3.499" && norm !== "4.499";
+          });
+          if (filteredDecimals.length) {
+            out.numericalRating = filteredDecimals[filteredDecimals.length - 1];
+          }
+        }
+
+        if (out.numericalRating) {
+          out.adjectivalRating = getDepedAdjectivalRating_(out.numericalRating);
+        } else if (overallBlock) {
+          var adjInBlock = overallBlock[0].match(/\b(Outstanding|Very\s+Satisfactory|Satisfactory|Unsatisfactory|Poor)\b/i);
+          if (adjInBlock) {
+            out.adjectivalRating = adjInBlock[1].replace(/\s+/g, " ").replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+          }
+        }
+
+        var raterBlock = text.match(/Name\s+(?:and\s+Signature\s+)?of\s+Rater[\s:]*([\s\S]{0,220})/i);
+        if (raterBlock && raterBlock[1]) {
+          var blockLines = raterBlock[1].split(/\r?\n/).map(function (l) {
+            return cleanCandidateRaterName_(l.replace(/\s+(?:Position|Date\s+of\s+Review|Rating|Signature).*$/i, ""));
+          }).filter(Boolean);
+
+          for (var bl = 0; bl < Math.min(blockLines.length, 4); bl++) {
+            if (!isFolderNoiseRater_(blockLines[bl]) && !isSamePersonAsRatee_(blockLines[bl], rateeName)) {
+              out.raterName = blockLines[bl];
+              break;
+            }
+          }
+        }
+
+        if (!out.raterName) {
+          var lines = text.split(/\r?\n/).map(function (l) { return l.replace(/\s+/g, " ").trim(); }).filter(Boolean);
+          for (var li = 0; li < lines.length; li++) {
+            if (/\b(?:Name\s+(?:and\s+Signature\s+)?of\s+Rater|Rater|Approving\s+Authority|Approved\s+by)\b/i.test(lines[li]) &&
+                !/\bRatee\b/i.test(lines[li])) {
+              var offsets = [0, -1, -2, -3, 1, 2, 3];
+              for (var oi = 0; oi < offsets.length; oi++) {
+                var idx = li + offsets[oi];
+                if (idx < 0 || idx >= lines.length) continue;
+                var cand = cleanCandidateRaterName_(lines[idx]);
+                if (!isFolderNoiseRater_(cand) && !isSamePersonAsRatee_(cand, rateeName)) {
+                  out.raterName = cand;
+                  break;
+                }
+              }
+              if (out.raterName) break;
+            }
+          }
+        }
+
+        var dateMatch = text.match(/Date\s+of\s+Review[:\s]+([A-Za-z]+\s+\d{1,2},\s+20\d{2}|20\d{2}\s+[A-Za-z]+)/i);
+        if (dateMatch) out.dateApproved = dateMatch[1].trim();
+      }
+    }
+  } catch (e) {
+    Logger.log("IPCRF OCR skip for " + file.getName() + ": " + e.message);
+  } finally {
+    if (tempDocId) {
+      try { Drive.Files.remove(tempDocId); } catch (ignore) {
+        try { DriveApp.getFileById(tempDocId).setTrashed(true); } catch (e2) {}
+      }
+    }
+  }
+  return out;
+}
+
+function buildIpcrfRecordObject_(fields) {
+  var sy = String(fields.schoolYear || "—").trim();
+  var num = String(fields.numericalRating || "—").trim() || "—";
+  var adj = String(fields.adjectivalRating || "—").trim() || "—";
+  var rater = String(fields.raterName || "—").trim() || "—";
+  var cat = String(fields.docCategory || "IPCRF").trim();
+  var fId = String(fields.fileId || "").trim();
+  var url = String(fields.viewUrl || (fId ? "https://drive.google.com/file/d/" + fId + "/view" : "")).trim();
+  var remarks = String(fields.remarks || "").trim();
+
+  return {
+    sheetRow: fields.sheetRow || 0,
+    recordId: String(fields.recordId || ""),
+    empId: String(fields.empId || ""),
+    empName: String(fields.empName || ""),
+    schoolYear: sy,
+    period: sy,
+    docCategory: cat,
+    docType: cat,
+    numericalRating: num,
+    rating: num,
+    adjectivalRating: adj,
+    adjectival: adj,
+    raterName: rater,
+    rater: rater,
+    dateApproved: String(fields.dateApproved || ""),
+    fileId: fId,
+    fileName: String(fields.fileName || remarks),
+    viewUrl: url,
+    fileUrl: url,
+    remarks: remarks
+  };
+}
+
+function buildIpcrfRowFromDriveMeta_(meta, empId, empName, runOcr, nowIso) {
+  var fId = String(meta.fileId || "").trim();
+  var rawFileName = meta.fileName || "";
+  var docCat = meta.docCategory || normalizeDocCategory(meta.subName, rawFileName);
+  var parsed = (docCat === "IPCRF" || docCat === "OPCRF")
+    ? extractRatingFromFilename_(rawFileName)
+    : { numericalRating: "", adjectivalRating: "" };
+  var rater = "";
+  var dateApp = "";
+
+  if ((docCat === "IPCRF" || docCat === "OPCRF") && (runOcr || !parsed.numericalRating)) {
+    try {
+      var fileObj = DriveApp.getFileById(fId);
+      var ocr = parseIpcrfPdfMetadata_(fileObj, meta.schoolYear, empName);
+      if (ocr.numericalRating) parsed.numericalRating = ocr.numericalRating;
+      if (ocr.adjectivalRating) parsed.adjectivalRating = ocr.adjectivalRating;
+      if (ocr.raterName) rater = ocr.raterName;
+      if (ocr.dateApproved) dateApp = ocr.dateApproved;
+    } catch (e) {
+      Logger.log("OCR error for " + fId + ": " + e.message);
+    }
+  }
+
+  var recordId = docCat + "-" + Utilities.getUuid().slice(0, 8).toUpperCase();
+  var viewUrl = "https://drive.google.com/file/d/" + fId + "/view";
+  var remarks = "[" + docCat + "] " + rawFileName;
+
+  return {
+    sheetValues: [
+      recordId,
+      empId,
+      empName,
+      meta.schoolYear,
+      parsed.numericalRating || "—",
+      parsed.adjectivalRating || "—",
+      rater || "—",
+      dateApp,
+      fId,
+      viewUrl,
+      remarks,
+      nowIso
+    ],
+    recordObj: buildIpcrfRecordObject_({
+      recordId: recordId,
+      empId: empId,
+      empName: empName,
+      schoolYear: meta.schoolYear,
+      docCategory: docCat,
+      numericalRating: parsed.numericalRating || "—",
+      adjectivalRating: parsed.adjectivalRating || "—",
+      raterName: rater || "—",
+      dateApproved: dateApp,
+      fileId: fId,
+      fileName: rawFileName,
+      viewUrl: viewUrl,
+      remarks: remarks
+    })
+  };
+}
+
+function getAllEmployeesIpcrfMap() {
+  var cache = CacheService.getScriptCache();
+  try {
+    var cached = cache.get(IPCRF_MAP_CACHE_KEY);
+    if (cached) return JSON.parse(cached);
+  } catch (ignore) {}
+
+  var ss = getSpreadsheet_();
+  var sheetName = (typeof HRIS_IPCRF_SHEET !== "undefined" && HRIS_IPCRF_SHEET) ? HRIS_IPCRF_SHEET : "HRIS_IPCRF";
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) return {};
+
+  var readableRows = Math.min(sheet.getLastRow(), sheet.getMaxRows());
+  if (readableRows < 2 || sheet.getMaxColumns() < 11) return {};
+
+  var rows = sheet.getRange(2, 1, readableRows - 1, 11).getValues();
+  var map = {};
+  var seen = {};
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var eId = String(r[1] || "").trim();
+    if (!eId) continue;
+
+    var syRaw = String(r[3] || "").trim();
+    var numRaw = String(r[4] || "").trim();
+    var adjRaw = String(r[5] || "").trim();
+    var raterRaw = String(r[6] || "").trim();
+    var fId = String(r[8] || "").trim();
+    var viewUrlRaw = String(r[9] || "").trim();
+    var remarksRaw = String(r[10] || "").trim();
+
+    if (!fId && viewUrlRaw) {
+      var m = viewUrlRaw.match(/\/d\/([a-zA-Z0-9_-]+)/);
+      if (m) fId = m[1];
+    }
+
+    var cat = normalizeDocCategory(raterRaw, [syRaw, adjRaw, remarksRaw].join(" "));
+
+    var parsedScore = parseFloat(numRaw.replace(",", "."));
+    if (!isNaN(parsedScore) && (parsedScore < 2.500 || numRaw === "2.499" || numRaw === "3.499" || numRaw === "4.499")) {
+      numRaw = "";
+      adjRaw = "";
+    }
+
+    if (cat === "IPCRF" || cat === "OPCRF") {
+      if (!numRaw || numRaw === "—") {
+        var fromFn = extractRatingFromFilename_(remarksRaw);
+        if (fromFn.numericalRating) {
+          numRaw = fromFn.numericalRating;
+          adjRaw = fromFn.adjectivalRating;
+        }
+      } else if (!adjRaw || adjRaw === "—") {
+        adjRaw = getDepedAdjectivalRating_(numRaw) || "—";
+      }
+    } else {
+      numRaw = numRaw || "—";
+      adjRaw = adjRaw || "—";
+    }
+
+    var cleanedRaterCandidate = cleanCandidateRaterName_(raterRaw);
+    var cleanRater = isFolderNoiseRater_(cleanedRaterCandidate) ? "—" : cleanedRaterCandidate;
+
+    var cleanFileKey = remarksRaw.replace(/^\[[^\]]+\]\s*/, "").replace(/\s*\(\d+\)(?=\.[^.]+$)/, "").toLowerCase().trim();
+    var dedupeKey = eId + "|" + syRaw + "|" + cat + "|" + (cleanFileKey || fId);
+    if (seen[dedupeKey]) continue;
+    seen[dedupeKey] = true;
+
+    if (!map[eId]) map[eId] = [];
+    map[eId].push(buildIpcrfRecordObject_({
+      sheetRow: i + 2,
+      recordId: String(r[0] || ""),
+      empId: eId,
+      empName: String(r[2] || ""),
+      schoolYear: syRaw,
+      docCategory: cat,
+      numericalRating: numRaw || "—",
+      adjectivalRating: adjRaw || "—",
+      raterName: cleanRater,
+      dateApproved: r[7] ? String(r[7]) : "",
+      fileId: fId,
+      fileName: remarksRaw,
+      viewUrl: viewUrlRaw,
+      remarks: remarksRaw
+    }));
+  }
+
+  Object.keys(map).forEach(function (k) {
+    map[k].sort(function (a, b) {
+      return String(b.schoolYear || "").localeCompare(String(a.schoolYear || ""));
+    });
+  });
+
+  try {
+    var serializedMap = JSON.stringify(map);
+    if (serializedMap.length < 95000) {
+      cache.put(IPCRF_MAP_CACHE_KEY, serializedMap, IPCRF_CACHE_TTL_SEC);
+    }
+  } catch (ignore) {}
+
+  return map;
+}
+
+function getEmployeeIpcrfRecords(empIdOrPayload, empNameHint, forceRescan) {
+  var cleanId = "";
+  var empName = "";
+  var doRescan = Boolean(forceRescan);
+
+  if (empIdOrPayload && typeof empIdOrPayload === "object") {
+    cleanId = String(empIdOrPayload.empId || "").trim();
+    empName = String(empIdOrPayload.empName || empNameHint || "").trim();
+    if (empIdOrPayload.forceRescan !== undefined) {
+      doRescan = Boolean(empIdOrPayload.forceRescan);
+    }
+  } else {
+    cleanId = String(empIdOrPayload || "").trim();
+    empName = String(empNameHint || "").trim();
+  }
+
+  if (!cleanId) return [];
+  if (!empName && typeof lookupEmployeeNameById_ === "function") {
+    empName = lookupEmployeeNameById_(cleanId);
+  }
+
+  if (!doRescan) {
+    var map = getAllEmployeesIpcrfMap();
+    if (map[cleanId] && map[cleanId].length) {
+      return map[cleanId];
+    }
+  }
+
+  var ss = getSpreadsheet_();
+  var sheet = getOrCreateHrisIpcrfSheet_(ss);
+
+  var existingFileIds = {};
+  var curLast = Math.min(sheet.getLastRow(), sheet.getMaxRows());
+  if (curLast >= 2 && sheet.getMaxColumns() >= 9) {
+    var curRows = sheet.getRange(2, 1, curLast - 1, 9).getValues();
+    for (var er = 0; er < curRows.length; er++) {
+      if (String(curRows[er][1] || "").trim() === cleanId && curRows[er][8]) {
+        existingFileIds[String(curRows[er][8]).trim()] = true;
+      }
+    }
+  }
+
+  var rootId = resolveIpcrfRootFolderId_();
+  var allFiles = getCachedIpcrfDriveFiles_(rootId, doRescan);
+  var seenInScan = {};
+  var discovered = [];
+  var newRows = [];
+  var nowIso = new Date().toISOString();
+
+  for (var i = 0; i < allFiles.length; i++) {
+    var meta = allFiles[i];
+    var fId = String(meta.fileId || "").trim();
+    if (!fId || seenInScan[fId] || existingFileIds[fId]) continue;
+    if (!doesFileMatchEmployeeName_(meta.fileName, empName, cleanId)) continue;
+
+    seenInScan[fId] = true;
+    var built = buildIpcrfRowFromDriveMeta_(meta, cleanId, empName, doRescan, nowIso);
+    newRows.push(built.sheetValues);
+    discovered.push(built.recordObj);
+  }
+
+  if (newRows.length) {
+    var startRow = Math.max(2, sheet.getLastRow() + 1);
+    ensureSheetGridCapacity_(sheet, startRow + newRows.length - 1, 12);
+    sheet.getRange(startRow, 1, newRows.length, 12).setValues(newRows);
+    try { CacheService.getScriptCache().remove(IPCRF_MAP_CACHE_KEY); } catch (ignore) {}
+  }
+
+  var refreshedMap = getAllEmployeesIpcrfMap();
+  return refreshedMap[cleanId] || discovered;
+}
+
+function extractSingleIpcrfMetadata(empId, empName, fileId, schoolYear) {
+  var cleanId = String(empId || "").trim();
+  var cleanFileId = String(fileId || "").trim();
+  if (!cleanFileId) throw new Error("Missing PDF File ID.");
+
+  var fileObj = DriveApp.getFileById(cleanFileId);
+  var parsed = parseIpcrfPdfMetadata_(fileObj, schoolYear || "", empName || "");
+  if (!parsed.numericalRating) {
+    var fromFn = extractRatingFromFilename_(fileObj.getName());
+    if (fromFn.numericalRating) {
+      parsed.numericalRating = fromFn.numericalRating;
+      parsed.adjectivalRating = fromFn.adjectivalRating;
+    }
+  }
+
+  var ss = getSpreadsheet_();
+  var sheetName = (typeof HRIS_IPCRF_SHEET !== "undefined" && HRIS_IPCRF_SHEET) ? HRIS_IPCRF_SHEET : "HRIS_IPCRF";
+  var sheet = ss.getSheetByName(sheetName);
+  if (sheet && sheet.getLastRow() >= 2) {
+    var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 12).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i][8] || "").trim() === cleanFileId && (!cleanId || String(rows[i][1] || "").trim() === cleanId)) {
+        var rowNum = i + 2;
+        ensureSheetGridCapacity_(sheet, rowNum, 12);
+        if (parsed.numericalRating) sheet.getRange(rowNum, 5).setValue(parsed.numericalRating);
+        if (parsed.adjectivalRating) sheet.getRange(rowNum, 6).setValue(parsed.adjectivalRating);
+        if (parsed.raterName) sheet.getRange(rowNum, 7).setValue(parsed.raterName);
+        if (parsed.dateApproved) sheet.getRange(rowNum, 8).setValue(parsed.dateApproved);
+        sheet.getRange(rowNum, 12).setValue(new Date().toISOString() + "|OCR_V2");
+        break;
+      }
+    }
+  }
+
+  try { CacheService.getScriptCache().remove(IPCRF_MAP_CACHE_KEY); } catch (ignore) {}
+  return {
+    numericalRating: parsed.numericalRating || "—",
+    adjectivalRating: parsed.adjectivalRating || "—",
+    raterName: parsed.raterName || "—"
+  };
+}
+
+function syncAllEmployeesIpcrfBatch(payload) {
+  var ss = getSpreadsheet_();
+  var rosterList = [];
+
+  if (typeof collectRosterSeeds_ === "function") {
+    rosterList = collectRosterSeeds_(ss) || [];
+  }
+
+  if (!rosterList.length) {
+    var dirSheet = ss.getSheetByName("Employees") || ss.getSheetByName("Master Roster") || ss.getSheets()[0];
+    var dirLastRow = dirSheet ? Math.min(dirSheet.getLastRow(), dirSheet.getMaxRows()) : 0;
+    var dirLastCol = dirSheet ? Math.min(dirSheet.getLastColumn(), dirSheet.getMaxColumns()) : 0;
+    if (dirSheet && dirLastRow >= 2 && dirLastCol >= 2) {
+      var dirRows = dirSheet.getRange(1, 1, dirLastRow, dirLastCol).getValues();
+      for (var r = 1; r < dirRows.length; r++) {
+        var eId = String(dirRows[r][0] || "").trim();
+        var eName = String(dirRows[r][1] || "").trim();
+        if (eId && eName && eId.toLowerCase() !== "employee id") {
+          rosterList.push({ empId: eId, empName: eName });
+        }
+      }
+    }
+  }
+
+  if (!rosterList.length) {
+    return {
+      ok: true,
+      data: { syncedCount: 0, message: "No employees found in roster." }
+    };
+  }
+
+  var ipcrfSheet = getOrCreateHrisIpcrfSheet_(ss);
+
+  var existingKeys = {};
+  var existingLastRow = Math.min(ipcrfSheet.getLastRow(), ipcrfSheet.getMaxRows());
+  if (existingLastRow >= 2 && ipcrfSheet.getMaxColumns() >= 11) {
+    var oldRows = ipcrfSheet.getRange(2, 1, existingLastRow - 1, 11).getValues();
+    for (var o = 0; o < oldRows.length; o++) {
+      var oEmpId = String(oldRows[o][1] || "").trim();
+      var oSy = String(oldRows[o][3] || "").trim();
+      var oFileId = String(oldRows[o][8] || "").trim();
+      var oRemarks = String(oldRows[o][10] || "").trim();
+      if (oEmpId && oFileId) {
+        existingKeys[oEmpId + "|" + oFileId] = true;
+      }
+      if (oEmpId && oSy && oRemarks) {
+        var normRem = oRemarks.replace(/^\[[^\]]+\]\s*/, "").replace(/\s*\(\d+\)(?=\.[^.]+$)/, "").toLowerCase().trim();
+        existingKeys[oEmpId + "|" + oSy + "|" + normRem] = true;
+      }
+    }
+  }
+
+  var rootId = resolveIpcrfRootFolderId_();
+  var forceRefresh = !payload || payload.force === undefined ? true : Boolean(payload.force);
+  var allFiles = getCachedIpcrfDriveFiles_(rootId, forceRefresh);
+  var rowsToAppend = [];
+  var syncedEmployees = 0;
+  var nowIso = new Date().toISOString();
+
+  for (var i = 0; i < rosterList.length; i++) {
+    var empId = String(rosterList[i].empId || "").trim();
+    var empName = String(rosterList[i].empName || "").trim();
+    if (!empId || !empName) continue;
+
+    var seenFileIds = {};
+    for (var f = 0; f < allFiles.length; f++) {
+      var meta = allFiles[f];
+      var fId = String(meta.fileId || "").trim();
+      if (!fId || seenFileIds[fId]) continue;
+
+      var rawFileName = meta.fileName || "";
+      if (!doesFileMatchEmployeeName_(rawFileName, empName, empId)) continue;
+
+      seenFileIds[fId] = true;
+      var pairKey = empId + "|" + fId;
+      var normNameKey = empId + "|" + meta.schoolYear + "|" + rawFileName.replace(/\s*\(\d+\)(?=\.[^.]+$)/, "").toLowerCase().trim();
+      if (existingKeys[pairKey] || existingKeys[normNameKey]) continue;
+
+      existingKeys[pairKey] = true;
+      existingKeys[normNameKey] = true;
+
+      var built = buildIpcrfRowFromDriveMeta_(meta, empId, empName, true, nowIso);
+      rowsToAppend.push(built.sheetValues);
+    }
+    syncedEmployees++;
+  }
+
+  if (rowsToAppend.length > 0) {
+    var startRow = Math.max(2, ipcrfSheet.getLastRow() + 1);
+    ensureSheetGridCapacity_(ipcrfSheet, startRow + rowsToAppend.length - 1, 12);
+    ipcrfSheet.getRange(startRow, 1, rowsToAppend.length, 12).setValues(rowsToAppend);
+  }
+
+  try {
+    CacheService.getScriptCache().removeAll([IPCRF_MAP_CACHE_KEY, IPCRF_DRIVE_INDEX_CACHE_KEY]);
+  } catch (ignore) {}
+  if (rowsToAppend.length > 0 && typeof bumpAdminPortalSyncStamp_ === "function") {
+    bumpAdminPortalSyncStamp_(ss, "IPCRF");
+  }
+
+  var summaryMsg = "Completed IPCRF/IDP sync across " + syncedEmployees + " employees (" + rowsToAppend.length + " new record(s) added).";
+  return {
+    ok: true,
+    data: {
+      syncedCount: rowsToAppend.length,
+      syncedEmployees: syncedEmployees,
+      message: summaryMsg
+    }
+  };
+}
+
+function syncIpcrfDriveFiles(payload) {
+  var batchRes = syncAllEmployeesIpcrfBatch(payload);
+  var rescanMsg = "";
+  try {
+    rescanMsg = rescanMissingIpcrfDetails();
+  } catch (e) {
+    Logger.log("Rescan step warning: " + e.message);
+  }
+  if (batchRes && batchRes.data && rescanMsg) {
+    batchRes.data.rescanMessage = rescanMsg;
+  }
+  return batchRes;
+}
+
+function cleanExistingHrisIpcrfSheet() {
+  var ss = getSpreadsheet_();
+  var sheet = getOrCreateHrisIpcrfSheet_(ss);
+  var lastRow = Math.min(sheet.getLastRow(), sheet.getMaxRows());
+  if (lastRow < 2) return "No rows to clean.";
+
+  var rows = sheet.getRange(2, 1, lastRow - 1, 12).getValues();
+  var seen = {};
+  var cleanedRows = [];
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var eId = String(r[1] || "").trim();
+    if (!eId) continue;
+
+    var syRaw = String(r[3] || "").trim();
+    var numRaw = String(r[4] || "").trim();
+    var adjRaw = String(r[5] || "").trim();
+    var raterRaw = String(r[6] || "").trim();
+    var fId = String(r[8] || "").trim();
+    var remarksRaw = String(r[10] || "").trim();
+    var cat = normalizeDocCategory(raterRaw, [syRaw, adjRaw, remarksRaw].join(" "));
+
+    var parsedScore = parseFloat(numRaw.replace(",", "."));
+    if (!isNaN(parsedScore) && (parsedScore < 2.500 || numRaw === "2.499" || numRaw === "3.499" || numRaw === "4.499")) {
+      numRaw = "—";
+      adjRaw = "—";
+    } else if (numRaw && numRaw !== "—" && (!adjRaw || adjRaw === "—")) {
+      adjRaw = getDepedAdjectivalRating_(numRaw) || "—";
+    }
+
+    var cleanedRaterCandidate = cleanCandidateRaterName_(raterRaw);
+    var cleanRater = isFolderNoiseRater_(cleanedRaterCandidate) ? "—" : cleanedRaterCandidate;
+    var cleanFileKey = remarksRaw.replace(/^\[[^\]]+\]\s*/, "").replace(/\s*\(\d+\)(?=\.[^.]+$)/, "").toLowerCase().trim();
+    var dedupeKey = eId + "|" + syRaw + "|" + cat + "|" + (cleanFileKey || fId);
+    if (seen[dedupeKey]) continue;
+    seen[dedupeKey] = true;
+
+    r[4] = numRaw || "—";
+    r[5] = adjRaw || "—";
+    r[6] = cleanRater;
+    cleanedRows.push(r);
+  }
+
+  sheet.getRange(2, 1, lastRow - 1, 12).clearContent();
+  if (cleanedRows.length) {
+    sheet.getRange(2, 1, cleanedRows.length, 12).setValues(cleanedRows);
+  }
+
+  try {
+    CacheService.getScriptCache().removeAll([IPCRF_MAP_CACHE_KEY, IPCRF_DRIVE_INDEX_CACHE_KEY]);
+  } catch (ignore) {}
+
+  return "Cleaned HRIS_IPCRF: kept " + cleanedRows.length + " unique valid rows (removed " + (rows.length - cleanedRows.length) + " duplicate/bad rows).";
+}
+
+function rescanMissingIpcrfDetails() {
+  var ss = getSpreadsheet_();
+  var sheet = getOrCreateHrisIpcrfSheet_(ss);
+  var lastRow = Math.min(sheet.getLastRow(), sheet.getMaxRows());
+  if (lastRow < 2) return "No rows to rescan.";
+
+  var rows = sheet.getRange(2, 1, lastRow - 1, 12).getValues();
+  var updatedCount = 0;
+  var scannedCount = 0;
+  var dirty = false;
+
+  for (var i = 0; i < rows.length; i++) {
+    if (scannedCount >= 15) break;
+    var r = rows[i];
+    var empName = String(r[2] || "").trim();
+    var sy = String(r[3] || "").trim();
+    var curRating = String(r[4] || "").trim();
+    var curAdj = String(r[5] || "").trim();
+    var curRater = String(r[6] || "").trim();
+    var fileId = String(r[8] || "").trim();
+    var remarks = String(r[10] || "").trim();
+    var updatedAt = String(r[11] || "").trim();
+
+    if (!fileId || updatedAt.indexOf("OCR_V2") !== -1) continue;
+    var cat = normalizeDocCategory(curRater, [sy, curAdj, remarks].join(" "));
+    if (cat !== "IPCRF" && cat !== "OPCRF") continue;
+
+    var needsRating = !curRating || curRating === "—";
+    var needsRater = !curRater || curRater === "—" || isFolderNoiseRater_(curRater);
+    if (!needsRating && !needsRater) continue;
+
+    if (needsRating) {
+      var fnParsed = extractRatingFromFilename_(remarks);
+      if (fnParsed.numericalRating) {
+        r[4] = fnParsed.numericalRating;
+        r[5] = fnParsed.adjectivalRating || getDepedAdjectivalRating_(fnParsed.numericalRating) || "—";
+        needsRating = false;
+        updatedCount++;
+        dirty = true;
+      }
+    }
+
+    if (!needsRating && !needsRater) {
+      r[11] = new Date().toISOString() + "|OCR_V2";
+      dirty = true;
+      continue;
+    }
+
+    scannedCount++;
+    try {
+      var fileObj = DriveApp.getFileById(fileId);
+      var ocr = parseIpcrfPdfMetadata_(fileObj, sy, empName);
+
+      if (needsRating && ocr.numericalRating) {
+        r[4] = ocr.numericalRating;
+        r[5] = ocr.adjectivalRating || getDepedAdjectivalRating_(ocr.numericalRating) || "—";
+        updatedCount++;
+      }
+      if (needsRater && ocr.raterName) {
+        r[6] = ocr.raterName;
+        updatedCount++;
+      }
+      if (ocr.dateApproved && !r[7]) {
+        r[7] = ocr.dateApproved;
+      }
+    } catch (e) {
+      Logger.log("Rescan error for " + fileId + ": " + e.message);
+    }
+
+    r[11] = new Date().toISOString() + "|OCR_V2";
+    dirty = true;
+  }
+
+  if (dirty) {
+    sheet.getRange(2, 1, rows.length, 12).setValues(rows);
+  }
+
+  try {
+    CacheService.getScriptCache().removeAll([IPCRF_MAP_CACHE_KEY, IPCRF_DRIVE_INDEX_CACHE_KEY]);
+  } catch (ignore) {}
+
+  var summary = "Rescanned " + scannedCount + " PDF(s); updated " + updatedCount + " field(s).";
+  Logger.log(summary);
+  return summary;
+}
+
+/**
+ * ============================================================================
+ * ADMIN PORTAL LEAVE & TRAVEL APPROVAL + CS FORM NO. 6 V2 PDF GENERATOR
+ * ============================================================================
+ */
+
+function normalizeDrivePreviewUrl_(url) {
+  var u = String(url || "").trim();
+  if (!u || /\/folders\//i.test(u)) return "";
+  var idMatch = u.match(/\/d\/([a-zA-Z0-9_-]{15,})/) || u.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+  if (idMatch && idMatch[1]) {
+    return "https://drive.google.com/file/d/" + idMatch[1] + "/preview";
+  }
+  return "";
+}
+
+function getEmployeeDriveFolderUrl(arg1, arg2, arg3) {
+  var empId = "";
+  var empName = "";
+  var category = "Leave_Applications";
+
+  if (arg1 && typeof arg1 === "object") {
+    empId = String(arg1.empId || arg1.id || "").trim();
+    empName = String(arg1.empName || arg1.name || "").trim();
+    category = String(arg1.category || arg1.folder || arg1.folderType || "Leave_Applications").trim();
+  } else {
+    empId = String(arg1 || "").trim();
+    empName = String(arg2 || "").trim();
+    category = String(arg3 || "Leave_Applications").trim();
+  }
+
+  if (!empName && empId && typeof lookupEmployeeNameById_ === "function") {
+    empName = String(lookupEmployeeNameById_(empId) || "").trim();
+  }
+
+  if (!empId && !empName) {
+    return getOrCreateRootFolder_().getUrl();
+  }
+
+  if (category === "201_File") {
+    return getOrCreateEmployee201Folder_(empId, empName || empId).getUrl();
+  }
+
+  if (/evidence|service.?credit/i.test(category)) {
+    return getOrCreateEmployeeEvidenceFolder_(empId, empName || empId).getUrl();
+  }
+
+  var folder = getOrCreateSubfolder_(empId, empName || empId, category || "Leave_Applications");
+  return folder.getUrl();
+}
+
+function normalizeAdminDecisionArgs_(arg1, arg2, arg3, defaultModule, defaultStatus) {
+  if (arg1 && typeof arg1 === "object") {
+    return {
+      module: String(arg1.module || defaultModule || "").trim(),
+      trackingNo: String(arg1.trackingNo || arg1.id || "").trim(),
+      status: String(arg1.status || defaultStatus || "Approved").trim(),
+      remarks: String(arg1.remarks || arg1.reason || "").trim(),
+      approverName: String(arg1.approverName || arg1.approver || "NERWIN R. IBARRIENTOS").trim()
+    };
+  }
+  return {
+    module: String(defaultModule || "").trim(),
+    trackingNo: String(arg1 || "").trim(),
+    status: String(defaultStatus || "Approved").trim(),
+    remarks: String(arg2 || "").trim(),
+    approverName: String(arg3 || "NERWIN R. IBARRIENTOS").trim()
+  };
+}
+
+function approveLeaveApplication(arg1, arg2, arg3) {
+  return processAdminApprovalDecision_(normalizeAdminDecisionArgs_(arg1, arg2, arg3, "Leave", "Approved"));
+}
+
+function disapproveLeaveApplication(arg1, arg2, arg3) {
+  return processAdminApprovalDecision_(normalizeAdminDecisionArgs_(arg1, arg2, arg3, "Leave", "Disapproved"));
+}
+
+function approveTravelRequest(arg1, arg2, arg3) {
+  return processAdminApprovalDecision_(normalizeAdminDecisionArgs_(arg1, arg2, arg3, "Travel", "Approved"));
+}
+
+function disapproveTravelRequest(arg1, arg2, arg3) {
+  return processAdminApprovalDecision_(normalizeAdminDecisionArgs_(arg1, arg2, arg3, "Travel", "Disapproved"));
+}
+
+function decideAdminApproval(arg1, arg2, arg3) {
+  return processAdminApprovalDecision_(normalizeAdminDecisionArgs_(arg1, arg2, arg3, "", ""));
+}
+
+function updateRequestStatusFromPortal(payload) {
+  return processAdminApprovalDecision_(normalizeAdminDecisionArgs_(payload, "", "", "", ""));
+}
+
+function processAdminApprovalDecision_(req) {
+  var trackingNo = String(req.trackingNo || "").trim();
+  if (!trackingNo) {
+    throw new Error("Missing Tracking Number.");
+  }
+
+  var status = /disapprov|declin|reject/i.test(req.status) ? "Disapproved" : "Approved";
+  var remarks = String(req.remarks || "").trim();
+  var approver = String(req.approverName || "NERWIN R. IBARRIENTOS").trim();
+  var modHint = String(req.module || "").toLowerCase();
+
+  var isTravel = (/travel|locator|authority/i.test(modHint) || /^(LS|ATT|TRV|OT|TNHS-TRV|TNHS-LS|TNHS-OT)-/i.test(trackingNo)) &&
+                 !/^(TNHS-AL|TNHS-LV)-/i.test(trackingNo);
+  if (isTravel) {
+    return decideTravelRow_(trackingNo, status, remarks, approver);
+  }
+  return decideLeaveRow_(trackingNo, status, remarks, approver);
+}
+
+function findHeaderColIndex_(headers, patterns) {
+  for (var p = 0; p < patterns.length; p++) {
+    var rx = patterns[p];
+    for (var c = 0; c < headers.length; c++) {
+      if (rx.test(String(headers[c] || "").trim())) return c;
+    }
+  }
+  return -1;
+}
+
+function ensureColumnByHeader_(sheet, headers, label, patterns) {
+  var idx = findHeaderColIndex_(headers, patterns);
+  if (idx !== -1) return idx;
+  var newCol = headers.length;
+  ensureSheetGridCapacity_(sheet, 2, newCol + 1);
+  sheet.getRange(1, newCol + 1).setValue(label);
+  headers.push(label);
+  return newCol;
+}
+
+function findHrisTargetSheet_(ss, mode, trackingNo) {
+  var preferredNames = mode === "travel"
+    ? ["Travel & Locator", "Travel_Locator", "Travel_Logs", "Travel Logs", "Travel_Requests", "Travel Requests", "Locator & Travel", "HRIS_Travel_Locator", "HRIS_Travel_Logs"]
+    : ["Leave Applications", "Leave_Applications", "Leave_Requests", "Leave Requests", "Leave_Logs", "Leave Logs", "Leaves", "Filed Leaves", "HRIS_Leave_Applications", "HRIS_Leave_Logs"];
+
+  for (var i = 0; i < preferredNames.length; i++) {
+    var s = ss.getSheetByName(preferredNames[i]);
+    if (s) return s;
+  }
+
+  var allSheets = ss.getSheets();
+  var trkUpper = String(trackingNo || "").trim().toUpperCase();
+
+  for (var j = 0; j < allSheets.length; j++) {
+    var sh = allSheets[j];
+    if (sh.getLastRow() < 1 || sh.getLastColumn() < 2) continue;
+    var hdrLine = sh.getRange(1, 1, 1, Math.min(sh.getLastColumn(), 25)).getValues()[0].join(" | ");
+    var hasTracking = /tracking|control|ref/i.test(hdrLine);
+    if (!hasTracking) continue;
+    if (mode === "travel" && /travel|locator|destination|venue/i.test(hdrLine)) return sh;
+    if (mode === "leave" && /leave\s*type|commutation|working\s*days|inclusive/i.test(hdrLine)) return sh;
+  }
+
+  if (trkUpper) {
+    for (var k = 0; k < allSheets.length; k++) {
+      var cand = allSheets[k];
+      var lr = Math.min(cand.getLastRow(), 500);
+      var lc = Math.min(cand.getLastColumn(), 15);
+      if (lr < 2 || lc < 1) continue;
+      var grid = cand.getRange(2, 1, lr - 1, lc).getValues();
+      for (var r = 0; r < grid.length; r++) {
+        for (var c = 0; c < grid[r].length; c++) {
+          if (String(grid[r][c] || "").trim().toUpperCase() === trkUpper) {
+            return cand;
+          }
+        }
+      }
+    }
+  }
+
+  var available = allSheets.map(function (x) { return x.getName(); }).join(", ");
+  throw new Error((mode === "travel" ? "Travel" : "Leave") + " sheet was not found. Available tabs: " + available);
+}
+
+function parseEmployeeNameParts_(fullName) {
+  var raw = String(fullName || "").trim();
+  if (!raw) return { lastName: "", firstName: "", middleName: "" };
+  if (raw.indexOf(",") !== -1) {
+    var parts = raw.split(",");
+    var last = parts[0].trim();
+    var rest = parts.slice(1).join(" ").trim().split(/\s+/);
+    var middle = rest.length > 1 ? rest.pop() : "";
+    var first = rest.join(" ");
+    return { lastName: last, firstName: first, middleName: middle };
+  }
+  var words = raw.split(/\s+/);
+  if (words.length === 1) return { lastName: words[0], firstName: "", middleName: "" };
+  var lastW = words.pop();
+  var midW = words.length > 1 ? words.pop() : "";
+  return { lastName: lastW, firstName: words.join(" "), middleName: midW };
+}
+
+function lookupEmployeeProfileForForm6_(ss, empId, empName) {
+  var info = { position: "", salary: "", gender: "", personnelType: "" };
+  var dirNames = ["Employees", "Employee Directory", "Master Roster", "Directory"];
+  for (var d = 0; d < dirNames.length; d++) {
+    var sh = ss.getSheetByName(dirNames[d]);
+    if (!sh || sh.getLastRow() < 2) continue;
+    var vals = sh.getDataRange().getValues();
+    var hdrs = vals[0].map(function (h) { return String(h || "").trim(); });
+    var idCol = findHeaderColIndex_(hdrs, [/emp.*id/i, /^id$/i]);
+    var nameCol = findHeaderColIndex_(hdrs, [/name/i]);
+    var posCol = findHeaderColIndex_(hdrs, [/position/i, /designation/i]);
+    var salCol = findHeaderColIndex_(hdrs, [/salary/i, /monthly/i]);
+    var sexCol = findHeaderColIndex_(hdrs, [/gender/i, /sex/i]);
+    var typeCol = findHeaderColIndex_(hdrs, [/personnel/i, /type/i]);
+
+    for (var r = 1; r < vals.length; r++) {
+      var rowId = idCol !== -1 ? String(vals[r][idCol] || "").trim() : "";
+      var rowNm = nameCol !== -1 ? String(vals[r][nameCol] || "").trim() : "";
+      if ((empId && rowId.toLowerCase() === empId.toLowerCase()) ||
+          (empName && rowNm.toLowerCase() === empName.toLowerCase())) {
+        if (posCol !== -1) info.position = String(vals[r][posCol] || "").trim();
+        if (salCol !== -1) info.salary = String(vals[r][salCol] || "").trim();
+        if (sexCol !== -1) info.gender = String(vals[r][sexCol] || "").trim();
+        if (typeCol !== -1) info.personnelType = String(vals[r][typeCol] || "").trim();
+        return info;
+      }
+    }
+  }
+  return info;
+}
+
+function generateCsForm6Pdf_(p) {
+  var templateId = (typeof CS_FORM6_TEMPLATE_DOC_ID !== "undefined" && CS_FORM6_TEMPLATE_DOC_ID)
+    ? String(CS_FORM6_TEMPLATE_DOC_ID).trim()
+    : "1yNx-bAqHctycN_gDg95aZVIwwHrpvzBOlO7D5vamSxo";
+
+  var templateFile = DriveApp.getFileById(templateId);
+  var targetFolder = (p.empId && p.empName)
+    ? getOrCreateSubfolder_(p.empId, p.empName, "Leave_Applications")
+    : getOrCreateRootFolder_();
+
+  var safeName = String(p.empName || p.empId || "Employee").replace(/[\\/:*?"<>|]+/g, "_");
+  var baseTitle = "CS_Form_6_" + String(p.trackingNo || "LEAVE") + "_" + safeName;
+  var copyFile = templateFile.makeCopy(baseTitle + "_TMP", targetFolder);
+  var copyId = copyFile.getId();
+
+  try {
+    var doc = DocumentApp.openById(copyId);
+    var body = doc.getBody();
+    var parts = parseEmployeeNameParts_(p.empName);
+    var dateRange = (p.startDate && p.endDate && p.endDate !== p.startDate)
+      ? (p.startDate + " to " + p.endDate)
+      : (p.startDate || "");
+
+    body.replaceText("<<Tracking Number>>", String(p.trackingNo || ""));
+    body.replaceText("<<Last Name>>", parts.lastName || String(p.empName || ""));
+    body.replaceText("<<First Name>>", parts.firstName || "");
+    body.replaceText("<<Middle Name>>", parts.middleName || "");
+    body.replaceText("<<Date Submitted>>", String(p.dateSubmitted || p.approvedDate || ""));
+    body.replaceText("<<Position>>", String(p.position || ""));
+    body.replaceText("<<Salary>>", String(p.salary || ""));
+    body.replaceText("<<Leave Type>>", String(p.leaveType || ""));
+    body.replaceText("<<Days>>", String(p.days || p.workingDays || "1"));
+    body.replaceText("<<Start Date - End Date>>", dateRange);
+
+    var lt = String(p.leaveType || "").trim();
+    var typeCheckboxLabels = [
+      { rx: /^Vacation Leave$/i, label: "Vacation Leave" },
+      { rx: /^Mandatory\/Forced Leave$/i, label: "Mandatory/Forced Leave" },
+      { rx: /^Sick Leave$/i, label: "Sick Leave" },
+      { rx: /^Maternity Leave$/i, label: "Maternity Leave" },
+      { rx: /^Paternity Leave$/i, label: "Paternity Leave" },
+      { rx: /^Special Privilege Leave$/i, label: "Special Privilege Leave" },
+      { rx: /^Solo Parent Leave$/i, label: "Solo Parent Leave" },
+      { rx: /^Study Leave$/i, label: "Study Leave" },
+      { rx: /^10-Day VAWC Leave$/i, label: "10-Day VAWC Leave" },
+      { rx: /^Rehabilitation Privilege$/i, label: "Rehabilitation Privilege" },
+      { rx: /^Special Leave Benefits for Women$/i, label: "Special Leave Benefits for Women" },
+      { rx: /^Special Emergency \(Calamity\) Leave$/i, label: "Special Emergency (Calamity) Leave" },
+      { rx: /^Adoption Leave$/i, label: "Adoption Leave" }
+    ];
+    for (var i = 0; i < typeCheckboxLabels.length; i++) {
+      if (typeCheckboxLabels[i].rx.test(lt)) {
+        var escapedLbl = typeCheckboxLabels[i].label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        body.replaceText("☐\\s*" + escapedLbl, "☑ " + typeCheckboxLabels[i].label);
+        break;
+      }
+    }
+
+    if (/within/i.test(p.vacLocType || "")) {
+      body.replaceText("☐\\s*Within the Philippines", "☑ Within the Philippines: " + String(p.vacLocSpecify || ""));
+    } else if (/abroad/i.test(p.vacLocType || "")) {
+      body.replaceText("☐\\s*Abroad \\(Specify\\)", "☑ Abroad (Specify): " + String(p.vacLocSpecify || ""));
+    }
+    if (/hospital/i.test(p.sickLocType || "")) {
+      body.replaceText("☐\\s*In Hospital \\(Specify Illness\\)", "☑ In Hospital (Specify Illness): " + String(p.sickIllness || ""));
+    } else if (/out/i.test(p.sickLocType || "")) {
+      body.replaceText("☐\\s*Out Patient \\(Specify Illness\\)", "☑ Out Patient (Specify Illness): " + String(p.sickIllness || ""));
+    }
+    if (/master/i.test(p.studyPurpose || "")) {
+      body.replaceText("☐\\s*Completion of Master's Degree", "☑ Completion of Master's Degree");
+    } else if (/bar|board/i.test(p.studyPurpose || "")) {
+      body.replaceText("☐\\s*BAR/Board Examination Review", "☑ BAR/Board Examination Review");
+    }
+
+    if (/^Requested$/i.test(p.commutation || "")) {
+      body.replaceText("☐\\s*Requested", "☑ Requested");
+    } else {
+      body.replaceText("☐\\s*Not Requested", "☑ Not Requested");
+    }
+
+    if (/disapprov/i.test(p.status || "")) {
+      body.replaceText("☐\\s*For disapproval due to", "☑ For disapproval due to: " + String(p.remarks || ""));
+    } else {
+      body.replaceText("☐\\s*For approval", "☑ For approval");
+    }
+
+    doc.saveAndClose();
+
+    var pdfBlob = copyFile.getAs(MimeType.PDF).setName(baseTitle + ".pdf");
+    var pdfFile = targetFolder.createFile(pdfBlob);
+    try { pdfFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (shareErr) {}
+
+    return {
+      fileId: pdfFile.getId(),
+      viewUrl: pdfFile.getUrl(),
+      url: pdfFile.getUrl()
+    };
+  } finally {
+    try { copyFile.setTrashed(true); } catch (cleanErr) {}
+  }
+}
+
+function generateTravelPdf_(p) {
+  p = p || {};
+  var trk = String(p.trackingNo || "").trim();
+  var tType = String(p.travelType || "").trim();
+  var isLocator = /^LS-|^TNHS-LS-/i.test(trk) || /locator/i.test(tType);
+
+  var templateId = isLocator
+    ? ((typeof LOCATOR_SLIP_TEMPLATE_DOC_ID !== "undefined" && LOCATOR_SLIP_TEMPLATE_DOC_ID)
+        ? String(LOCATOR_SLIP_TEMPLATE_DOC_ID).trim()
+        : "1lMWVI7dufAgon1T8zwp8w0BH5wFofM-q7Rylce0rp9o")
+    : ((typeof TRAVEL_AUTHORITY_TEMPLATE_DOC_ID !== "undefined" && TRAVEL_AUTHORITY_TEMPLATE_DOC_ID)
+        ? String(TRAVEL_AUTHORITY_TEMPLATE_DOC_ID).trim()
+        : "1GOpk_sPI1ijhd2BfcG3KUGOm1M8LVbAAC35yYIcXF5k");
+
+  var templateFile = DriveApp.getFileById(templateId);
+  var targetFolder = (p.empId && p.empName)
+    ? getOrCreateSubfolder_(p.empId, p.empName, "Travel_Documents")
+    : getOrCreateRootFolder_();
+
+  var safeName = String(p.empName || p.empId || "Employee").replace(/[\\/:*?"<>|]+/g, "_");
+  var prefix = isLocator ? "Locator_Slip_" : "Travel_Authority_";
+  var baseTitle = prefix + (trk || "TRV") + "_" + safeName;
+  var copyFile = templateFile.makeCopy(baseTitle + "_TMP", targetFolder);
+  var copyId = copyFile.getId();
+
+  try {
+    var doc = DocumentApp.openById(copyId);
+    var body = doc.getBody();
+
+    body.replaceText("<<Tracking Number>>", trk);
+    body.replaceText("<<Name>>", String(p.empName || ""));
+    body.replaceText("<<Position>>", String(p.position || ""));
+    body.replaceText("<<Purpose>>", String(p.purpose || ""));
+    body.replaceText("<<Destination>>", String(p.destination || ""));
+
+    if (isLocator) {
+      body.replaceText("<<Date & Time>>", String(p.dates || ""));
+      var bizCheck = String(p.travelCategory || p.travelType || p.remarks || "");
+      if (/official\s*business|\bOB\b/i.test(bizCheck)) {
+        body.replaceText("\\[\\s*\\]\\s*Official Business", "[ ✓ ] Official Business");
+      } else if (/official\s*time|\bOT\b/i.test(bizCheck)) {
+        body.replaceText("\\[\\s*\\]\\s*Official Time", "[ ✓ ] Official Time");
+      }
+    } else {
+      body.replaceText("<<Host>>", String(p.host || ""));
+      body.replaceText("<<Inclusive Dates>>", String(p.dates || ""));
+      body.replaceText("<<Fund Source>>", String(p.fundSource || ""));
+      body.replaceText("<<Date Submitted>>", String(p.dateSubmitted || p.approvedDate || ""));
+    }
+
+    doc.saveAndClose();
+
+    var pdfBlob = copyFile.getAs(MimeType.PDF).setName(baseTitle + ".pdf");
+    var pdfFile = targetFolder.createFile(pdfBlob);
+    try {
+      pdfFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {}
+
+    var previewUrl = normalizeDrivePreviewUrl_(pdfFile.getUrl());
+    return {
+      fileId: pdfFile.getId(),
+      viewUrl: previewUrl,
+      url: previewUrl,
+      pdfUrl: previewUrl
+    };
+  } finally {
+    try { copyFile.setTrashed(true); } catch (cleanErr) {}
+  }
+}
+
+function decideLeaveRow_(trackingNo, status, remarks, approver) {
+  var ss = getSpreadsheet_();
+  var sheet = findHrisTargetSheet_(ss, "leave", trackingNo);
+
+  var data = sheet.getDataRange().getValues();
+  if (data.length < 2) {
+    throw new Error("No leave records found in " + sheet.getName() + ".");
+  }
+
+  var headers = data[0].map(function (h) { return String(h || "").trim(); });
+  var trkCol = findHeaderColIndex_(headers, [/tracking/i, /ref/i, /control/i, /^id$/i]);
+  if (trkCol === -1) trkCol = 0;
+
+  var targetRowIdx = -1;
+  for (var r = 1; r < data.length; r++) {
+    if (String(data[r][trkCol] || "").trim().toLowerCase() === trackingNo.toLowerCase()) {
+      targetRowIdx = r;
+      break;
+    }
+  }
+  if (targetRowIdx === -1) {
+    throw new Error("Leave tracking number '" + trackingNo + "' not found in " + sheet.getName() + ".");
+  }
+
+  var rowVals = data[targetRowIdx];
+  var statusCol = ensureColumnByHeader_(sheet, headers, "Status", [/^status$/i, /approval/i]);
+  var remarksCol = ensureColumnByHeader_(sheet, headers, "Admin Remarks", [/admin\s*remarks/i, /remarks/i, /reason/i]);
+  var approverCol = ensureColumnByHeader_(sheet, headers, "Approved By", [/approved\s*by/i, /action\s*by/i]);
+  var actionDateCol = ensureColumnByHeader_(sheet, headers, "Action Date", [/action\s*date/i, /approved\s*date/i]);
+  var pdfCol = ensureColumnByHeader_(sheet, headers, "PDF Link", [/pdf/i, /form\s*6/i, /file\s*url/i]);
+
+  var dateFiledCol = findHeaderColIndex_(headers, [/timestamp/i, /date\s*filed/i, /submitted/i, /^date$/i]);
+  var empIdCol = findHeaderColIndex_(headers, [/emp.*id/i, /employee\s*id/i]);
+  var empNameCol = findHeaderColIndex_(headers, [/emp.*name/i, /full\s*name/i, /^name$/i]);
+  var typeCol = findHeaderColIndex_(headers, [/leave\s*type/i, /^type$/i]);
+  var startCol = findHeaderColIndex_(headers, [/start/i, /from/i, /inclusive/i]);
+  var endCol = findHeaderColIndex_(headers, [/end/i, /^to$/i]);
+  var daysCol = findHeaderColIndex_(headers, [/days/i, /working/i]);
+  var emailCol = findHeaderColIndex_(headers, [/email/i]);
+  var posCol = findHeaderColIndex_(headers, [/position/i]);
+  var salCol = findHeaderColIndex_(headers, [/salary/i]);
+  var commCol = findHeaderColIndex_(headers, [/commutation/i]);
+  var detailsCol = findHeaderColIndex_(headers, [/detail/i, /location/i, /illness/i]);
+
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var empId = empIdCol !== -1 ? String(rowVals[empIdCol] || "").trim() : "";
+  var empName = empNameCol !== -1 ? String(rowVals[empNameCol] || "").trim() : "";
+  var leaveType = typeCol !== -1 ? String(rowVals[typeCol] || "").trim() : "Leave";
+  var startDate = startCol !== -1 ? formatCellDisplay_(rowVals[startCol], tz) : "";
+  var endDate = endCol !== -1 ? formatCellDisplay_(rowVals[endCol], tz) : startDate;
+  var dateSubmitted = dateFiledCol !== -1 ? formatCellDisplay_(rowVals[dateFiledCol], tz) : "";
+  var days = daysCol !== -1 ? (Number(rowVals[daysCol]) || 1) : 1;
+  var empEmail = emailCol !== -1 ? String(rowVals[emailCol] || "").trim() : "";
+  var existingPdfUrl = String(rowVals[pdfCol] || "").trim();
+
+  var empMeta = lookupEmployeeProfileForForm6_(ss, empId, empName);
+  var position = (posCol !== -1 && rowVals[posCol]) ? String(rowVals[posCol]).trim() : empMeta.position;
+  var salary = (salCol !== -1 && rowVals[salCol]) ? String(rowVals[salCol]).trim() : empMeta.salary;
+  var commutation = (commCol !== -1 && rowVals[commCol]) ? String(rowVals[commCol]).trim() : "Not Requested";
+  var detailsRaw = (detailsCol !== -1 && rowVals[detailsCol]) ? String(rowVals[detailsCol]).trim() : "";
+
+  var sheetRowNum = targetRowIdx + 1;
+  var nowStr = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd hh:mm a");
+
+  sheet.getRange(sheetRowNum, statusCol + 1).setValue(status);
+  if (remarks) sheet.getRange(sheetRowNum, remarksCol + 1).setValue(remarks);
+  sheet.getRange(sheetRowNum, approverCol + 1).setValue(approver);
+  sheet.getRange(sheetRowNum, actionDateCol + 1).setValue(nowStr);
+
+  var pdfUrl = existingPdfUrl;
+  if (status === "Approved") {
+    try {
+      var pdfPayload = {
+        trackingNo: trackingNo,
+        empId: empId,
+        empName: empName,
+        position: position,
+        salary: salary,
+        dateSubmitted: dateSubmitted || nowStr,
+        leaveType: leaveType,
+        startDate: startDate,
+        endDate: endDate,
+        days: days,
+        workingDays: days,
+        commutation: commutation,
+        vacLocType: /abroad/i.test(detailsRaw) ? "Abroad" : (/within/i.test(detailsRaw) ? "Within the Philippines" : ""),
+        vacLocSpecify: detailsRaw,
+        sickLocType: /hospital/i.test(detailsRaw) ? "In Hospital" : (/out/i.test(detailsRaw) ? "Out Patient" : ""),
+        sickIllness: detailsRaw,
+        status: status,
+        remarks: remarks,
+        approver: approver,
+        approvedDate: nowStr
+      };
+      var generated = generateCsForm6Pdf_(pdfPayload);
+      if (generated && (generated.viewUrl || generated.url)) {
+        pdfUrl = generated.viewUrl || generated.url;
+        sheet.getRange(sheetRowNum, pdfCol + 1).setValue(pdfUrl);
+      }
+    } catch (pdfErr) {
+      Logger.log("CS Form 6 PDF generation warning for " + trackingNo + ": " + pdfErr);
+    }
+
+    try {
+      if (typeof applyApprovedLeaveCreditDeduction_ === "function") {
+        applyApprovedLeaveCreditDeduction_(empId, leaveType, days, trackingNo, startDate, endDate);
+      }
+    } catch (credErr) {
+      Logger.log("Credit deduction warning for " + trackingNo + ": " + credErr);
+    }
+  }
+
+  if (empEmail && empEmail.indexOf("@") !== -1) {
+    try {
+      var subj = "[TNHS HRIS] Leave Application " + status + " (" + trackingNo + ")";
+      var body =
+        "Dear " + (empName || "Employee") + ",\n\n" +
+        "Your application for " + leaveType + " (" + trackingNo + ") covering " + startDate +
+        (endDate && endDate !== startDate ? " to " + endDate : "") + " (" + days + " day/s) has been " + status.toUpperCase() +
+        " by " + approver + ".\n" +
+        (remarks ? "Remarks: " + remarks + "\n" : "") +
+        (pdfUrl ? "\nApproved CS Form No. 6 PDF: " + pdfUrl + "\n" : "") +
+        "\n— TNHS Human Resource & Leave Administration";
+      MailApp.sendEmail(empEmail, subj, body);
+    } catch (mailErr) {
+      Logger.log("Leave decision email warning: " + mailErr);
+    }
+  }
+
+  if (typeof invalidateDashboardCache_ === "function") {
+    try { invalidateDashboardCache_(); } catch (e) {}
+  }
+
+  return {
+    ok: true,
+    status: status,
+    trackingNo: trackingNo,
+    pdfUrl: pdfUrl,
+    message: "Leave " + trackingNo + " marked as " + status + (pdfUrl ? " and CS Form No. 6 PDF generated." : ".")
+  };
+}
+
+function decideTravelRow_(trackingNo, status, remarks, approver) {
+  var ss = getSpreadsheet_();
+  var sheet = findHrisTargetSheet_(ss, "travel", trackingNo);
+
+  var data = sheet.getDataRange().getValues();
+  if (data.length < 2) {
+    throw new Error("No travel records found in " + sheet.getName() + ".");
+  }
+
+  var headers = data[0].map(function (h) { return String(h || "").trim(); });
+  var trkCol = findHeaderColIndex_(headers, [/tracking/i, /ref/i, /control/i, /^id$/i]);
+  if (trkCol === -1) trkCol = 0;
+
+  var targetRowIdx = -1;
+  for (var r = 1; r < data.length; r++) {
+    if (String(data[r][trkCol] || "").trim().toLowerCase() === trackingNo.toLowerCase()) {
+      targetRowIdx = r;
+      break;
+    }
+  }
+  if (targetRowIdx === -1) {
+    throw new Error("Travel tracking number '" + trackingNo + "' not found in " + sheet.getName() + ".");
+  }
+
+  var rowVals = data[targetRowIdx];
+  var statusCol = ensureColumnByHeader_(sheet, headers, "Status", [/^status$/i, /approval/i]);
+  var remarksCol = ensureColumnByHeader_(sheet, headers, "Admin Remarks", [/admin\s*remarks/i, /remarks/i, /reason/i]);
+  var approverCol = ensureColumnByHeader_(sheet, headers, "Approved By", [/approved\s*by/i, /action\s*by/i]);
+  var actionDateCol = ensureColumnByHeader_(sheet, headers, "Action Date", [/action\s*date/i, /approved\s*date/i]);
+  var pdfCol = ensureColumnByHeader_(sheet, headers, "PDF Link", [/pdf/i, /file\s*url/i, /document\s*link/i]);
+
+  var empIdCol = findHeaderColIndex_(headers, [/emp.*id/i, /employee\s*id/i]);
+  var empNameCol = findHeaderColIndex_(headers, [/emp.*name/i, /full\s*name/i, /^name$/i]);
+  var posCol = findHeaderColIndex_(headers, [/position/i, /designation/i]);
+  var typeCol = findHeaderColIndex_(headers, [/travel\s*type/i, /^type$/i]);
+  var purpCol = findHeaderColIndex_(headers, [/purpose/i, /reason/i]);
+  var hostCol = findHeaderColIndex_(headers, [/host/i, /sponsor/i]);
+  var fundCol = findHeaderColIndex_(headers, [/fund/i, /source/i]);
+  var dateSubCol = findHeaderColIndex_(headers, [/timestamp/i, /date\s*filed/i, /submitted/i]);
+  var destCol = findHeaderColIndex_(headers, [/destination/i, /venue/i, /place/i]);
+  var dateCol = findHeaderColIndex_(headers, [/date/i, /inclusive/i, /start/i]);
+  var emailCol = findHeaderColIndex_(headers, [/email/i]);
+
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+  var empId = empIdCol !== -1 ? String(rowVals[empIdCol] || "").trim() : "";
+  var empName = empNameCol !== -1 ? String(rowVals[empNameCol] || "").trim() : "";
+  var travelType = typeCol !== -1 ? String(rowVals[typeCol] || "").trim() : "Travel Document";
+  var destination = destCol !== -1 ? String(rowVals[destCol] || "").trim() : "";
+  var dates = dateCol !== -1 ? formatCellDisplay_(rowVals[dateCol], tz) : "";
+  var existingPdfUrl = normalizeDrivePreviewUrl_(rowVals[pdfCol]);
+  var empMeta = lookupEmployeeProfileForForm6_(ss, empId, empName);
+
+  // Parse PENDING_META JSON saved by submitTravelFromPortal (Column K)
+  var pendingMeta = {};
+  var rawExistingRemarks = remarksCol !== -1 ? String(rowVals[remarksCol] || "").trim() : "";
+  if (rawExistingRemarks.indexOf("PENDING_META:") === 0) {
+    try {
+      pendingMeta = JSON.parse(rawExistingRemarks.replace(/^PENDING_META:/, "")) || {};
+    } catch (e) {}
+  }
+
+var empEmail = emailCol !== -1 ? String(rowVals[emailCol] || "").trim() : "";
+  if (!empEmail && pendingMeta.email) {
+    empEmail = String(pendingMeta.email).trim();
+  }
+  if ((!empEmail || empEmail.indexOf("@") === -1) && typeof lookupEmployeeProfileForPdf_ === "function") {
+    try {
+      var prof = lookupEmployeeProfileForPdf_(empId, empName);
+      if (prof && prof.email) empEmail = String(prof.email).trim();
+    } catch (e) {}
+  }
+
+  var sheetRowNum = targetRowIdx + 1;
+  var nowStr = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd hh:mm a");
+
+  sheet.getRange(sheetRowNum, statusCol + 1).setValue(status);
+  if (remarks) sheet.getRange(sheetRowNum, remarksCol + 1).setValue(remarks);
+  sheet.getRange(sheetRowNum, approverCol + 1).setValue(approver);
+  sheet.getRange(sheetRowNum, actionDateCol + 1).setValue(nowStr);
+
+  var pdfUrl = existingPdfUrl;
+  if (status === "Approved") {
+    try {
+      var trvPayload = {
+        trackingNo: trackingNo,
+        empId: empId,
+        empName: empName,
+        position: (posCol !== -1 && rowVals[posCol]) ? String(rowVals[posCol]).trim() : empMeta.position,
+        purpose: purpCol !== -1 ? String(rowVals[purpCol] || "").trim() : "",
+        host: (hostCol !== -1 && rowVals[hostCol]) ? String(rowVals[hostCol]).trim() : (pendingMeta.hostSponsor || ""),
+        fundSource: (fundCol !== -1 && rowVals[fundCol]) ? String(rowVals[fundCol]).trim() : (pendingMeta.fundSource || ""),
+        dateSubmitted: dateSubCol !== -1 ? formatCellDisplay_(rowVals[dateSubCol], tz) : nowStr,
+        travelType: travelType,
+        travelCategory: pendingMeta.nature || "",
+        destination: destination,
+        dates: dates + (pendingMeta.timeSchedule ? " (" + pendingMeta.timeSchedule + ")" : ""),
+        days: (function() {
+          var metaDays = parseFloat(pendingMeta.travelDays);
+          if (!isNaN(metaDays) && metaDays >= 1) return metaDays;
+          var parts = String(dates || "").split(/\s+to\s+/i);
+          var d1 = new Date(parts[0]);
+          var d2 = new Date(parts[1] || parts[0]);
+          if (!isNaN(d1.getTime()) && !isNaN(d2.getTime()) && d2 >= d1) {
+            var m1 = new Date(d1.getFullYear(), d1.getMonth(), d1.getDate());
+            var m2 = new Date(d2.getFullYear(), d2.getMonth(), d2.getDate());
+            return Math.max(1, Math.round((m2.getTime() - m1.getTime()) / 86400000) + 1);
+          }
+          return 1;
+        })(),
+        status: status,
+        remarks: remarks,
+        approver: approver,
+        approvedDate: nowStr
+      };
+      var generated = null;
+      if (typeof generateTravelPdf_ === "function") {
+        generated = generateTravelPdf_(trvPayload);
+      } else if (typeof buildApprovedTravelPdf_ === "function") {
+        generated = buildApprovedTravelPdf_(trvPayload);
+      }
+      var rawNewUrl = (generated && (generated.viewUrl || generated.url || generated.pdfUrl)) ||
+                      (typeof generated === "string" ? generated : "");
+      if (rawNewUrl) {
+        pdfUrl = normalizeDrivePreviewUrl_(rawNewUrl);
+        sheet.getRange(sheetRowNum, pdfCol + 1).setValue(pdfUrl);
+      }
+    } catch (pdfErr) {
+      Logger.log("Travel PDF generation warning for " + trackingNo + ": " + pdfErr);
+    }
+  }
+
+  if (empEmail && empEmail.indexOf("@") !== -1) {
+    try {
+      var subj = "[TNHS HRIS] " + travelType + " " + status + " (" + trackingNo + ")";
+      var body =
+        "Dear " + (empName || "Employee") + ",\n\n" +
+        "Your " + travelType + " (" + trackingNo + ")" + (destination ? " to " + destination : "") +
+        (dates ? " on " + dates : "") + " has been " + status.toUpperCase() + " by " + approver + ".\n" +
+        (remarks ? "Remarks: " + remarks + "\n" : "") +
+        (pdfUrl ? "\nApproved Document PDF: " + pdfUrl + "\n" : "") +
+        "\n— TNHS Human Resource & Leave Administration";
+      MailApp.sendEmail(empEmail, subj, body);
+    } catch (mailErr) {
+      Logger.log("Travel decision email warning: " + mailErr);
+    }
+  }
+
+  if (typeof invalidateDashboardCache_ === "function") {
+    try { invalidateDashboardCache_(); } catch (e) {}
+  }
+
+  return {
+    ok: true,
+    status: status,
+    trackingNo: trackingNo,
+    pdfUrl: pdfUrl,
+    message: travelType + " " + trackingNo + " marked as " + status + "."
+  };
+}
+
+/**
+ * ============================================================================
+ * FAST PIN-PROTECTED DELETION OF LEAVE OR TRAVEL ENTRIES (PIN: 302029)
+ * ============================================================================
+ */
+
+function fastTrashDriveFilesFromRow_(rowValues) {
+  var trashedCount = 0;
+  var seenIds = {};
+  for (var c = 0; c < rowValues.length; c++) {
+    var cellStr = String(rowValues[c] || "").trim();
+    if (!cellStr || cellStr.indexOf("drive.google.com") === -1) continue;
+    if (cellStr.indexOf("/folders/") !== -1 && cellStr.indexOf("/file/") === -1) continue;
+
+    var matches = cellStr.match(/[-\w]{25,}/g) || [];
+    for (var m = 0; m < matches.length; m++) {
+      var fileId = matches[m];
+      if (seenIds[fileId]) continue;
+      seenIds[fileId] = true;
+      try {
+        if (typeof Drive !== "undefined" && Drive.Files && typeof Drive.Files.update === "function") {
+          Drive.Files.update({ trashed: true }, fileId, undefined, { supportsAllDrives: true });
+        } else {
+          DriveApp.getFileById(fileId).setTrashed(true);
+        }
+        trashedCount++;
+      } catch (e) {
+        try { DriveApp.getFileById(fileId).setTrashed(true); trashedCount++; } catch (e2) {}
+      }
+    }
+  }
+  return trashedCount;
+}
+
+function trashLeavePdfByTrackingNo_(empId, empName, trackingNo, pdfUrl) {
+  var trashed = 0;
+  var trkUp = String(trackingNo || "").trim().toUpperCase();
+
+  if (pdfUrl) {
+    var m = String(pdfUrl).match(/[-\w]{25,}/);
+    if (m) {
+      try {
+        if (typeof Drive !== "undefined" && Drive.Files && typeof Drive.Files.update === "function") {
+          Drive.Files.update({ trashed: true }, m[0], undefined, { supportsAllDrives: true });
+        } else {
+          DriveApp.getFileById(m[0]).setTrashed(true);
+        }
+        trashed++;
+      } catch (e) {
+        try { DriveApp.getFileById(m[0]).setTrashed(true); trashed++; } catch (e2) {}
+      }
+    }
+  }
+
+  if (!trkUp) return trashed;
+
+  try {
+    var empFolder = null;
+    if (empId || empName) {
+      var root = getOrCreateRootFolder_();
+      var idClean = String(empId || "").trim().replace(/\.0$/, "").toLowerCase();
+      var nameClean = String(empName || "").trim().toLowerCase();
+      var subIt = root.getFolders();
+      while (subIt.hasNext()) {
+        var f = subIt.next();
+        var fn = f.getName().trim().toLowerCase();
+        if ((idClean && (fn.indexOf(idClean + " ") === 0 || fn.indexOf(idClean + "-") === 0 || fn === idClean)) ||
+            (nameClean && fn.indexOf(nameClean) !== -1)) {
+          empFolder = f;
+          break;
+        }
+      }
+    }
+    if (empFolder) {
+      var folderNames = ["Leave_Applications", "Common Leaves", "Wellness Leave"];
+      for (var i = 0; i < folderNames.length; i++) {
+        var folders = empFolder.getFoldersByName(folderNames[i]);
+        while (folders.hasNext()) {
+          var sub = folders.next();
+          var files = sub.getFiles();
+          while (files.hasNext()) {
+            var file = files.next();
+            if (file.getName().toUpperCase().indexOf(trkUp) !== -1) {
+              file.setTrashed(true);
+              trashed++;
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    Logger.log("trashLeavePdfByTrackingNo_ warning: " + err.message);
+  }
+
+  // Global Drive search fallback so orphaned PDFs in any subfolder are also trashed
+  if (/^TNHS-/i.test(trkUp)) {
+    try {
+      var safeTrk = trkUp.replace(/'/g, "\\'");
+      var gIt = DriveApp.searchFiles("trashed = false and title contains '" + safeTrk + "'");
+      while (gIt.hasNext()) {
+        var gf = gIt.next();
+        if (gf.getMimeType() === MimeType.PDF || /\.pdf$/i.test(gf.getName())) {
+          try {
+            if (typeof Drive !== "undefined" && Drive.Files && typeof Drive.Files.update === "function") {
+              Drive.Files.update({ trashed: true }, gf.getId(), undefined, { supportsAllDrives: true });
+            } else {
+              gf.setTrashed(true);
+            }
+            trashed++;
+          } catch (ge) {
+            try { gf.setTrashed(true); trashed++; } catch (ge2) {}
+          }
+        }
+      }
+    } catch (gErr) {
+      Logger.log("trashLeavePdfByTrackingNo_ global search warning: " + gErr.message);
+    }
+  }
+
+  return trashed;
+}
+
+function recordDeletedLeaveTombstoneFallback_(formWb, mainSs, trackingNo, empName, incDates, status, fileIds) {
+  var cleanTrk = String(trackingNo || "").trim().toUpperCase();
+  if (!cleanTrk && !empName) return;
+  if (typeof recordDeletedLeaveTombstone_ === "function") {
+    recordDeletedLeaveTombstone_(formWb, mainSs, cleanTrk, empName, incDates, status, fileIds);
+    return;
+  }
+  var targets = [formWb, mainSs].filter(Boolean);
+  targets.forEach(function (wb) {
+    try {
+      var sh = wb.getSheetByName("Deleted_Leaves");
+      if (!sh) {
+        sh = wb.insertSheet("Deleted_Leaves");
+        sh.appendRow([
+          "Deleted_At",
+          "Tracking_No",
+          "Employee_Name",
+          "Inclusive_Dates",
+          "Status_Before_Delete",
+          "File_IDs"
+        ]);
+      }
+      sh.appendRow([
+        new Date(),
+        cleanTrk,
+        String(empName || "").trim(),
+        String(incDates || "").trim(),
+        String(status || "Deleted").trim(),
+        (fileIds || []).join(", ")
+      ]);
+    } catch (e) {
+      Logger.log("Deleted_Leaves tombstone write warning: " + e.message);
+    }
+  });
+}
+
+function deleteLeaveOrTravelApplication(arg1, arg2, arg3) {
+  var trackingNo = "";
+  var pin = "";
+  var payloadEmpId = "";
+  var payloadEmpName = "";
+  var payloadIncDates = "";
+  var payloadPdfUrl = "";
+  var payloadFileId = "";
+  var payloadSheetRow = 0;
+  var payloadFormSheetRow = 0;
+
+  if (arg1 && typeof arg1 === "object") {
+    trackingNo = String(arg1.trackingNo || arg1.id || "").trim();
+    pin = String(arg1.pin || arg1.securityCode || arg1.code || "").trim();
+    payloadEmpId = String(arg1.empId || "").trim();
+    payloadEmpName = String(arg1.empName || "").trim();
+    payloadIncDates = String(arg1.incDates || "").trim();
+    payloadPdfUrl = String(arg1.pdfUrl || arg1.docLink || "").trim();
+    payloadFileId = String(arg1.fileId || arg1.driveFileId || "").trim();
+    payloadSheetRow = Number(arg1.sheetRow || 0);
+    payloadFormSheetRow = Number(arg1.formSheetRow || 0);
+  } else {
+    trackingNo = String(arg1 || "").trim();
+    pin = String(arg2 || "").trim();
+  }
+
+  if (pin !== "302029") {
+    throw new Error("Invalid Admin Security Code. Deletion cancelled.");
+  }
+
+  // Detect placeholder tracking numbers like "ROW-2" and extract the row hint
+  var isPlaceholderTrk = !trackingNo || /^ROW-\d+$/i.test(trackingNo) || trackingNo === "—";
+  var realTrackingNo = isPlaceholderTrk ? "" : trackingNo;
+  if (/^ROW-(\d+)$/i.test(trackingNo)) {
+    var rowMatch = trackingNo.match(/^ROW-(\d+)$/i);
+    var parsedRow = Number(rowMatch[1]);
+    if (!payloadSheetRow && parsedRow >= 2) payloadSheetRow = parsedRow;
+    if (!payloadFormSheetRow && parsedRow >= 2) payloadFormSheetRow = parsedRow;
+  }
+
+  // If trackingNo is a placeholder but the PDF URL contains a real TNHS tracking number, extract it
+  if (!realTrackingNo && payloadPdfUrl) {
+    var urlTrk = payloadPdfUrl.match(/(TNHS-[A-Z]+-\d{4}-\d+)/i);
+    if (urlTrk) realTrackingNo = urlTrk[1].toUpperCase();
+  }
+
+  if (!realTrackingNo && !payloadSheetRow && !payloadFormSheetRow && !(payloadEmpName && payloadIncDates)) {
+    throw new Error("Missing Tracking Number or row reference to delete.");
+  }
+
+  var ss = getSpreadsheet_();
+  var formWb = (typeof getLeaveFormWorkbook_ === "function") ? getLeaveFormWorkbook_() : null;
+  var tz = Session.getScriptTimeZone() || "Asia/Manila";
+
+  var totalDeletedRows = 0;
+  var trashedPdfs = 0;
+  var touchedSheets = [];
+  var collectedFileIds = [];
+  if (payloadFileId) collectedFileIds.push(payloadFileId);
+  if (payloadPdfUrl) collectedFileIds.push(payloadPdfUrl);
+  var capturedMeta = {
+    empId: payloadEmpId,
+    empName: payloadEmpName,
+    startDate: "",
+    incDates: payloadIncDates
+  };
+
+  function captureIdsFromRow_(rowArr) {
+    if (!rowArr || !rowArr.length) return;
+    for (var k = 0; k < rowArr.length; k++) {
+      var val = String(rowArr[k] || "").trim();
+      if (!val) continue;
+      if (/drive\.google\.com/i.test(val) || /docs\.google\.com/i.test(val)) {
+        var m = val.match(/[-\w]{25,}/);
+        if (m) collectedFileIds.push(m[0]);
+      }
+    }
+  }
+
+  function collectTargetSheetsFromWb_(wb) {
+    var list = [];
+    if (!wb) return list;
+    var sheets = wb.getSheets();
+    for (var s = 0; s < sheets.length; s++) {
+      var sName = sheets[s].getName();
+      if (/^(HRIS_|Employees|Employee|Master Roster|Directory|Portal_Links|Settings|Audit|Deleted_Leaves)/i.test(sName)) {
+        continue;
+      }
+      if (/^form\s*responses?\s*1?$/i.test(sName.trim()) || /leave|travel|locator|filed|filing|portal_logs|application|request/i.test(sName)) {
+        list.push(sheets[s]);
+      }
+    }
+    return list;
+  }
+
+  var targetSheets = collectTargetSheetsFromWb_(formWb).concat(collectTargetSheetsFromWb_(ss));
+  if (!targetSheets.length) targetSheets = ss.getSheets();
+
+  // Pass 1: Match by real Tracking Number across both workbooks
+  if (realTrackingNo) {
+    for (var i = 0; i < targetSheets.length; i++) {
+      var sh = targetSheets[i];
+      if (sh.getLastRow() < 2) continue;
+
+      var hits = sh.createTextFinder(realTrackingNo).matchCase(false).findAll();
+      if (!hits || !hits.length) continue;
+
+      var rowSet = {};
+      for (var h = 0; h < hits.length; h++) {
+        var rNum = hits[h].getRow();
+        if (rNum >= 2) rowSet[rNum] = true;
+      }
+
+      var rowNums = Object.keys(rowSet).map(Number).sort(function (a, b) { return b - a; });
+      if (!rowNums.length) continue;
+
+      var headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (v) { return String(v || "").trim(); });
+      var empIdCol = findHeaderColIndex_(headers, [/emp.*id/i, /employee\s*no/i, /employee\s*number/i]);
+      var empNameCol = findHeaderColIndex_(headers, [/emp.*name/i, /full\s*name/i, /^name$/i]);
+      var startCol = findHeaderColIndex_(headers, [/start/i, /from/i, /inclusive/i, /^date$/i]);
+
+      for (var d = 0; d < rowNums.length; d++) {
+        var delRow = rowNums[d];
+        var rowVals = sh.getRange(delRow, 1, 1, sh.getLastColumn()).getValues()[0];
+        if (!capturedMeta.empId && empIdCol !== -1) {
+          capturedMeta.empId = String(rowVals[empIdCol] || "").trim().replace(/\.0$/, "");
+        }
+        if (!capturedMeta.empName && empNameCol !== -1) {
+          capturedMeta.empName = String(rowVals[empNameCol] || "").trim();
+        }
+        if (!capturedMeta.startDate && startCol !== -1) {
+          capturedMeta.startDate = formatCellDisplay_(rowVals[startCol], tz);
+        }
+        captureIdsFromRow_(rowVals);
+        trashedPdfs += fastTrashDriveFilesFromRow_(rowVals);
+        sh.deleteRow(delRow);
+      }
+
+      totalDeletedRows += rowNums.length;
+      touchedSheets.push(sh.getName() + " (" + rowNums.length + ")");
+    }
+  }
+
+  // Pass 2: Fallback for placeholder ROW-X entries across Form Responses 1, Leave & Filing Logs
+  var matchDateStr = (capturedMeta.incDates || capturedMeta.startDate || "").trim();
+  for (var j = 0; j < targetSheets.length; j++) {
+    var fSh = targetSheets[j];
+    var fName = fSh.getName();
+    var isFormResp = /^form\s*responses?\s*1?$/i.test(fName.trim());
+    var isFilingLog = /filing|portal_logs|leave_logs|leave_applications|travel_logs|locator_logs/i.test(fName.trim());
+    if (!isFormResp && !isFilingLog) continue;
+    if (fSh.getLastRow() < 2) continue;
+
+    var fValsAll = fSh.getDataRange().getValues();
+    var hintRow = isFormResp ? (payloadFormSheetRow || payloadSheetRow) : payloadSheetRow;
+    var deletedInSheet = 0;
+
+    for (var r = fValsAll.length - 1; r >= 1; r--) {
+      var rowOneBased = r + 1;
+      var rowArr = fValsAll[r];
+      var rowText = rowArr.map(function (c) { return formatCellDisplay_(c, tz); }).join(" | ").toUpperCase();
+
+      var matched = false;
+      if (realTrackingNo && rowText.indexOf(realTrackingNo.toUpperCase()) !== -1) {
+        matched = true;
+      } else if (hintRow && rowOneBased === hintRow) {
+        if (!capturedMeta.empName || rowText.indexOf(capturedMeta.empName.toUpperCase()) !== -1) {
+          matched = true;
+        }
+      } else if (capturedMeta.empName && matchDateStr && matchDateStr !== "—") {
+        if (rowText.indexOf(capturedMeta.empName.toUpperCase()) !== -1 &&
+            rowText.indexOf(matchDateStr.toUpperCase()) !== -1) {
+          matched = true;
+        }
+      }
+
+      if (matched) {
+        if (!capturedMeta.empId) {
+          var idMatch = rowText.match(/\b\d{6,8}\b/);
+          if (idMatch) capturedMeta.empId = idMatch[0];
+        }
+        captureIdsFromRow_(rowArr);
+        trashedPdfs += fastTrashDriveFilesFromRow_(rowArr);
+        fSh.deleteRow(rowOneBased);
+        deletedInSheet++;
+      }
+    }
+
+    if (deletedInSheet > 0) {
+      totalDeletedRows += deletedInSheet;
+      touchedSheets.push(fName + " (" + deletedInSheet + ")");
+    }
+  }
+
+  // Pass 3: Guaranteed Drive PDF trash in Leave_Applications + legacy folders + global search
+  if (typeof trashLeaveDriveFiles_ === "function") {
+    try {
+      trashedPdfs += trashLeaveDriveFiles_(collectedFileIds, realTrackingNo || trackingNo, capturedMeta.empName) || 0;
+    } catch (tErr) {
+      Logger.log("trashLeaveDriveFiles_ warning: " + tErr.message);
+    }
+  }
+  trashedPdfs += trashLeavePdfByTrackingNo_(
+    capturedMeta.empId,
+    capturedMeta.empName,
+    realTrackingNo || trackingNo,
+    payloadPdfUrl
+  );
+
+  // Pass 4: Cascade cleanup across Filing_Logs and USED/WELLNESS ledgers if present
+  var cascadeTrashed = 0;
+  if (typeof cascadeDeleteLeaveOrTravelArtifacts_ === "function") {
+    try {
+      cascadeTrashed = cascadeDeleteLeaveOrTravelArtifacts_(ss, {
+        trackingNo: realTrackingNo || trackingNo,
+        empId: capturedMeta.empId,
+        empName: capturedMeta.empName,
+        incDates: capturedMeta.incDates || capturedMeta.startDate,
+        pdfUrl: payloadPdfUrl
+      }) || 0;
+      trashedPdfs += cascadeTrashed;
+    } catch (cErr) {
+      Logger.log("cascadeDeleteLeaveOrTravelArtifacts_ warning: " + cErr.message);
+    }
+  }
+
+  // Always write a cross-project tombstone in Deleted_Leaves so deleted filings never reappear
+  var effectiveTrk = realTrackingNo || (isPlaceholderTrk ? "" : trackingNo);
+  recordDeletedLeaveTombstoneFallback_(
+    formWb,
+    ss,
+    effectiveTrk,
+    capturedMeta.empName,
+    capturedMeta.incDates || capturedMeta.startDate,
+    "Deleted",
+    collectedFileIds
+  );
+
+  var displayLabel = realTrackingNo || trackingNo || ("Row " + (payloadSheetRow || payloadFormSheetRow));
+  if (totalDeletedRows === 0 && trashedPdfs === 0) {
+    throw new Error("Entry '" + displayLabel + "' was not found.");
+  }
+
+  if (typeof logAdminAudit_ === "function") {
+    try {
+      logAdminAudit_("Delete Leave/Travel Entry", "Deleted " + displayLabel + " (" + touchedSheets.join(", ") + ")");
+    } catch (e) {}
+  }
+
+  if (typeof invalidateDashboardCache_ === "function") {
+    try { invalidateDashboardCache_(); } catch (e) {}
+  }
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, "LEAVE"); } catch (e) {}
+  }
+
+  return {
+    ok: true,
+    trackingNo: displayLabel,
+    deletedRows: totalDeletedRows,
+    trashedPdfs: trashedPdfs,
+    message: "Deleted " + displayLabel + (trashedPdfs ? " and trashed " + trashedPdfs + " PDF(s)." : ".")
+  };
+}
+
+/* ============================================================================
+ * EVIDENCE UPLOAD & CLIENT HRIS RPC WRAPPERS
+ * ============================================================================ */
+
+function getOrCreateEmployeeEvidenceFolder_(empId, empName) {
+  var empFolder = getOrCreateEmployee201Folder_(empId, empName);
+  var subName = "Service Credits Evidence";
+  var it = empFolder.getFoldersByName(subName);
+  return it.hasNext() ? it.next() : empFolder.createFolder(subName);
+}
+
+function uploadCreditEvidenceFiles(payload) {
+  try {
+    if (!payload || !payload.empId) {
+      throw new Error("Missing employee ID.");
+    }
+    var files = Array.isArray(payload.files) ? payload.files : [];
+    if (!files.length) {
+      throw new Error("No evidence files provided.");
+    }
+
+    var empId = String(payload.empId).trim();
+    var empName = String(payload.empName || "").trim() || lookupEmployeeNameById_(empId);
+    var empFolder = getOrCreateEmployeeEvidenceFolder_(empId, empName);
+
+    var uploaded = [];
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      if (!f || !f.base64Data) continue;
+
+      var rawBase64 = String(f.base64Data);
+      var commaIdx = rawBase64.indexOf(",");
+      if (commaIdx !== -1 && rawBase64.substring(0, commaIdx).indexOf("base64") !== -1) {
+        rawBase64 = rawBase64.substring(commaIdx + 1);
+      }
+
+      var fileName = String(f.fileName || f.name || ("evidence_" + (i + 1))).trim();
+      var mimeType = String(f.mimeType || f.type || "application/octet-stream").trim();
+      var blob = Utilities.newBlob(Utilities.base64Decode(rawBase64), mimeType, fileName);
+      var created = empFolder.createFile(blob);
+
+      uploaded.push({
+        fileId: created.getId(),
+        fileName: created.getName(),
+        fileUrl: created.getUrl()
+      });
+    }
+
+    return {
+      ok: true,
+      data: {
+        folderUrl: empFolder.getUrl(),
+        folderName: empFolder.getName(),
+        files: uploaded
+      }
+    };
+  } catch (err) {
+    throw new Error("uploadCreditEvidenceFiles failed: " + (err && err.message ? err.message : err));
+  }
+}
+
+function saveEmployeePds(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  var empName = String(payload.empName || "").trim() || lookupEmployeeNameById_(empId);
+  var pds = (payload.pds && typeof payload.pds === "object") ? payload.pds : payload;
+  var flat = Object.assign({}, pds, { empId: empId, empName: empName });
+  saveEmployeePdsProfile(flat);
+  return {
+    ok: true,
+    data: (typeof hydrateEmployeeDetailPayload_ === "function") ? hydrateEmployeeDetailPayload_(empId, true) : buildDashboardPayload_(empId, true)
+  };
+}
+
+function saveEmployeeHrisRecord(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  var empName = String(payload.empName || "").trim() || lookupEmployeeNameById_(empId);
+  var rec = (payload.record && typeof payload.record === "object") ? payload.record : {};
+  var f = payload.file || null;
+  var rawBase64 = f && f.base64Data ? String(f.base64Data) : "";
+  var commaIdx = rawBase64.indexOf(",");
+  if (commaIdx !== -1 && rawBase64.substring(0, commaIdx).indexOf("base64") !== -1) {
+    rawBase64 = rawBase64.substring(commaIdx + 1);
+  }
+  saveHrisModuleEntry({
+    empId: empId,
+    empName: empName,
+    moduleType: payload.moduleType,
+    col1: rec.col1,
+    col2: rec.col2,
+    col3: rec.col3,
+    col4: rec.col4,
+    col5: rec.col5,
+    col6: rec.col6,
+    col7: rec.col7,
+    fileBase64: rawBase64,
+    fileName: f ? (f.fileName || f.name || "") : "",
+    fileMime: f ? (f.mimeType || f.type || "application/octet-stream") : ""
+  });
+  return {
+    ok: true,
+    data: (typeof hydrateEmployeeDetailPayload_ === "function") ? hydrateEmployeeDetailPayload_(empId, true) : buildDashboardPayload_(empId, true)
+  };
+}
+
+function deleteEmployeeHrisRecord(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  deleteHrisModuleEntry(empId, payload.moduleType, payload.sheetRow);
+  return {
+    ok: true,
+    data: (typeof hydrateEmployeeDetailPayload_ === "function") ? hydrateEmployeeDetailPayload_(empId, true) : buildDashboardPayload_(empId, true)
+  };
+}
+
+function uploadEmployee201Files(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  var empName = String(payload.empName || "").trim() || lookupEmployeeNameById_(empId);
+  var files = Array.isArray(payload.files) ? payload.files : [];
+  if (!files.length) throw new Error("No 201 files provided.");
+
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i];
+    if (!f || !f.base64Data) continue;
+    var rawB64 = String(f.base64Data);
+    var commaIdx = rawB64.indexOf(",");
+    if (commaIdx !== -1 && rawB64.substring(0, commaIdx).indexOf("base64") !== -1) {
+      rawB64 = rawB64.substring(commaIdx + 1);
+    }
+    uploadEmployee201Document({
+      empId: empId,
+      empName: empName,
+      category: payload.category,
+      dateIssued: payload.dateIssued,
+      remarks: payload.remarks,
+      fileName: f.fileName || f.name || ("201_Document_" + (i + 1)),
+      mimeType: f.mimeType || f.type || "application/octet-stream",
+      base64Data: rawB64
+    });
+  }
+
+  return {
+    ok: true,
+    data: (typeof hydrateEmployeeDetailPayload_ === "function") ? hydrateEmployeeDetailPayload_(empId, true) : buildDashboardPayload_(empId, true)
+  };
+}

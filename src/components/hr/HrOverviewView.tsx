@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   CloudDownload,
   Download,
+  FileCheck2,
   FilePlus2,
   FileSpreadsheet,
   FolderOpen,
+  Megaphone,
   Pencil,
   Plane,
   UserPlus,
@@ -17,9 +19,12 @@ import {
 import type { DtrAppSection, SchoolEmployee, SchoolSettings } from '../../types/dtr';
 import type {
   Hr201Document,
+  HrDocumentRequest,
   HrLeaveApplication,
   HrLocatorSlip,
   HrPersonnelRecord,
+  HrProfileUpdateRequest,
+  HrSchoolMemoItem,
   HrTravelAuthority,
 } from '../../types/hr';
 import {
@@ -37,6 +42,9 @@ interface HrOverviewViewProps {
   leaveApplications: HrLeaveApplication[];
   travelAuthorities: HrTravelAuthority[];
   locatorSlips?: HrLocatorSlip[];
+  docRequests?: HrDocumentRequest[];
+  profileUpdates?: HrProfileUpdateRequest[];
+  schoolMemos?: HrSchoolMemoItem[];
   loading: boolean;
   error: string | null;
   onNavigate: (section: DtrAppSection) => void;
@@ -54,6 +62,9 @@ export function HrOverviewView({
   leaveApplications,
   travelAuthorities,
   locatorSlips = [],
+  docRequests = [],
+  profileUpdates = [],
+  schoolMemos = [],
   loading,
   error,
   onNavigate,
@@ -373,6 +384,49 @@ export function HrOverviewView({
         </button>
       </div>
 
+      {/* Portal Service Queues Strip */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => onNavigate('hr-requests')}
+          className="flex items-center justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-5 py-3.5 text-left transition-colors hover:border-teal-600/50"
+        >
+          <div>
+            <div className="text-xs font-medium text-[var(--app-ink-muted)]">Document Requests</div>
+            <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+              {docRequests.filter((r) => r.status === 'Pending' || r.status === 'Processing').length} open
+            </div>
+          </div>
+          <FileCheck2 className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('hr-requests')}
+          className="flex items-center justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-5 py-3.5 text-left transition-colors hover:border-teal-600/50"
+        >
+          <div>
+            <div className="text-xs font-medium text-[var(--app-ink-muted)]">201 Correction Queue</div>
+            <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+              {profileUpdates.filter((u) => u.status === 'Pending').length} pending
+            </div>
+          </div>
+          <Pencil className="h-4 w-4 text-amber-700 dark:text-amber-300" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('hr-requests')}
+          className="flex items-center justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-5 py-3.5 text-left transition-colors hover:border-teal-600/50"
+        >
+          <div>
+            <div className="text-xs font-medium text-[var(--app-ink-muted)]">Memos &amp; Calendars</div>
+            <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+              {schoolMemos.length} published
+            </div>
+          </div>
+          <Megaphone className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+        </button>
+      </div>
+
       {/* Main Two-Column Content */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Recent Leave & Travel Filings */}
@@ -592,6 +646,17 @@ export function HrOverviewView({
                 <span className="flex items-center gap-2">
                   <Plane className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
                   Issue Authority to Travel
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-[var(--app-ink-muted)]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('hr-requests')}
+                className="flex w-full items-center justify-between rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--app-ink)] transition-colors hover:border-teal-600/50"
+              >
+                <span className="flex items-center gap-2">
+                  <FileCheck2 className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                  Process Docs &amp; Publish Memos ({locatorSlips.length} locators)
                 </span>
                 <ArrowRight className="h-3.5 w-3.5 text-[var(--app-ink-muted)]" />
               </button>

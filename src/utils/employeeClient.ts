@@ -1,12 +1,18 @@
 import type {
+  EmployeeDtrSummaryPayload,
   EmployeeSelfServicePayload,
   EmployeeSessionInfo,
+  FilingConflictItem,
   Hr201CategoryId,
   Hr201Document,
+  HrDocRequestType,
+  HrDocumentRequest,
   HrLeaveApplication,
   HrLocatorSlip,
   HrLocatorType,
   HrPersonnelRecord,
+  HrProfileUpdateFieldKey,
+  HrProfileUpdateRequest,
   HrTravelAuthority,
   HrTravelFundSource,
   HrTravelScope,
@@ -15,6 +21,15 @@ import type {
 
 // Keep employee session tokens strictly in JS memory (never in localStorage/sessionStorage).
 let employeeSessionToken = '';
+
+export class SupersedeConflictError extends Error {
+  conflicts: FilingConflictItem[];
+  constructor(message: string, conflicts: FilingConflictItem[]) {
+    super(message);
+    this.name = 'SupersedeConflictError';
+    this.conflicts = conflicts;
+  }
+}
 
 export function clearEmployeeSessionToken(): void {
   employeeSessionToken = '';
@@ -33,11 +48,26 @@ async function employeeFetch(input: string, init: RequestInit = {}): Promise<Res
 }
 
 async function readJson<T>(res: Response, fallback: string): Promise<T> {
-  let payload: (T & { error?: string }) | null = null;
+  let payload: (T & { error?: string; code?: string; conflicts?: FilingConflictItem[] }) | null =
+    null;
   try {
-    payload = (await res.json()) as T & { error?: string };
+    payload = (await res.json()) as T & {
+      error?: string;
+      code?: string;
+      conflicts?: FilingConflictItem[];
+    };
   } catch {
     payload = null;
+  }
+  if (
+    res.status === 409 &&
+    payload?.code === 'SUPERSEDE_CONFIRM_REQUIRED' &&
+    Array.isArray(payload.conflicts)
+  ) {
+    throw new SupersedeConflictError(
+      payload.error || 'Conflicting filing found for these dates.',
+      payload.conflicts
+    );
   }
   if (!res.ok || !payload) {
     throw new Error(payload?.error || fallback);
@@ -190,6 +220,7 @@ export async function submitEmployeeLeave(input: {
   leaveDetailOption?: string;
   sickIllness?: string;
   reason: string;
+  confirmSupersede?: boolean;
 }): Promise<HrLeaveApplication> {
   const res = await employeeFetch('/api/employee/leaves', {
     method: 'POST',
@@ -226,6 +257,7 @@ export async function submitEmployeeTravel(input: {
   fundSource: HrTravelFundSource;
   estimatedExpense: number;
   itineraryNotes: string;
+  confirmSupersede?: boolean;
 }): Promise<HrTravelAuthority> {
   const res = await employeeFetch('/api/employee/travels', {
     method: 'POST',
@@ -255,6 +287,7 @@ export async function submitEmployeeLocator(input: {
   destination: string;
   permanentStation: string;
   purpose: string;
+  confirmSupersede?: boolean;
 }): Promise<HrLocatorSlip> {
   const res = await employeeFetch('/api/employee/locators', {
     method: 'POST',
@@ -276,4 +309,131 @@ export async function cancelEmployeeLocator(id: number): Promise<HrLocatorSlip> 
   );
   return data.item;
 }
+
+export async function fetchEmployeeMonthlyDtr(
+  month: number,
+  year: number
+): Promise<EmployeeDtrSummaryPayload> {
+  const res = await employeeFetch(
+    `/api/employee/dtr?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`,
+    { cache: 'no-store' }
+  );
+  return readJson<EmployeeDtrSummaryPayload>(res, 'Unable to load monthly DTR.');
+}
+
+export async function checkEmployeeFilingOverlap(input: {
+  startDate: string;
+  endDate: string;
+  excludeKind?: 'leave' | 'travel' | 'locator';
+  excludeId?: number;
+}): Promise<FilingConflictItem[]> {
+  const res = await employeeFetch('/api/employee/check-overlap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ conflicts: FilingConflictItem[] }>(
+    res,
+    'Unable to check filing overlaps.'
+  );
+  return data.conflicts;
+}
+
+export async function submitEmployeeDocRequest(input: {
+  docType: HrDocRequestType;
+  otherDocType?: string;
+  purpose: string;
+  firstDayOfService?: string;
+  attachmentFileName?: string;
+  attachmentDataUrl?: string;
+}): Promise<HrDocumentRequest> {
+  const res = await employeeFetch('/api/employee/doc-requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: HrDocumentRequest }>(
+    res,
+    'Unable to submit document request.'
+  );
+  return data.item;
+}
+
+export async function cancelEmployeeDocRequest(id: number): Promise<HrDocumentRequest> {
+  const res = await employeeFetch(`/api/employee/doc-requests/${id}/cancel`, {
+    method: 'POST',
+  });
+  const data = await readJson<{ item: HrDocumentRequest }>(
+    res,
+    'Unable to cancel document request.'
+  );
+  return data.item;
+}
+
+export async function downloadEmployeeDocRequestAttachment(
+  reqItem: HrDocumentRequest
+): Promise<void> {
+  const res = await employeeFetch(`/api/employee/doc-requests/${reqItem.id}/attachment`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error('Unable to download attachment.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = reqItem.attachmentFileName || `${reqItem.controlNo}-attachment.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function submitEmployeeProfileUpdate(input: {
+  fieldKey: HrProfileUpdateFieldKey;
+  newValue: string;
+  currentValue?: string;
+  remarks?: string;
+}): Promise<HrProfileUpdateRequest> {
+  const res = await employeeFetch('/api/employee/profile-updates', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: HrProfileUpdateRequest }>(
+    res,
+    'Unable to submit profile correction.'
+  );
+  return data.item;
+}
+
+export async function fetchEmployeeMemoBlobUrl(
+  id: number
+): Promise<{ url: string; mimeType: string }> {
+  const res = await employeeFetch(`/api/employee/memos/${id}/file`, { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error('Unable to load school memorandum file.');
+  }
+  const blob = await res.blob();
+  return {
+    url: URL.createObjectURL(blob),
+    mimeType: blob.type || res.headers.get('Content-Type') || 'application/pdf',
+  };
+}
+
+export async function downloadEmployeeMemoFile(id: number, fileName: string): Promise<void> {
+  const res = await employeeFetch(`/api/employee/memos/${id}/file?download=1`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error('Unable to download school memorandum.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName || 'school-memorandum.pdf';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 

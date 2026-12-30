@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TNHS Human Resources Management Portal</title>
+    <?!= include('AdminStyles'); ?>
+    <style>
+      /* Guarantee Login View is always visible & centered before sign-in */
+      #loginView:not(.hidden) {
+        display: flex !important;
+        position: fixed !important;
+        inset: 0 !important;
+        z-index: 9999 !important;
+        overflow-y: auto !important;
+      }
+
+      /* Guarantee Steady Sidebar + Scrollable Dashboard after sign-in */
+      #portalView:not(.hidden) .app-layout {
+        display: flex !important;
+        min-height: 100vh !important;
+        height: auto !important;
+        overflow: visible !important;
+      }
+
+      #portalView:not(.hidden) .sidebar {
+        position: fixed !important;
+        top: 0 !important;
+        left: 0 !important;
+        bottom: 0 !important;
+        width: 265px !important;
+        height: 100vh !important;
+        overflow-y: auto !important;
+        z-index: 100 !important;
+      }
+
+      #portalView:not(.hidden) .main-content {
+        margin-left: 265px !important;
+        width: calc(100% - 265px) !important;
+        min-height: 100vh !important;
+        height: auto !important;
+        overflow-y: visible !important;
+      }
+
+      @media (max-width: 860px) {
+        #portalView:not(.hidden) .sidebar {
+          position: static !important;
+          width: 100% !important;
+          height: auto !important;
+        }
+        #portalView:not(.hidden) .main-content {
+          margin-left: 0 !important;
+          width: 100% !important;
+        }
+      }
+    </style>
+    <script>
+      window.TNHS_SERVER_LOGO = <?!= JSON.stringify(logoUrl || "") ?>;
+    </script>
+  </head>
+  <body>
+    <?!= include('AdminLoginView'); ?>
+    <?!= include('AdminPortalBody'); ?>
+    <?!= include('AdminModals'); ?>
+    <?!= include('AdminScripts'); ?>
+    <script>
+      (function applyServerLogo() {
+        var rawLogo = String(window.TNHS_SERVER_LOGO || "").trim();
+        if (!rawLogo) return;
+        var resolvedLogo = (typeof normalizeDriveLogoUrl === "function")
+          ? normalizeDriveLogoUrl(rawLogo)
+          : rawLogo;
+        document.querySelectorAll('.login-logo, .sidebar-logo, #heroLogoBox img').forEach(function(img) {
+          delete img.dataset.retried;
+          img.src = resolvedLogo;
+          img.style.display = "inline-block";
+        });
+      })();
+    </script>
+    <!-- Floating Add New Employee Modal -->
+<div id="addEmpModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(5,10,18,0.78); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:16px;">
+  <div style="width:100%; max-width:860px; max-height:92vh; overflow-y:auto; background:#0f172a; border:1px solid #263449; border-radius:14px; box-shadow:0 24px 60px rgba(0,0,0,0.65); color:#e2e8f0; font-family:inherit;">
+    
+    <!-- Header -->
+    <div style="display:flex; justify-content:space-between; align-items:center; padding:16px 22px; border-bottom:1px solid #1e293b;">
+      <div>
+        <div style="font-size:17px; font-weight:700; color:#f8fafc;">Add New Employee</div>
+        <div style="font-size:12px; color:#94a3b8;">Enter personnel details and drop an ID photo (saves to Personnel Photos Drive folder).</div>
+      </div>
+      <button type="button" onclick="closeAddEmployeeModal()" style="background:#1e293b; border:1px solid #334155; color:#cbd5e1; width:32px; height:32px; border-radius:8px; cursor:pointer; font-size:16px;">✕</button>
+    </div>
+
+    <form id="addEmpForm" onsubmit="submitAddEmployeeForm(event)" style="padding:20px 22px;">
+      <!-- Photo Dropzone -->
+      <div style="display:flex; gap:18px; align-items:center; margin-bottom:18px; flex-wrap:wrap;">
+        <div id="empPhotoDropzone"
+             onclick="document.getElementById('empPhotoInput').click()"
+             ondragover="handleEmpPhotoDragOver(event)"
+             ondragleave="handleEmpPhotoDragLeave(event)"
+             ondrop="handleEmpPhotoDrop(event)"
+             style="flex:1; min-width:260px; border:2px dashed #334155; border-radius:12px; padding:16px; display:flex; align-items:center; gap:16px; cursor:pointer; background:#0b1220; transition:all 0.2s;">
+          <img id="empPhotoPreview" src="" alt="" style="display:none; width:72px; height:72px; border-radius:50%; object-fit:cover; border:2px solid #22c55e;">
+          <div id="empPhotoPlaceholderIcon" style="width:72px; height:72px; border-radius:50%; background:#1e293b; border:1px solid #334155; display:flex; align-items:center; justify-content:center; color:#64748b; font-size:26px;">👤</div>
+          <div>
+            <div style="font-size:13px; font-weight:600; color:#f1f5f9;">Drag & drop employee photo here, or click to browse</div>
+            <div id="empPhotoFileName" style="font-size:12px; color:#94a3b8; margin-top:4px;">JPG or PNG • Uploaded automatically to Personnel Photos folder</div>
+          </div>
+          <input id="empPhotoInput" type="file" accept="image/png,image/jpeg" style="display:none;" onchange="handleEmpPhotoSelect(event)">
+        </div>
+      </div>
+
+      <!-- Two-Column Sections matching your HRIS Hub -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:16px;">
+        
+        <!-- Personal Identity -->
+        <div style="background:#0b1220; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+          <div style="font-size:12px; font-weight:700; letter-spacing:0.6px; color:#facc15; padding-bottom:8px; margin-bottom:12px; border-bottom:1px solid #1e293b;">PERSONAL IDENTITY</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Last Name *</label>
+              <input id="newEmpLastName" required placeholder="e.g. ABELLON" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">First Name *</label>
+              <input id="newEmpFirstName" required placeholder="e.g. RAMIL" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Middle Name</label>
+              <input id="newEmpMiddleName" placeholder="e.g. BUENA" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Sex</label>
+              <select id="newEmpSex" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+              </select>
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Civil Status</label>
+              <select id="newEmpCivilStatus" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+                <option value="Single">Single</option>
+                <option value="Married">Married</option>
+                <option value="Widowed">Widowed</option>
+                <option value="Separated">Separated</option>
+              </select>
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Date of Birth</label>
+              <input id="newEmpDob" type="date" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+          </div>
+        </div>
+
+        <!-- Employment & Plantilla -->
+        <div style="background:#0b1220; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+          <div style="font-size:12px; font-weight:700; letter-spacing:0.6px; color:#4ade80; padding-bottom:8px; margin-bottom:12px; border-bottom:1px solid #1e293b;">EMPLOYMENT & PLANTILLA</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Employee Number *</label>
+              <input id="newEmpId" required placeholder="e.g. 1234" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Position / Title</label>
+              <input id="newEmpPosition" placeholder="e.g. Teacher I" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Emp Status</label>
+              <select id="newEmpStatus" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+                <option value="Permanent">Permanent</option>
+                <option value="Temporary">Temporary</option>
+                <option value="Substitute">Substitute</option>
+                <option value="Contractual / COS">Contractual / COS</option>
+              </select>
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Department</label>
+              <select id="newEmpDepartment" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+                <option value="JHS">JHS</option>
+                <option value="SHS">SHS</option>
+                <option value="Non-Teaching">Non-Teaching</option>
+              </select>
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Basic Salary</label>
+              <input id="newEmpSalary" placeholder="e.g. 31,705.00" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+            <div>
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Personnel Type</label>
+              <select id="newEmpPersonnelType" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+                <option value="Teacher">Teacher</option>
+                <option value="Non-Teaching">Non-Teaching</option>
+              </select>
+            </div>
+            <div style="grid-column:span 2;">
+              <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Email Address</label>
+              <input id="newEmpEmail" type="email" placeholder="name@deped.gov.ph" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer Buttons -->
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px; padding-top:14px; border-top:1px solid #1e293b;">
+        <button type="button" onclick="closeAddEmployeeModal()" style="padding:9px 18px; border-radius:8px; border:1px solid #334155; background:#1e293b; color:#e2e8f0; cursor:pointer; font-weight:600;">Cancel</button>
+        <button id="saveNewEmpBtn" type="submit" style="padding:9px 20px; border-radius:8px; border:none; background:#16a34a; color:#fff; cursor:pointer; font-weight:700;">Save Employee</button>
+      </div>
+    </form>
+  </div>
+</div>
+  </body>
+</html>

@@ -1,0 +1,2517 @@
+/**
+ * ============================================================================
+ * EMPLOYEE ROSTER (SUMMARY), PORTAL LINKS, ACCESS CODES & EMPLOYEE CRUD
+ * ============================================================================
+ */
+
+var ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL =
+  "https://script.google.com/a/macros/deped.gov.ph/s/AKfycbwP-yfbhysmX0dqKM3Saicbk2ULPFq8wXO8Q69OJzTRZk35pVBsjtaLLzpwCRk3VUCy/exec";
+
+var ORIGINAL_PORTAL_CODES_BY_ID = {
+  "1234": "ABC123",
+  "5811542": "3GK7Q",
+  "5012810": "2ZFWQ",
+  "5823073": "3GT41",
+  "4575915": "2Q2SR",
+  "5815378": "3GN6A",
+  "4575916": "2Q2SS",
+  "5815813": "3GNID",
+  "5810923": "3GJQJ",
+  "5830854": "3GZ46",
+  "4723659": "2T8SR",
+  "5833732": "3H1C4",
+  "5817227": "3GOLN",
+  "5816638": "3GO5A",
+  "4575917": "2Q2ST",
+  "5821811": "3GS4Z",
+  "5823074": "3GT42",
+  "5811131": "3GJWB",
+  "5813190": "3GLHI",
+  "5814261": "3GMB9",
+  "5821820": "3GS58",
+  "4540788": "2PBP0",
+  "5814796": "3GMQ4",
+  "5817579": "3GOVF",
+  "5821881": "3GS6X",
+  "4217691": "2IEE3",
+  "4722033": "2T7JL",
+  "5810922": "3GJQI",
+  "4540850": "2PBQQ",
+  "5832334": "3H09A",
+  "5820595": "3GR77",
+  "5067320": "30LYW",
+  "5835520": "3H2PS",
+  "5822287": "3GSI7",
+  "5015080": "2ZHNS",
+  "5817517": "3GOTP",
+  "5815299": "3BX44",
+  "12345": "12345"
+};
+
+var PHOTO_FOLDER_ID_FALLBACK = "1XKLdEbUH_ybnQ-F6B3bOMiftmpAkq-3p";
+
+function sanitizePortalAccessCode_(val) {
+  var s = String(val || "").trim();
+  if (/^\d+\.0+$/.test(s)) {
+    s = s.replace(/\.0+$/, "");
+  }
+  if (!s || /^cellimage$/i.test(s) || /^\[object/i.test(s) || /^#[A-Z0-9\/]+[!?]?$/i.test(s)) {
+    return "";
+  }
+  if (/^(active|inactive|pending|approved|generated|sent|yes|no|true|false)$/i.test(s)) {
+    return "";
+  }
+  return s;
+}
+
+function normalizePortalUrl_(val) {
+  var u = String(val || "").trim();
+  if (!u || /^cellimage$/i.test(u) || u.indexOf("#REF!") !== -1 || /^#[A-Z0-9\/]+[!?]?$/i.test(u)) {
+    return "";
+  }
+  if (u.indexOf("script.google.com") === 0) {
+    u = "https://" + u;
+  }
+  if (u.indexOf("AKfycbzZCkCED") !== -1 || u.indexOf("QEIPMIFc") !== -1 || u.indexOf("QElPMlPc") !== -1) {
+    var kMatch = u.match(/[?&]k=([^&\s]+)/i);
+    return kMatch
+      ? (ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL + "?k=" + kMatch[1])
+      : ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL;
+  }
+  return u;
+}
+
+function isImageDriveUrl_(url) {
+  var u = String(url || "").trim().toLowerCase();
+  return u.indexOf("lh3.googleusercontent.com") !== -1 ||
+         u.indexOf("drive.google.com/thumbnail") !== -1 ||
+         u.indexOf("drive.google.com/uc") !== -1 ||
+         u.indexOf("data:image/") === 0;
+}
+
+function getPortalLinksSheet_(wb, createIfMissing) {
+  if (!wb) return null;
+  var sh = wb.getSheetByName("Portal_Links") || wb.getSheetByName("Portal_Link");
+  if (!sh && createIfMissing) {
+    sh = wb.insertSheet("Portal_Links");
+    sh.appendRow(["Employee ID", "Employee Name", "Position", "Department", "Personal Access Code", "Individual URL", "QR Code", "Email Address", "Status"]);
+  }
+  return sh;
+}
+
+function parseEmployeeFullNameParts_(fullName) {
+  var raw = String(fullName || "").trim().replace(/\s+/g, " ");
+  if (!raw) return { lastName: "", firstName: "", middleName: "" };
+
+  if (raw.indexOf(",") !== -1) {
+    var commaParts = raw.split(",");
+    var lastName = commaParts[0].trim();
+    var givenPart = commaParts.slice(1).join(" ").trim();
+    var givenWords = givenPart.split(/\s+/).filter(Boolean);
+    if (givenWords.length === 0) return { lastName: lastName, firstName: "", middleName: "" };
+    if (givenWords.length === 1) return { lastName: lastName, firstName: givenWords[0], middleName: "" };
+    var suffixes = /^(JR\.?|SR\.?|II|III|IV|V)$/i;
+    if (givenWords.length >= 3 && suffixes.test(givenWords[1])) {
+      return {
+        lastName: lastName,
+        firstName: givenWords[0] + " " + givenWords[1],
+        middleName: givenWords.slice(2).join(" ")
+      };
+    }
+    var middleName = givenWords.pop();
+    var firstName = givenWords.join(" ");
+    return { lastName: lastName, firstName: firstName, middleName: middleName };
+  }
+
+  var words = raw.split(/\s+/).filter(Boolean);
+  if (words.length === 1) return { lastName: words[0], firstName: "", middleName: "" };
+  if (words.length === 2) return { lastName: words[1], firstName: words[0], middleName: "" };
+  var lName = words.pop();
+  var mName = words.pop();
+  return { lastName: lName, firstName: words.join(" "), middleName: mName };
+}
+
+function formatEmployeeFullNameFromParts_(lastName, firstName, middleName) {
+  var l = String(lastName || "").trim().toUpperCase();
+  var f = String(firstName || "").trim().toUpperCase();
+  var m = String(middleName || "").trim().toUpperCase();
+  if (!l && !f) return "";
+  var given = [f, m].filter(Boolean).join(" ");
+  return l ? (given ? l + ", " + given : l) : given;
+}
+
+function getDirectoryColumnMap_(headerRow) {
+  var map = {
+    lastName: 0, firstName: 1, middleName: 2, sex: 3, civilStatus: 4,
+    empId: 5, position: 6, empStatus: 7, dept: 8, basicSalary: 9,
+    dob: 10, email: 11, accessCode: -1, portalUrl: -1
+  };
+  for (var c = 0; c < headerRow.length; c++) {
+    var h = String(headerRow[c] || "").trim().toUpperCase();
+    if (!h) continue;
+    if (h === "LAST NAME" || h === "SURNAME") map.lastName = c;
+    else if (h === "FIRST NAME") map.firstName = c;
+    else if (h === "MIDDLE NAME") map.middleName = c;
+    else if (h === "SEX" || h === "GENDER") map.sex = c;
+    else if (h.indexOf("CIVIL") !== -1) map.civilStatus = c;
+    else if (h.indexOf("EMPLOYEE NUMBER") !== -1 || h === "EMP ID" || h === "EMPLOYEE ID") map.empId = c;
+    else if (h.indexOf("POSITION") !== -1 || h.indexOf("DESIGNATION") !== -1) map.position = c;
+    else if (h.indexOf("EMP STATUS") !== -1 || h === "STATUS" || h.indexOf("EMPLOYMENT STATUS") !== -1) map.empStatus = c;
+    else if (h.indexOf("DEPT") !== -1 || h.indexOf("DEPARTMENT") !== -1) map.dept = c;
+    else if (h.indexOf("SALARY") !== -1) map.basicSalary = c;
+    else if (h.indexOf("BIRTH") !== -1 || h === "DOB") map.dob = c;
+    else if (h.indexOf("EMAIL") !== -1) map.email = c;
+    else if (h.indexOf("CODE") !== -1 || h.indexOf("PASS") !== -1 || h.indexOf("PIN") !== -1) map.accessCode = c;
+    else if (h.indexOf("URL") !== -1 || h.indexOf("LINK") !== -1 || h.indexOf("PORTAL") !== -1) map.portalUrl = c;
+  }
+  return map;
+}
+
+function formatDirectoryDob_(val, tz) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, tz || Session.getScriptTimeZone() || "Asia/Manila", "MM/dd/yyyy");
+  }
+  return String(val).trim();
+}
+
+function formatDirectorySalary_(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (typeof val === "number") {
+    return val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  var raw = String(val).trim();
+  var num = parseFloat(raw.replace(/,/g, ""));
+  if (!isNaN(num) && /^[0-9,.]+$/.test(raw)) {
+    return num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  return raw;
+}
+
+function getEmployeeDirectoryWorkbookSafe_() {
+  if (typeof getEmployeeDirectoryWorkbook_ === "function") {
+    try {
+      var wb = getEmployeeDirectoryWorkbook_();
+      if (wb) return wb;
+    } catch (e) {}
+  }
+  var props = PropertiesService.getScriptProperties();
+  var propId = String(
+    props.getProperty("EMPLOYEE_DIRECTORY_SPREADSHEET_ID") ||
+    props.getProperty("DIRECTORY_SPREADSHEET_ID") || ""
+  ).trim();
+  if (!propId && typeof EMPLOYEE_DIRECTORY_SPREADSHEET_ID !== "undefined" && EMPLOYEE_DIRECTORY_SPREADSHEET_ID) {
+    propId = String(EMPLOYEE_DIRECTORY_SPREADSHEET_ID).trim();
+  }
+  if (!propId && typeof DIRECTORY_SPREADSHEET_ID !== "undefined" && DIRECTORY_SPREADSHEET_ID) {
+    propId = String(DIRECTORY_SPREADSHEET_ID).trim();
+  }
+  if (!propId && typeof PORTAL_CFG !== "undefined" && PORTAL_CFG) {
+    propId = String(PORTAL_CFG.EMPLOYEE_DIRECTORY_SPREADSHEET_ID || PORTAL_CFG.DIRECTORY_SPREADSHEET_ID || "").trim();
+  }
+  if (!propId) {
+    try {
+      var files = DriveApp.searchFiles("title contains 'Employees Directory' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+      if (files.hasNext()) {
+        propId = files.next().getId();
+        props.setProperty("EMPLOYEE_DIRECTORY_SPREADSHEET_ID", propId);
+      }
+    } catch (searchErr) {}
+  }
+  if (!propId) return null;
+  return SpreadsheetApp.openById(propId);
+}
+
+/**
+ * Reads all 12 fields from Employees Directory workbook keyed by Employee Number & Name
+ */
+function readEmployeeDirectoryMap_() {
+  var map = { byId: {}, byName: {} };
+  try {
+    var dirWb = getEmployeeDirectoryWorkbookSafe_();
+    if (!dirWb) return map;
+
+    var sheets = dirWb.getSheets();
+    var sh = null;
+    for (var s = 0; s < sheets.length; s++) {
+      var maxR = Math.min(5, Math.max(1, sheets[s].getLastRow()));
+      var maxC = Math.min(15, Math.max(1, sheets[s].getLastColumn()));
+      var peek = sheets[s].getRange(1, 1, maxR, maxC).getValues();
+      var peekStr = peek.map(function(r) { return r.join("|").toUpperCase(); }).join("\n");
+      if (peekStr.indexOf("LAST NAME") !== -1 || peekStr.indexOf("EMPLOYEE NUMBER") !== -1) {
+        sh = sheets[s];
+        break;
+      }
+    }
+    if (!sh) sh = dirWb.getSheetByName("Sheet1") || sheets[0];
+    if (!sh) return map;
+
+    var vals = sh.getDataRange().getValues();
+    if (vals.length < 2) return map;
+    var dCol = getDirectoryColumnMap_(vals[0]);
+    var tz = Session.getScriptTimeZone() || "Asia/Manila";
+
+    for (var r = 1; r < vals.length; r++) {
+      var row = vals[r];
+      var lastName = dCol.lastName !== -1 ? String(row[dCol.lastName] || "").trim() : "";
+      var firstName = dCol.firstName !== -1 ? String(row[dCol.firstName] || "").trim() : "";
+      var middleName = dCol.middleName !== -1 ? String(row[dCol.middleName] || "").trim() : "";
+      var empId = dCol.empId !== -1 ? String(row[dCol.empId] || "").trim().replace(/\.0$/, "") : "";
+      if (!empId && !lastName && !firstName) continue;
+
+      var rec = {
+        lastName: lastName,
+        firstName: firstName,
+        middleName: middleName,
+        sex: dCol.sex !== -1 ? String(row[dCol.sex] || "").trim() : "",
+        civilStatus: dCol.civilStatus !== -1 ? String(row[dCol.civilStatus] || "").trim() : "",
+        empId: empId,
+        position: dCol.position !== -1 ? String(row[dCol.position] || "").trim() : "",
+        empStatus: dCol.empStatus !== -1 ? String(row[dCol.empStatus] || "").trim() : "",
+        dept: dCol.dept !== -1 ? String(row[dCol.dept] || "").trim() : "",
+        basicSalary: dCol.basicSalary !== -1 ? formatDirectorySalary_(row[dCol.basicSalary]) : "",
+        dob: dCol.dob !== -1 ? formatDirectoryDob_(row[dCol.dob], tz) : "",
+        email: dCol.email !== -1 ? String(row[dCol.email] || "").trim() : ""
+      };
+
+      if (empId) map.byId[empId.toLowerCase()] = rec;
+      var fullKey = formatEmployeeFullNameFromParts_(lastName, firstName, middleName).toLowerCase();
+      if (fullKey) map.byName[fullKey] = rec;
+      if (lastName && firstName) {
+        map.byName[(lastName + ", " + firstName).toLowerCase()] = rec;
+        map.byName[(lastName + ", " + firstName.split(/\s+/)[0]).toLowerCase()] = rec;
+      }
+    }
+  } catch (err) {
+    Logger.log("readEmployeeDirectoryMap_ error: " + err.message);
+  }
+  return map;
+}
+
+function syncEmployeeToDirectoryWorkbook_(empData, previousEmpId) {
+  try {
+    var dirWb = getEmployeeDirectoryWorkbookSafe_();
+    if (!dirWb) return false;
+    var sh = dirWb.getSheetByName("Sheet1") || dirWb.getSheets()[0];
+    if (!sh) return false;
+
+    var vals = sh.getDataRange().getValues();
+    var defaultHeaders = [
+      "Last Name", "First Name", "Middle Name", "Sex", "Civil Status",
+      "Employee Number", "Position", "Emp Status", "Department",
+      "Basic Salary", "Date of Birth", "Email Address"
+    ];
+    if (vals.length === 0) {
+      sh.appendRow(defaultHeaders);
+      vals = [defaultHeaders];
+    }
+
+    var hdr = vals[0];
+    var dCol = getDirectoryColumnMap_(hdr);
+    var numCols = Math.max(hdr.length, 12);
+
+    var targetId = String(empData.empId || "").trim();
+    var oldId = String(previousEmpId || targetId).trim();
+    var parsed = parseEmployeeFullNameParts_(empData.empName || "");
+    var lastName = String(empData.lastName || parsed.lastName || "").trim();
+    var firstName = String(empData.firstName || parsed.firstName || "").trim();
+    var middleName = empData.middleName !== undefined ? String(empData.middleName || "").trim() : parsed.middleName;
+
+    var matchRowIdx = -1;
+    if (dCol.empId !== -1) {
+      for (var r = 1; r < vals.length; r++) {
+        var cellId = String(vals[r][dCol.empId] || "").trim();
+        if (cellId && (cellId.toLowerCase() === targetId.toLowerCase() || cellId.toLowerCase() === oldId.toLowerCase())) {
+          matchRowIdx = r;
+          break;
+        }
+      }
+    }
+
+    if (matchRowIdx === -1 && lastName && firstName && dCol.lastName !== -1 && dCol.firstName !== -1) {
+      for (var r2 = 1; r2 < vals.length; r2++) {
+        var rLast = String(vals[r2][dCol.lastName] || "").trim().toUpperCase();
+        var rFirst = String(vals[r2][dCol.firstName] || "").trim().toUpperCase();
+        if (rLast === lastName.toUpperCase() && rFirst === firstName.toUpperCase()) {
+          matchRowIdx = r2;
+          break;
+        }
+      }
+    }
+
+    var rowArr = matchRowIdx !== -1 ? vals[matchRowIdx].slice() : [];
+    while (rowArr.length < numCols) rowArr.push("");
+
+    if (lastName && dCol.lastName !== -1) rowArr[dCol.lastName] = lastName.toUpperCase();
+    if (firstName && dCol.firstName !== -1) rowArr[dCol.firstName] = firstName.toUpperCase();
+    if ((empData.middleName !== undefined || matchRowIdx === -1) && dCol.middleName !== -1) {
+      rowArr[dCol.middleName] = String(middleName || "").toUpperCase();
+    }
+    if (targetId && dCol.empId !== -1) rowArr[dCol.empId] = targetId;
+    if (empData.sex !== undefined && dCol.sex !== -1) rowArr[dCol.sex] = empData.sex;
+    if (empData.civilStatus !== undefined && dCol.civilStatus !== -1) rowArr[dCol.civilStatus] = empData.civilStatus;
+    if (empData.position !== undefined && dCol.position !== -1) rowArr[dCol.position] = empData.position;
+    if (dCol.empStatus !== -1) {
+      if (empData.empStatus !== undefined) {
+        rowArr[dCol.empStatus] = empData.empStatus;
+      } else if (matchRowIdx === -1 && !rowArr[dCol.empStatus]) {
+        rowArr[dCol.empStatus] = "Permanent";
+      }
+    }
+    if (empData.dept !== undefined && dCol.dept !== -1) rowArr[dCol.dept] = empData.dept;
+    if (empData.basicSalary !== undefined && dCol.basicSalary !== -1) rowArr[dCol.basicSalary] = empData.basicSalary;
+    if (empData.dob !== undefined && dCol.dob !== -1) rowArr[dCol.dob] = empData.dob;
+    if (empData.email !== undefined && dCol.email !== -1) rowArr[dCol.email] = empData.email;
+
+    if (dCol.accessCode !== -1 && empData.accessCode) rowArr[dCol.accessCode] = empData.accessCode;
+    if (dCol.portalUrl !== -1 && empData.portalUrl) rowArr[dCol.portalUrl] = empData.portalUrl;
+
+    var writeRow = matchRowIdx !== -1 ? (matchRowIdx + 1) : (sh.getLastRow() + 1);
+    sh.getRange(writeRow, 1, 1, numCols).setValues([rowArr]);
+    return true;
+  } catch (err) {
+    Logger.log("syncEmployeeToDirectoryWorkbook_ error: " + err.message);
+    return false;
+  }
+}
+
+function removeEmployeeFromDirectoryWorkbook_(empId, empName) {
+  try {
+    var dirWb = getEmployeeDirectoryWorkbookSafe_();
+    if (!dirWb) return;
+    var sh = dirWb.getSheetByName("Sheet1") || dirWb.getSheets()[0];
+    if (!sh) return;
+    var vals = sh.getDataRange().getValues();
+    if (vals.length < 2) return;
+    var dCol = getDirectoryColumnMap_(vals[0]);
+    var nameParts = parseEmployeeFullNameParts_(empName || "");
+
+    for (var r = vals.length - 1; r >= 1; r--) {
+      var idCell = dCol.empId !== -1 ? String(vals[r][dCol.empId] || "").trim().toLowerCase() : "";
+      var lCell = dCol.lastName !== -1 ? String(vals[r][dCol.lastName] || "").trim().toLowerCase() : "";
+      var fCell = dCol.firstName !== -1 ? String(vals[r][dCol.firstName] || "").trim().toLowerCase() : "";
+      var idMatch = empId && idCell === String(empId).trim().toLowerCase();
+      var nameMatch = nameParts.lastName && nameParts.firstName &&
+        lCell === nameParts.lastName.toLowerCase() && fCell === nameParts.firstName.toLowerCase();
+      if (idMatch || nameMatch) {
+        sh.deleteRow(r + 1);
+      }
+    }
+  } catch (err) {
+    Logger.log("removeEmployeeFromDirectoryWorkbook_ error: " + err.message);
+  }
+}
+
+function findSummaryHeaderRow_(values) {
+  for (var r = 0; r < Math.min(values.length, 30); r++) {
+    var rowStr = values[r].join("|").toUpperCase();
+    if (rowStr.indexOf("SELECT / SEARCH") !== -1 || rowStr.indexOf("EMPLOYEE OVERVIEW") !== -1) {
+      continue;
+    }
+    var hasIdCol = (
+      rowStr.indexOf("EMPLOYEE NUMBER") !== -1 ||
+      rowStr.indexOf("EMP ID") !== -1 ||
+      rowStr.indexOf("EMPLOYEE ID") !== -1 ||
+      /\bID\b/.test(rowStr)
+    );
+    var hasNameCol = (
+      rowStr.indexOf("EMPLOYEE NAME") !== -1 ||
+      rowStr.indexOf("TEACHER NAME") !== -1 ||
+      rowStr.indexOf("FULL NAME") !== -1 ||
+      /\bNAME\b/.test(rowStr)
+    );
+    if (hasIdCol && hasNameCol) {
+      return r;
+    }
+  }
+  return 0;
+}
+
+function getSummaryColumnMap_(headerRow) {
+  var map = {
+    empId: 0, empName: 1, position: 2, personnelType: 3, dept: 4,
+    earned: 5, used: 6, available: 7, accessCode: 8, portalUrl: 9, email: -1, photoUrl: 11
+  };
+
+  for (var c = 0; c < headerRow.length; c++) {
+    var h = String(headerRow[c] || "").trim().toUpperCase();
+    if (!h || h.indexOf("\u2192") !== -1 || h.indexOf("->") !== -1) continue;
+    if (h === "ID" || h === "EMP ID" || h === "EMPLOYEE ID" || h === "EMPLOYEE NUMBER") map.empId = c;
+    else if (h.indexOf("NAME") !== -1 || h.indexOf("TEACHER") !== -1) map.empName = c;
+    else if (h.indexOf("POSITION") !== -1 || h.indexOf("DESIGNATION") !== -1) map.position = c;
+    else if (h.indexOf("TYPE") !== -1 || h.indexOf("CLASS") !== -1) map.personnelType = c;
+    else if (h.indexOf("DEPT") !== -1 || h.indexOf("DEPARTMENT") !== -1 || h.indexOf("SUBJECT") !== -1) map.dept = c;
+    else if (h.indexOf("EARNED") !== -1) map.earned = c;
+    else if (h.indexOf("USED") !== -1 && h.indexOf("WELLNESS") === -1) map.used = c;
+    else if (h.indexOf("PHOTO") !== -1 || h.indexOf("AVATAR") !== -1 || h.indexOf("PICTURE") !== -1) map.photoUrl = c;
+    else if (h.indexOf("AVAIL") !== -1 || h.indexOf("BALANCE") !== -1) map.available = c;
+    else if (h.indexOf("CODE") !== -1 || h.indexOf("PIN") !== -1) map.accessCode = c;
+    else if (h.indexOf("PORTAL") !== -1 || h.indexOf("LINK") !== -1 || (h.indexOf("URL") !== -1 && h.indexOf("PHOTO") === -1)) map.portalUrl = c;
+    else if (h.indexOf("EMAIL") !== -1) map.email = c;
+  }
+  return map;
+}
+
+function collectRosterSeeds_(ss) {
+  var sh = ss.getSheetByName("SUMMARY");
+  if (!sh) return [];
+  var values = sh.getDataRange().getValues();
+  if (values.length < 2) return [];
+
+  var hdrIdx = findSummaryHeaderRow_(values);
+  var col = getSummaryColumnMap_(values[hdrIdx]);
+  var dirMap = readEmployeeDirectoryMap_();
+  var roster = [];
+
+  var skipKeywords = [
+    "TINAWAGAN NATIONAL HIGH SCHOOL",
+    "TIGAON NATIONAL HIGH SCHOOL",
+    "SELECT / SEARCH",
+    "EMPLOYEE OVERVIEW",
+    "CREDITS EARNED OVERVIEW",
+    "CREDITS USED OVERVIEW",
+    "INCLUSIVE DATES",
+    "EMPLOYEE NUMBER",
+    "NO EARNED CREDITS",
+    "TOTAL"
+  ];
+
+  for (var r = hdrIdx + 1; r < values.length; r++) {
+    var row = values[r];
+    var empId = col.empId !== -1 ? String(row[col.empId] || "").trim().replace(/\.0$/, "") : "";
+    var empName = col.empName !== -1 ? String(row[col.empName] || "").trim() : "";
+    if (!empId && !empName) continue;
+
+    var upperJoined = (empId + " " + empName).toUpperCase();
+    var isBanner = false;
+    for (var k = 0; k < skipKeywords.length; k++) {
+      if (upperJoined.indexOf(skipKeywords[k]) !== -1) {
+        isBanner = true;
+        break;
+      }
+    }
+    if (isBanner) continue;
+    if (!empName || empName.length < 3) continue;
+
+    var parsedName = parseEmployeeFullNameParts_(empName);
+    var shortNameKey = (parsedName.lastName && parsedName.firstName)
+      ? (parsedName.lastName + ", " + parsedName.firstName).toLowerCase()
+      : "";
+    var firstTokenKey = (parsedName.lastName && parsedName.firstName)
+      ? (parsedName.lastName + ", " + parsedName.firstName.split(/\s+/)[0]).toLowerCase()
+      : "";
+
+    var dirRec = (empId && dirMap.byId[empId.toLowerCase()]) ||
+                 dirMap.byName[empName.toLowerCase()] ||
+                 (shortNameKey && dirMap.byName[shortNameKey]) ||
+                 (firstTokenKey && dirMap.byName[firstTokenKey]) ||
+                 null;
+
+    var resolvedEmpId = empId || (dirRec && dirRec.empId) || ("EMP-" + (r + 1));
+    var lastName = (dirRec && dirRec.lastName) || parsedName.lastName;
+    var firstName = (dirRec && dirRec.firstName) || parsedName.firstName;
+    var middleName = (dirRec && dirRec.middleName !== undefined && dirRec.middleName !== "")
+      ? dirRec.middleName
+      : parsedName.middleName;
+
+    var surname = lastName || (empName.indexOf(",") !== -1
+      ? empName.split(",")[0].trim()
+      : empName.split(/\s+/).pop());
+
+    var earned = col.earned !== -1 ? (parseFloat(row[col.earned]) || 0) : 0;
+    var used = col.used !== -1 ? (parseFloat(row[col.used]) || 0) : 0;
+    var avail = (col.available !== -1 && row[col.available] !== "" && row[col.available] !== null)
+      ? (parseFloat(row[col.available]) || 0)
+      : Math.max(0, earned - used);
+
+    var rawPortalUrl = col.portalUrl !== -1 ? normalizePortalUrl_(row[col.portalUrl]) : "";
+    if (isImageDriveUrl_(rawPortalUrl)) {
+      rawPortalUrl = "";
+    }
+    var rawPhotoUrl = col.photoUrl !== -1 ? normalizePortalUrl_(row[col.photoUrl]) : "";
+
+    roster.push({
+      sheetRow: r + 1,
+      empId: resolvedEmpId,
+      empName: empName,
+      name: empName,
+      fullName: empName,
+      lastName: lastName,
+      firstName: firstName,
+      middleName: middleName,
+      sex: (dirRec && dirRec.sex) || "",
+      civilStatus: (dirRec && dirRec.civilStatus) || "",
+      empStatus: (dirRec && dirRec.empStatus) || "Permanent",
+      basicSalary: (dirRec && dirRec.basicSalary) || "",
+      dob: (dirRec && dirRec.dob) || "",
+      surname: surname,
+      masterTabPrefix: surname.toUpperCase().replace(/[^A-Z0-9]/g, ""),
+      position: (col.position !== -1 ? String(row[col.position] || "").trim() : "") || (dirRec && dirRec.position) || "",
+      personnelType: col.personnelType !== -1 ? String(row[col.personnelType] || "Teacher").trim() : "Teacher",
+      dept: (col.dept !== -1 ? String(row[col.dept] || "").trim() : "") || (dirRec && dirRec.dept) || "",
+      earned: earned,
+      used: used,
+      available: avail,
+      accessCode: col.accessCode !== -1 ? sanitizePortalAccessCode_(row[col.accessCode]) : "",
+      portalUrl: rawPortalUrl,
+      photoUrl: rawPhotoUrl,
+      avatarUrl: rawPhotoUrl,
+      email: (col.email !== -1 ? String(row[col.email] || "").trim() : "") || (dirRec && dirRec.email) || ""
+    });
+  }
+  return roster;
+}
+
+function getPortalLinksColumnMap_(headerRow) {
+  var map = {
+    empId: 0, empName: 1, position: -1, dept: -1,
+    accessCode: -1, portalUrl: -1, qrCode: -1, email: -1, status: -1
+  };
+  for (var c = 0; c < headerRow.length; c++) {
+    var h = String(headerRow[c] || "").trim().toUpperCase();
+    if (!h) continue;
+    if (h === "ID" || h === "EMP ID" || h === "EMPLOYEE ID" || h === "EMPLOYEE NUMBER") map.empId = c;
+    else if (h.indexOf("NAME") !== -1) map.empName = c;
+    else if (h.indexOf("POSITION") !== -1) map.position = c;
+    else if (h.indexOf("DEPT") !== -1 || h.indexOf("DEPARTMENT") !== -1) map.dept = c;
+    else if (h.indexOf("QR") !== -1) map.qrCode = c;
+    else if (h.indexOf("CODE") !== -1 || h.indexOf("PIN") !== -1 || h.indexOf("PASS") !== -1) map.accessCode = c;
+    else if (h.indexOf("PORTAL") !== -1 || h.indexOf("LINK") !== -1 || (h.indexOf("URL") !== -1 && h.indexOf("PHOTO") === -1)) map.portalUrl = c;
+    else if (h.indexOf("EMAIL") !== -1) map.email = c;
+    else if (h.indexOf("STATUS") !== -1 || h.indexOf("SHARING") !== -1) map.status = c;
+  }
+  return map;
+}
+
+function readPortalLinksMap_(ss) {
+  var map = {};
+  var sh = getPortalLinksSheet_(ss, false);
+  if (!sh) return map;
+  var values = sh.getDataRange().getValues();
+  if (values.length < 2) return map;
+
+  var pCol = getPortalLinksColumnMap_(values[0]);
+
+  for (var r = 1; r < values.length; r++) {
+    var row = values[r];
+    var empId = pCol.empId !== -1 ? String(row[pCol.empId] || "").trim() : "";
+    var empName = pCol.empName !== -1 ? String(row[pCol.empName] || "").trim() : "";
+    var code = pCol.accessCode !== -1 ? sanitizePortalAccessCode_(row[pCol.accessCode]) : "";
+    var url = pCol.portalUrl !== -1 ? normalizePortalUrl_(row[pCol.portalUrl]) : "";
+    if (isImageDriveUrl_(url)) url = "";
+    var status = pCol.status !== -1 ? String(row[pCol.status] || "Active").trim() : "Active";
+
+    if (/^cellimage$/i.test(status)) status = "Active";
+
+    if (!url || url.indexOf("http") !== 0) {
+      url = "";
+      for (var c = 0; c < row.length; c++) {
+        var cellVal = String(row[c] || "").trim();
+        if (!cellVal || /^cellimage$/i.test(cellVal) || cellVal.indexOf("#REF!") !== -1) continue;
+        if ((cellVal.indexOf("http://") === 0 || cellVal.indexOf("https://") === 0 || cellVal.indexOf("script.google.com") === 0) && !isImageDriveUrl_(cellVal)) {
+          url = normalizePortalUrl_(cellVal);
+        } else if (!code && /^(TNHS-[A-Z0-9]{4,}|[A-Z0-9]{4,15})$/i.test(cellVal) && c !== pCol.empId && c !== pCol.empName) {
+          code = cellVal;
+        }
+      }
+    }
+
+    var info = { accessCode: code, portalUrl: url, status: status || "Active" };
+    if (empId) map[empId.toLowerCase()] = info;
+    if (empName) map[empName.toLowerCase()] = info;
+  }
+  return map;
+}
+
+function upsertSingleEmployeePortalLink_(ss, empObj, accessCode, portalUrl) {
+  var targets = [ss];
+  var formWb = (typeof getLeaveFormWorkbook_ === "function") ? getLeaveFormWorkbook_() : null;
+  if (formWb) targets.push(formWb);
+
+  for (var t = 0; t < targets.length; t++) {
+    var wb = targets[t];
+    var sheetsToUpdate = [];
+    var s1 = wb.getSheetByName("Portal_Links");
+    var s2 = wb.getSheetByName("Portal_Link");
+    if (s1) sheetsToUpdate.push(s1);
+    if (s2) sheetsToUpdate.push(s2);
+    if (sheetsToUpdate.length === 0) {
+      sheetsToUpdate.push(getPortalLinksSheet_(wb, true));
+    }
+
+    for (var s = 0; s < sheetsToUpdate.length; s++) {
+      var sh = sheetsToUpdate[s];
+      var vals = sh.getDataRange().getValues();
+      var headerRow = (vals[0] && vals[0].length > 0)
+        ? vals[0]
+        : ["Employee ID", "Employee Name", "Position", "Department", "Personal Access Code", "Individual URL", "QR Code", "Email Address", "Status"];
+      if (vals.length === 0) {
+        sh.appendRow(headerRow);
+        vals = [headerRow];
+      }
+
+      var pCol = getPortalLinksColumnMap_(headerRow);
+      var empIdColIdx = pCol.empId !== -1 ? pCol.empId : 0;
+      var codeColIdx = pCol.accessCode !== -1 ? pCol.accessCode : 4;
+      var urlColIdx = pCol.portalUrl !== -1 ? pCol.portalUrl : 5;
+      var numCols = Math.max(headerRow.length, empIdColIdx + 1, pCol.empName + 1, codeColIdx + 1, urlColIdx + 1);
+
+      var matchIdx = -1;
+      for (var r = 1; r < vals.length; r++) {
+        var rId = String(vals[r][empIdColIdx] || "").trim().toLowerCase();
+        var rName = pCol.empName !== -1 ? String(vals[r][pCol.empName] || "").trim().toLowerCase() : "";
+        if ((empObj.empId && rId === empObj.empId.toLowerCase()) ||
+            (empObj.empName && rName === empObj.empName.toLowerCase())) {
+          matchIdx = r;
+          break;
+        }
+      }
+
+      var rowArr = matchIdx !== -1 ? vals[matchIdx].slice() : [];
+      while (rowArr.length < numCols) rowArr.push("");
+      rowArr[empIdColIdx] = empObj.empId;
+      if (pCol.empName !== -1) rowArr[pCol.empName] = empObj.empName;
+      if (pCol.position !== -1 && empObj.position) rowArr[pCol.position] = empObj.position;
+      if (pCol.dept !== -1 && empObj.dept) rowArr[pCol.dept] = empObj.dept;
+      rowArr[codeColIdx] = accessCode;
+      rowArr[urlColIdx] = portalUrl;
+      if (pCol.email !== -1 && empObj.email) rowArr[pCol.email] = empObj.email;
+      if (pCol.status !== -1 && !rowArr[pCol.status]) rowArr[pCol.status] = "Active";
+
+      var targetRow = matchIdx !== -1 ? (matchIdx + 1) : (sh.getLastRow() + 1);
+      sh.getRange(targetRow, 1, 1, numCols).setValues([rowArr]);
+    }
+  }
+}
+
+function createEmployeeNumberAccessCode(empId) {
+  var cleanEmpId = String(empId || "").trim();
+  if (!cleanEmpId) {
+    throw new Error("Employee Number / ID is required to create an access code.");
+  }
+
+  var ss = getSpreadsheet_();
+  var sumSh = ss.getSheetByName("SUMMARY");
+  if (!sumSh) throw new Error("SUMMARY sheet not found.");
+
+  var sumVals = sumSh.getDataRange().getValues();
+  var hdrIdx = findSummaryHeaderRow_(sumVals);
+  var hdrRow = sumVals[hdrIdx] || [];
+  var col = getSummaryColumnMap_(hdrRow);
+
+  var empObj = null;
+  for (var r = hdrIdx + 1; r < sumVals.length; r++) {
+    var rowId = col.empId !== -1 ? String(sumVals[r][col.empId] || "").trim() : "";
+    if (rowId.toLowerCase() === cleanEmpId.toLowerCase()) {
+      empObj = {
+        sheetRow: r + 1,
+        empId: rowId,
+        empName: col.empName !== -1 ? String(sumVals[r][col.empName] || "").trim() : "",
+        position: col.position !== -1 ? String(sumVals[r][col.position] || "").trim() : "",
+        dept: col.dept !== -1 ? String(sumVals[r][col.dept] || "").trim() : "",
+        email: col.email !== -1 ? String(sumVals[r][col.email] || "").trim() : ""
+      };
+      break;
+    }
+  }
+
+  if (!empObj) {
+    throw new Error("Employee record not found in SUMMARY for ID: " + cleanEmpId);
+  }
+
+  var baseUrl = (typeof resolveEmployeePortalBaseUrl_ === "function")
+    ? resolveEmployeePortalBaseUrl_()
+    : ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL;
+  var accessCode = empObj.empId;
+  var portalUrl = baseUrl + "?k=" + encodeURIComponent(accessCode);
+
+  if (col.accessCode !== -1) {
+    if (col.accessCode >= hdrRow.length) {
+      sumSh.getRange(hdrIdx + 1, col.accessCode + 1).setValue("Access Code");
+    }
+    sumSh.getRange(empObj.sheetRow, col.accessCode + 1).setValue(accessCode);
+  }
+  if (col.portalUrl !== -1) {
+    if (col.portalUrl >= hdrRow.length) {
+      sumSh.getRange(hdrIdx + 1, col.portalUrl + 1).setValue("Portal URL");
+    }
+    sumSh.getRange(empObj.sheetRow, col.portalUrl + 1).setValue(portalUrl);
+  }
+
+  upsertSingleEmployeePortalLink_(ss, empObj, accessCode, portalUrl);
+
+  try {
+    syncEmployeeToDirectoryWorkbook_({
+      empId: accessCode,
+      empName: empObj.empName,
+      position: empObj.position,
+      dept: empObj.dept,
+      email: empObj.email,
+      accessCode: accessCode,
+      portalUrl: portalUrl
+    }, accessCode);
+  } catch (dirErr) {
+    Logger.log("Directory sync skipped: " + dirErr.message);
+  }
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("CREATE_ACCESS_CODE", "Created access code " + accessCode + " for " + empObj.empName);
+  }
+  if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+  if (typeof invalidatePortalCachesSafe_ === "function") invalidatePortalCachesSafe_();
+
+  return {
+    ok: true,
+    empId: accessCode,
+    accessCode: accessCode,
+    portalUrl: portalUrl,
+    message: "Access code (" + accessCode + ") created and synced."
+  };
+}
+
+function saveEmployeeRecord(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  var lastName = String(payload.lastName || "").trim().toUpperCase();
+  var firstName = String(payload.firstName || "").trim().toUpperCase();
+  var middleName = String(payload.middleName || "").trim().toUpperCase();
+  var empName = String(payload.empName || "").trim();
+
+  if (lastName && firstName) {
+    empName = formatEmployeeFullNameFromParts_(lastName, firstName, middleName);
+  } else if (empName) {
+    var parts = parseEmployeeFullNameParts_(empName);
+    lastName = parts.lastName.toUpperCase();
+    firstName = parts.firstName.toUpperCase();
+    middleName = parts.middleName.toUpperCase();
+  }
+
+  if (!empId || !empName) {
+    throw new Error("Employee Number, Last Name, and First Name are required.");
+  }
+
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName("SUMMARY");
+  if (!sh) throw new Error("SUMMARY sheet not found.");
+
+  var values = sh.getDataRange().getValues();
+  var hdrIdx = findSummaryHeaderRow_(values);
+  var col = getSummaryColumnMap_(values[hdrIdx]);
+
+  var targetRow = -1;
+  var existingCode = "";
+  var existingUrl = "";
+  for (var r = hdrIdx + 1; r < values.length; r++) {
+    if (col.empId !== -1 && String(values[r][col.empId] || "").trim().toLowerCase() === empId.toLowerCase()) {
+      targetRow = r + 1;
+      existingCode = col.accessCode !== -1 ? sanitizePortalAccessCode_(values[r][col.accessCode]) : "";
+      existingUrl = col.portalUrl !== -1 ? normalizePortalUrl_(values[r][col.portalUrl]) : "";
+      if (isImageDriveUrl_(existingUrl)) existingUrl = "";
+      break;
+    }
+  }
+
+  var sex = String(payload.sex || "").trim();
+  var civilStatus = String(payload.civilStatus || "").trim();
+  var dob = String(payload.dob || "").trim();
+  var position = String(payload.position || "").trim();
+  var empStatus = String(payload.empStatus || "Permanent").trim();
+  var personnelType = String(payload.personnelType || "Teacher").trim();
+  var dept = String(payload.dept || "").trim();
+  var basicSalary = String(payload.basicSalary || "").trim();
+  var email = String(payload.email || "").trim();
+
+  if (targetRow === -1) {
+    targetRow = sh.getLastRow() + 1;
+    if (col.empId !== -1) sh.getRange(targetRow, col.empId + 1).setValue(empId);
+    if (col.earned !== -1) sh.getRange(targetRow, col.earned + 1).setValue(0);
+    if (col.used !== -1) sh.getRange(targetRow, col.used + 1).setValue(0);
+    if (col.available !== -1) sh.getRange(targetRow, col.available + 1).setValue(0);
+  }
+
+  if (col.empName !== -1) sh.getRange(targetRow, col.empName + 1).setValue(empName);
+  if (col.position !== -1) sh.getRange(targetRow, col.position + 1).setValue(position);
+  if (col.personnelType !== -1) sh.getRange(targetRow, col.personnelType + 1).setValue(personnelType);
+  if (col.dept !== -1) sh.getRange(targetRow, col.dept + 1).setValue(dept);
+  if (col.email !== -1) sh.getRange(targetRow, col.email + 1).setValue(email);
+
+  if (existingCode) {
+    var baseUrl = (typeof resolveEmployeePortalBaseUrl_ === "function")
+      ? resolveEmployeePortalBaseUrl_()
+      : ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL;
+    var pUrl = existingUrl || (baseUrl + "?k=" + encodeURIComponent(existingCode));
+    upsertSingleEmployeePortalLink_(ss, {
+      empId: empId,
+      empName: empName,
+      position: position,
+      dept: dept,
+      email: email
+    }, existingCode, pUrl);
+  }
+
+  syncEmployeeToDirectoryWorkbook_({
+    empId: empId,
+    empName: empName,
+    lastName: lastName,
+    firstName: firstName,
+    middleName: middleName,
+    sex: sex,
+    civilStatus: civilStatus,
+    position: position,
+    empStatus: empStatus,
+    dept: dept,
+    basicSalary: basicSalary,
+    dob: dob,
+    email: email,
+    accessCode: existingCode,
+    portalUrl: existingUrl
+  }, empId);
+
+  ensureEmployeeLedgerSheets_(ss, { empId: empId, empName: empName });
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("SAVE_EMPLOYEE", "Saved employee " + empName + " (" + empId + ")");
+  }
+  if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+  if (typeof invalidatePortalCachesSafe_ === "function") invalidatePortalCachesSafe_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, "EMPLOYEE"); } catch (e) {}
+  }
+  return hydrateEmployeeDetailPayload_(empId, true);
+}
+
+function ensureEmployeeLedgerSheets_(ss, empObj) {
+  var empName = String((empObj && empObj.empName) || "").trim();
+  var empId = String((empObj && empObj.empId) || "").trim();
+  var surname = empName.indexOf(",") !== -1
+    ? empName.split(",")[0].trim()
+    : empName.split(/\s+/).pop();
+  var prefix = String(surname || empId || "EMP").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!prefix) return;
+
+  var ledgerSpecs = [
+    { suffix: "EARNED", headers: ["Inclusive Dates", "SO / Form 6 Reference", "Activity / Leave Type", "Approving Authority / Particulars", "Credits", "Remarks"] },
+    { suffix: "USED", headers: ["Date Filed", "Inclusive Dates", "Leave Type", "Tracking / Ref", "Days Deducted", "Remarks"] },
+    { suffix: "WELLNESS", headers: ["Inclusive Dates", "Purpose / Activity", "Days Used", "Remarks"] }
+  ];
+
+  for (var i = 0; i < ledgerSpecs.length; i++) {
+    var spec = ledgerSpecs[i];
+    var tabName = prefix + " - " + spec.suffix;
+    var sh = ss.getSheetByName(tabName);
+    if (!sh) {
+      sh = ss.insertSheet(tabName);
+      sh.appendRow(spec.headers);
+      sh.setFrozenRows(1);
+    }
+  }
+}
+
+/* ============================================================================
+ * EMPLOYEE PHOTO SYNC (BASE64 DATA URIs FROM DRIVE FOLDER)
+ * ============================================================================ */
+
+function normalizeNameForPhotoMatch_(raw) {
+  return String(raw || "")
+    .replace(/\.[^/.]+$/, "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9,\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractLastAndFirstTokens_(normStr) {
+  var last = "";
+  var first = "";
+  if (normStr.indexOf(",") !== -1) {
+    var parts = normStr.split(",");
+    last = parts[0].trim();
+    var givenTokens = parts.slice(1).join(" ").trim().split(/\s+/).filter(Boolean);
+    if (givenTokens.length > 1) {
+      givenTokens.pop();
+    }
+    first = givenTokens.join(" ");
+  } else {
+    var tokens = normStr.split(/\s+/).filter(Boolean);
+    if (tokens.length >= 2) {
+      last = tokens[tokens.length - 1];
+      first = tokens[0];
+    } else {
+      last = normStr;
+    }
+  }
+  return { last: last, first: first };
+}
+
+function savePhotoEntriesToChunkedCache_(entries) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var serialized = JSON.stringify(entries || []);
+    var chunkSize = 85000;
+    var numChunks = Math.ceil(serialized.length / chunkSize);
+    cache.put(PHOTO_CACHE_KEY + "_COUNT", String(numChunks), 21600);
+    for (var i = 0; i < numChunks; i++) {
+      cache.put(PHOTO_CACHE_KEY + "_" + i, serialized.slice(i * chunkSize, (i + 1) * chunkSize), 21600);
+    }
+  } catch (e) {
+    Logger.log("savePhotoEntriesToChunkedCache_ warning: " + e.message);
+  }
+}
+
+function getCachedEmployeePhotoEntries_() {
+  try {
+    var cache = CacheService.getScriptCache();
+    var countStr = cache.get(PHOTO_CACHE_KEY + "_COUNT");
+    var count = parseInt(countStr, 10);
+    if (!count || isNaN(count)) return [];
+    var parts = [];
+    for (var i = 0; i < count; i++) {
+      var chunk = cache.get(PHOTO_CACHE_KEY + "_" + i);
+      if (!chunk) return [];
+      parts.push(chunk);
+    }
+    return JSON.parse(parts.join(""));
+  } catch (e) {
+    return [];
+  }
+}
+
+function buildEmployeePhotoDataMap_(forceRefresh) {
+  if (!forceRefresh) {
+    var cached = getCachedEmployeePhotoEntries_();
+    if (cached && cached.length) return cached;
+  }
+
+  var folderId = (typeof EMPLOYEE_PHOTO_FOLDER_ID !== "undefined" && EMPLOYEE_PHOTO_FOLDER_ID)
+    ? String(EMPLOYEE_PHOTO_FOLDER_ID).trim()
+    : ((typeof PORTAL_CFG !== "undefined" && PORTAL_CFG && PORTAL_CFG.EMPLOYEE_PHOTO_FOLDER_ID) || PHOTO_FOLDER_ID_FALLBACK);
+
+  var folder = DriveApp.getFolderById(folderId);
+  var files = folder.getFiles();
+  var entries = [];
+
+  while (files.hasNext()) {
+    var file = files.next();
+    if (file.isTrashed()) continue;
+    var mime = file.getMimeType();
+    var name = file.getName();
+    if (mime.indexOf("image/") !== 0 && !/\.(jpg|jpeg|png|webp|gif)$/i.test(name)) continue;
+
+    var dataUrl = "";
+    try {
+      if (typeof Drive !== "undefined" && Drive.Files && Drive.Files.get) {
+        var meta = Drive.Files.get(file.getId(), { fields: "thumbnailLink" });
+        if (meta && meta.thumbnailLink) {
+          var thumbResp = UrlFetchApp.fetch(meta.thumbnailLink.replace(/=s\d+$/, "=s200"), {
+            headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+            muteHttpExceptions: true
+          });
+          if (thumbResp.getResponseCode() === 200) {
+            var b = thumbResp.getBlob();
+            dataUrl = "data:" + b.getContentType() + ";base64," + Utilities.base64Encode(b.getBytes());
+          }
+        }
+      }
+    } catch (thumbErr) {}
+
+    if (!dataUrl) {
+      try {
+        var blob = file.getBlob();
+        if (blob.getBytes().length <= 180000) {
+          dataUrl = "data:" + blob.getContentType() + ";base64," + Utilities.base64Encode(blob.getBytes());
+        }
+      } catch (blobErr) {}
+    }
+
+    if (!dataUrl) continue;
+
+    var normBase = normalizeNameForPhotoMatch_(name);
+    var parsed = extractLastAndFirstTokens_(normBase);
+    entries.push({
+      id: file.getId(),
+      normBase: normBase,
+      last: parsed.last,
+      first: parsed.first,
+      dataUrl: dataUrl
+    });
+  }
+
+  savePhotoEntriesToChunkedCache_(entries);
+  return entries;
+}
+
+function matchEmployeePhotoFromEntries_(empId, empName, entries) {
+  var idUpper = String(empId || "").trim().toUpperCase();
+  var normEmp = normalizeNameForPhotoMatch_(empName);
+  var empTokens = extractLastAndFirstTokens_(normEmp);
+
+  for (var p = 0; p < entries.length; p++) {
+    var entry = entries[p];
+    if (idUpper && entry.normBase.indexOf(idUpper) !== -1) {
+      return entry.dataUrl;
+    }
+    if (empTokens.last && empTokens.first &&
+        entry.last === empTokens.last &&
+        (entry.first === empTokens.first ||
+         entry.first.indexOf(empTokens.first) === 0 ||
+         empTokens.first.indexOf(entry.first) === 0)) {
+      return entry.dataUrl;
+    }
+  }
+  return "";
+}
+
+function syncEmployeePhotoUrls(payload) {
+  try {
+    var entries = buildEmployeePhotoDataMap_(true);
+    var ss = getSpreadsheet_();
+    var roster = collectRosterSeeds_(ss) || [];
+    var matchedCount = 0;
+    var photoMap = {};
+
+    for (var i = 0; i < roster.length; i++) {
+      var empId = String(roster[i].empId || "").trim();
+      var dataUrl = matchEmployeePhotoFromEntries_(empId, roster[i].empName, entries);
+      if (dataUrl) {
+        matchedCount++;
+        if (empId) photoMap[empId] = dataUrl;
+      }
+    }
+
+    if (typeof logAdminAudit_ === "function") {
+      logAdminAudit_("SYNC_PHOTOS", "Matched " + matchedCount + " of " + entries.length + " Drive photos.");
+    }
+    if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+
+    return {
+      ok: true,
+      updatedCount: matchedCount,
+      driveFilesFound: entries.length,
+      photoMap: photoMap,
+      data: {
+        updatedCount: matchedCount,
+        driveFilesFound: entries.length,
+        photoMap: photoMap
+      }
+    };
+  } catch (err) {
+    throw new Error("Photo sync failed: " + (err && err.message ? err.message : String(err)));
+  }
+}
+
+/* ============================================================================
+ * ADMIN PORTAL STATE & CLIENT COMPATIBILITY WRAPPERS
+ * ============================================================================ */
+
+function normalizeRosterEmployee_(emp) {
+  var e = emp || {};
+  var cleanName = String(e.empName || e.name || e.fullName || "").trim();
+  var cleanId = String(e.empId || e.employeeId || e.id || "").trim().replace(/\.0$/, "");
+  var earned = parseFloat(e.earned) || 0;
+  var used = parseFloat(e.used) || 0;
+  var avail = (e.available !== undefined && e.available !== null && e.available !== "")
+    ? (parseFloat(e.available) || 0)
+    : Math.max(0, earned - used);
+
+  return Object.assign({}, e, {
+    empId: cleanId,
+    empName: cleanName,
+    name: cleanName,
+    fullName: cleanName,
+    earned: earned,
+    used: used,
+    available: avail
+  });
+}
+
+function hydrateEmployeeDetailPayload_(empId, forceRefresh, preloadedCtx) {
+  var cleanId = String(empId || "").trim();
+  if (!cleanId) return null;
+
+  var ctx = preloadedCtx || {};
+  var ss = ctx.ss || getSpreadsheet_();
+  var seeds = ctx.seeds || collectRosterSeeds_(ss) || [];
+  var portalMap = ctx.portalMap || ((typeof readPortalLinksMap_ === "function") ? readPortalLinksMap_(ss) : {});
+  var baseSeed = null;
+
+  for (var i = 0; i < seeds.length; i++) {
+    if (String(seeds[i].empId || "").trim().toLowerCase() === cleanId.toLowerCase()) {
+      baseSeed = normalizeRosterEmployee_(seeds[i]);
+      break;
+    }
+  }
+
+  var rawDash = null;
+  if (baseSeed && typeof getEmployeeDetailData === "function") {
+    try {
+      rawDash = getEmployeeDetailData(baseSeed);
+    } catch (e) {
+      Logger.log("getEmployeeDetailData fallback for " + cleanId + ": " + e.message);
+    }
+  } else if (typeof buildDashboardPayload_ === "function") {
+    try {
+      rawDash = buildDashboardPayload_(cleanId, Boolean(forceRefresh));
+    } catch (e) {
+      Logger.log("buildDashboardPayload_ fallback for " + cleanId + ": " + e.message);
+    }
+  }
+
+  var nestedEmp = (rawDash && rawDash.employee && typeof rawDash.employee === "object") ? rawDash.employee : {};
+  var merged = Object.assign({}, baseSeed || {}, nestedEmp, rawDash || {});
+
+  var finalName = (baseSeed && baseSeed.empName) ||
+    (nestedEmp.empName && nestedEmp.empName !== "Employee" ? nestedEmp.empName : "") ||
+    (rawDash && rawDash.empName && rawDash.empName !== "Employee" ? rawDash.empName : "") ||
+    "";
+  var parsed = parseEmployeeFullNameParts_(finalName);
+  var linkInfo = portalMap[cleanId.toLowerCase()] || (finalName ? portalMap[finalName.toLowerCase()] : {}) || {};
+
+  var earned = Number(merged.creditsEarned !== undefined ? merged.creditsEarned : (merged.earned || 0));
+  var used = Number(merged.creditsUsed !== undefined ? merged.creditsUsed : (merged.used || 0));
+  var avail = Number(merged.creditsAvailable !== undefined ? merged.creditsAvailable : (merged.available !== undefined ? merged.available : Math.max(0, earned - used)));
+
+  var photoEntries = ctx.photoEntries || getCachedEmployeePhotoEntries_();
+  var matchedPhoto = matchEmployeePhotoFromEntries_(cleanId, finalName, photoEntries) || merged.photoUrl || "";
+
+  var resolvedCode = sanitizePortalAccessCode_(linkInfo.accessCode) || sanitizePortalAccessCode_(merged.accessCode) || "";
+  var rawCandidateUrl = normalizePortalUrl_(linkInfo.portalUrl || merged.portalUrl || "");
+  if (isImageDriveUrl_(rawCandidateUrl)) rawCandidateUrl = "";
+  var resolvedPortalUrl = rawCandidateUrl ||
+    (resolvedCode ? (ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL + "?k=" + encodeURIComponent(resolvedCode)) : "");
+
+  var hrisObj = (rawDash && rawDash.hris && typeof rawDash.hris === "object") ? rawDash.hris : {};
+  var ledgersObj = (rawDash && rawDash.ledgers && typeof rawDash.ledgers === "object") ? rawDash.ledgers : {};
+  var wellnessStatsObj = (rawDash && rawDash.wellnessStats && typeof rawDash.wellnessStats === "object") ? rawDash.wellnessStats : {};
+  var wellnessList = Array.isArray(ledgersObj.wellness) ? ledgersObj.wellness : (Array.isArray(merged.wellnessRecords) ? merged.wellnessRecords : []);
+  var wUsedVal = wellnessStatsObj.wUsed !== undefined ? Number(wellnessStatsObj.wUsed) : Number(merged.wellnessUsed || 0);
+  var wLeftVal = wellnessStatsObj.wLeft !== undefined ? Number(wellnessStatsObj.wLeft) : Math.max(0, 5 - wUsedVal);
+
+  var hydrated = Object.assign({}, merged, {
+    empId: cleanId,
+    employeeId: cleanId,
+    empName: finalName,
+    name: finalName,
+    fullName: finalName,
+    lastName: merged.lastName || parsed.lastName || "",
+    firstName: (merged.firstName && merged.firstName !== "Employee") ? merged.firstName : (parsed.firstName || ""),
+    middleName: merged.middleName !== undefined ? merged.middleName : (parsed.middleName || ""),
+    position: merged.position || (baseSeed && baseSeed.position) || "",
+    dept: merged.dept || merged.department || (baseSeed && baseSeed.dept) || "",
+    department: merged.dept || merged.department || (baseSeed && baseSeed.dept) || "",
+    personnelType: merged.personnelType || (baseSeed && baseSeed.personnelType) || "TEACHING",
+    empStatus: merged.empStatus || (baseSeed && baseSeed.empStatus) || "Permanent",
+    status: "Active",
+    sex: merged.sex || (baseSeed && baseSeed.sex) || "",
+    civilStatus: merged.civilStatus || (baseSeed && baseSeed.civilStatus) || "",
+    dob: merged.dob || (baseSeed && baseSeed.dob) || "",
+    basicSalary: merged.basicSalary || (baseSeed && baseSeed.basicSalary) || "",
+    email: merged.email || (baseSeed && baseSeed.email) || "",
+    earned: earned,
+    used: used,
+    available: avail,
+    creditsEarned: earned,
+    creditsUsed: used,
+    creditsAvailable: avail,
+    availableCredits: avail,
+    accessCode: resolvedCode,
+    portalUrl: resolvedPortalUrl,
+    photoUrl: matchedPhoto,
+    avatarUrl: matchedPhoto,
+    pds: hrisObj.pds || merged.pds || {},
+    file201: hrisObj.files201 || merged.file201 || [],
+    files201: hrisObj.files201 || merged.files201 || [],
+    serviceRecords: hrisObj.serviceRecords || merged.serviceRecords || [],
+    trainings: hrisObj.trainings || merged.trainings || [],
+    movements: hrisObj.empRecords || merged.movements || [],
+    empRecords: hrisObj.empRecords || merged.empRecords || [],
+    earnedCredits: ledgersObj.earned || merged.earnedCredits || [],
+    usedCredits: ledgersObj.used || merged.usedCredits || [],
+    wellnessRecords: wellnessList,
+    wellnessUsed: wUsedVal,
+    wellnessLeft: wLeftVal
+  });
+
+  hydrated.employee = Object.assign({}, nestedEmp, hydrated);
+  return hydrated;
+}
+
+function getAdminPortalState(payload) {
+  try {
+    payload = payload || {};
+    var role = String(payload.role || payload.actorRole || "ADMIN").trim().toUpperCase();
+    var selectedEmpId = String(payload.empId || "").trim();
+    var forceRefresh = Boolean(payload.forceRefresh);
+
+    var stateCacheKey = (typeof ADMIN_PORTAL_STATE_CACHE_KEY !== "undefined" && ADMIN_PORTAL_STATE_CACHE_KEY)
+      ? ADMIN_PORTAL_STATE_CACHE_KEY
+      : "TNHS_ADMIN_STATE_V3";
+    // 1. Fast path: serve cached roster/photos (< 0.3s), but ALWAYS check live queue count
+    if (!forceRefresh && typeof readChunkedCache_ === "function") {
+      var cached = readChunkedCache_(stateCacheKey);
+      if (cached && Array.isArray(cached.roster)) {
+        var liveQueue = (typeof getLeaveApplicationsQueue === "function") ? getLeaveApplicationsQueue() : [];
+        var livePending = liveQueue.filter(function(q) {
+          return String(q.status || "").toLowerCase() === "pending";
+        }).length;
+
+        var fastKpis = Object.assign({}, cached.kpis, {
+          pendingApprovals: livePending
+        });
+
+        var fastState = Object.assign({}, cached, {
+          role: role,
+          roleTitle: role === "PRINCIPAL" ? "School Head / Principal" : "Administrative Officer / HRMO",
+          kpis: fastKpis,
+          dashboard: selectedEmpId ? hydrateEmployeeDetailPayload_(selectedEmpId, false) : null
+        });
+        return Object.assign({}, fastState, { data: fastState });
+      }
+    }
+
+    var ss = getSpreadsheet_();
+    var rawRoster = collectRosterSeeds_(ss) || [];
+    var portalMap = (typeof readPortalLinksMap_ === "function") ? readPortalLinksMap_(ss) : {};
+    var photoEntries = getCachedEmployeePhotoEntries_();
+
+    var roster = rawRoster.map(function(emp) {
+      var norm = normalizeRosterEmployee_(emp);
+      var linkInfo = portalMap[norm.empId.toLowerCase()] || portalMap[norm.empName.toLowerCase()] || {};
+      var code = sanitizePortalAccessCode_(linkInfo.accessCode) || sanitizePortalAccessCode_(norm.accessCode) || "";
+      var candidateUrl = normalizePortalUrl_(linkInfo.portalUrl || norm.portalUrl || "");
+      if (isImageDriveUrl_(candidateUrl)) candidateUrl = "";
+      var pUrl = candidateUrl || (code ? (ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL + "?k=" + encodeURIComponent(code)) : "");
+      var wUsed = Number(norm.wellnessUsed || 0);
+      var wLeft = norm.wellnessLeft !== undefined ? Number(norm.wellnessLeft) : Math.max(0, 5 - wUsed);
+      var matchedPhoto = matchEmployeePhotoFromEntries_(norm.empId, norm.empName, photoEntries) || norm.photoUrl || "";
+
+      return Object.assign({}, norm, {
+        department: norm.dept || norm.department || "",
+        dept: norm.dept || norm.department || "",
+        availableCredits: norm.available,
+        availCredits: norm.available,
+        creditsEarned: norm.earned,
+        creditsUsed: norm.used,
+        creditsAvailable: norm.available,
+        wellnessUsed: wUsed,
+        wellnessLeft: wLeft,
+        accessCode: code,
+        portalUrl: pUrl,
+        photoUrl: matchedPhoto,
+        avatarUrl: matchedPhoto,
+        status: "Active"
+      });
+    });
+
+    var totalAvail = 0;
+    var activeCount = 0;
+    for (var i = 0; i < roster.length; i++) {
+      totalAvail += Number(roster[i].available || 0);
+      if (String(roster[i].status || "Active").toLowerCase() === "active") activeCount++;
+    }
+
+    var queue = (typeof getLeaveApplicationsQueue === "function") ? getLeaveApplicationsQueue() : [];
+    var pendingApprovals = queue.filter(function(q) {
+      return String(q.status || "").toLowerCase() === "pending";
+    }).length;
+
+    var portalSettings = (typeof getPortalSettings_ === "function") ? getPortalSettings_() : {};
+    var tz = Session.getScriptTimeZone() || "Asia/Manila";
+    var updatedAt = Utilities.formatDate(new Date(), tz, "h:mm:ss a");
+
+    var stateData = {
+      ok: true,
+      role: role,
+      roleTitle: role === "PRINCIPAL" ? "School Head / Principal" : "Administrative Officer / HRMO",
+      wellnessYear: portalSettings.wellnessYear || new Date().getFullYear(),
+      masterWorkbookUrl: ss ? ss.getUrl() : "",
+      updatedAt: updatedAt,
+      portalSettings: portalSettings,
+      roster: roster,
+      employees: roster,
+      kpis: {
+        totalPersonnel: roster.length,
+        activeCount: activeCount,
+        onLeaveCount: 0,
+        pendingApprovals: pendingApprovals,
+        availableCredits: Number(totalAvail.toFixed(2))
+      },
+      dashboard: null
+    };
+
+    // 2. Cache the shared base state (without per-employee dashboard)
+    if (typeof writeChunkedCache_ === "function") {
+      writeChunkedCache_(stateCacheKey, stateData, DASHBOARD_CACHE_TTL || 300);
+    }
+
+    if (selectedEmpId) {
+      stateData.dashboard = hydrateEmployeeDetailPayload_(selectedEmpId, forceRefresh, {
+        ss: ss,
+        seeds: rawRoster,
+        portalMap: portalMap,
+        photoEntries: photoEntries
+      });
+    }
+
+    return Object.assign({}, stateData, { data: stateData });
+  } catch (err) {
+    throw new Error("Failed to load admin portal state: " + (err && err.message ? err.message : String(err)));
+  }
+}
+
+function getEmployeeDashboardPayload(payload) {
+  var empId = (payload && typeof payload === "object") ? String(payload.empId || "").trim() : String(payload || "").trim();
+  var hydrated = hydrateEmployeeDetailPayload_(empId, true);
+  if (hydrated) {
+    return Object.assign({}, hydrated, { ok: true, data: hydrated });
+  }
+  return { ok: false, message: "Employee record not found for ID: " + empId };
+}
+
+function upsertEmployeeRecord(payload) {
+  payload = payload || {};
+  if (payload.department && !payload.dept) payload.dept = payload.department;
+  var res = saveEmployeeRecord(payload);
+  return { ok: true, data: res };
+}
+
+function generateEmployeeAccessCode(payload) {
+  var empId = (payload && typeof payload === "object") ? String(payload.empId || "").trim() : String(payload || "").trim();
+  return createEmployeeNumberAccessCode(empId);
+}
+
+/* ============================================================================
+ * ADMIN & EMPLOYEE PORTAL MONTHLY DTR RECORDS LISTER & SCHEDULE CALCULATOR
+ * ============================================================================ */
+
+var DEFAULT_CAMSUR_DTR_ROOT_ID = "1WR0B-1Y5HJL3CcTnpnheMPcY_tkqMB_A";
+var DIRECTORY_SCHEDULE_SHEET_ID = "1lVWfddz1seyN4BGmLYZ7DZIpNJVHgaI-Zztk2v6u5Kk";
+var DIRECTORY_SCHEDULE_GID = 693308251;
+var DTR_INDEX_CACHE_PREFIX = "TNHS_DTR_INDEX_CHUNK_V7_";
+
+function resolveDtrRootFolderId_() {
+  var cfgId = (typeof PORTAL_CFG !== "undefined" && PORTAL_CFG && PORTAL_CFG.ROOT_DTR_FOLDER_ID)
+    ? String(PORTAL_CFG.ROOT_DTR_FOLDER_ID).trim()
+    : "";
+  var constId = (typeof ROOT_DTR_FOLDER_ID !== "undefined" && ROOT_DTR_FOLDER_ID)
+    ? String(ROOT_DTR_FOLDER_ID).trim()
+    : "";
+  var propId = String(PropertiesService.getScriptProperties().getProperty("ROOT_DTR_FOLDER_ID") || "").trim();
+  return constId || cfgId || propId || DEFAULT_CAMSUR_DTR_ROOT_ID;
+}
+
+function getDtrRootFolderUrl() {
+  var rootId = resolveDtrRootFolderId_();
+  var url = "https://drive.google.com/drive/folders/" + rootId;
+  return { ok: true, url: url, data: { url: url } };
+}
+
+function listImmediateChildFolders_(parentId) {
+  var out = [];
+  if (typeof Drive !== "undefined" && Drive.Files && Drive.Files.list) {
+    try {
+      var pageToken = null;
+      do {
+        var resp = Drive.Files.list({
+          q: "'" + parentId + "' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+          fields: "nextPageToken, files(id, name)",
+          pageSize: 200,
+          pageToken: pageToken || undefined,
+          supportsAllDrives: true,
+          includeItemsFromAllDrives: true
+        });
+        var items = resp.files || resp.items || [];
+        for (var i = 0; i < items.length; i++) {
+          out.push({ id: items[i].id, name: items[i].name || items[i].title || "" });
+        }
+        pageToken = resp.nextPageToken;
+      } while (pageToken);
+      return out;
+    } catch (e) {}
+  }
+
+  var folder = DriveApp.getFolderById(parentId);
+  var it = folder.getFolders();
+  while (it.hasNext()) {
+    var f = it.next();
+    out.push({ id: f.getId(), name: f.getName() });
+  }
+  return out;
+}
+
+function listImmediateChildFiles_(parentId) {
+  var out = [];
+  if (typeof Drive !== "undefined" && Drive.Files && Drive.Files.list) {
+    try {
+      var pageToken = null;
+      do {
+        var resp = Drive.Files.list({
+          q: "'" + parentId + "' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false",
+          fields: "nextPageToken, files(id, name, mimeType)",
+          pageSize: 500,
+          pageToken: pageToken || undefined,
+          supportsAllDrives: true,
+          includeItemsFromAllDrives: true
+        });
+        var items = resp.files || resp.items || [];
+        for (var i = 0; i < items.length; i++) {
+          out.push({
+            id: items[i].id,
+            name: items[i].name || items[i].title || "",
+            mimeType: items[i].mimeType || ""
+          });
+        }
+        pageToken = resp.nextPageToken;
+      } while (pageToken);
+      return out;
+    } catch (e) {}
+  }
+
+  var folder = DriveApp.getFolderById(parentId);
+  var it = folder.getFiles();
+  while (it.hasNext()) {
+    var f = it.next();
+    out.push({ id: f.getId(), name: f.getName(), mimeType: f.getMimeType() });
+  }
+  return out;
+}
+
+function saveDtrIndexToChunkedCache_(rootId, index) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var baseKey = DTR_INDEX_CACHE_PREFIX + rootId;
+    var serialized = JSON.stringify(index || []);
+    var chunkSize = 60000;
+    var numChunks = Math.ceil(serialized.length / chunkSize);
+    cache.put(baseKey + "_COUNT", String(numChunks), 21600);
+    for (var i = 0; i < numChunks; i++) {
+      cache.put(baseKey + "_" + i, serialized.slice(i * chunkSize, (i + 1) * chunkSize), 21600);
+    }
+  } catch (e) {
+    Logger.log("saveDtrIndexToChunkedCache_ warning: " + e.message);
+  }
+}
+
+function readDtrIndexFromChunkedCache_(rootId) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var baseKey = DTR_INDEX_CACHE_PREFIX + rootId;
+    var countStr = cache.get(baseKey + "_COUNT");
+    var numChunks = parseInt(countStr, 10);
+    if (!numChunks || isNaN(numChunks)) return null;
+    var parts = [];
+    for (var i = 0; i < numChunks; i++) {
+      var chunk = cache.get(baseKey + "_" + i);
+      if (!chunk) return null;
+      parts.push(chunk);
+    }
+    var parsed = JSON.parse(parts.join(""));
+    return (Array.isArray(parsed) && parsed.length > 0) ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function buildCachedDtrFileIndex_(rootId, forceRefresh) {
+  if (!forceRefresh) {
+    var cached = readDtrIndexFromChunkedCache_(rootId);
+    if (cached) return cached;
+  }
+
+  var foldersToScan = [{ id: rootId, periodHint: "PROJECT CAMSUR DTRs" }];
+
+  var lvl1 = listImmediateChildFolders_(rootId);
+  for (var a = 0; a < lvl1.length; a++) {
+    foldersToScan.push({ id: lvl1[a].id, periodHint: lvl1[a].name });
+
+    var lvl2 = listImmediateChildFolders_(lvl1[a].id);
+    for (var b = 0; b < lvl2.length; b++) {
+      var hint2 = lvl1[a].name + " / " + lvl2[b].name;
+      foldersToScan.push({ id: lvl2[b].id, periodHint: hint2 });
+
+      var lvl3 = listImmediateChildFolders_(lvl2[b].id);
+      for (var c = 0; c < lvl3.length; c++) {
+        foldersToScan.push({ id: lvl3[c].id, periodHint: hint2 + " / " + lvl3[c].name });
+      }
+    }
+  }
+
+  var index = [];
+  var seenIds = {};
+  for (var i = 0; i < foldersToScan.length; i++) {
+    var entry = foldersToScan[i];
+    var files = listImmediateChildFiles_(entry.id);
+    for (var f = 0; f < files.length; f++) {
+      var file = files[f];
+      if (seenIds[file.id]) continue;
+      var upper = String(file.name || "").toUpperCase();
+      if (upper.slice(-4) !== ".PDF" && file.mimeType !== "application/pdf") continue;
+      seenIds[file.id] = true;
+      index.push({ id: file.id, name: file.name, hint: entry.periodHint });
+    }
+  }
+
+  if (index.length > 0) {
+    saveDtrIndexToChunkedCache_(rootId, index);
+  }
+
+  return index;
+}
+
+function prewarmDtrFileIndex() {
+  try {
+    var rootId = resolveDtrRootFolderId_();
+    var items = buildCachedDtrFileIndex_(rootId, false);
+    return { ok: true, count: items.length };
+  } catch (err) {
+    return { ok: false, message: err && err.message ? err.message : String(err) };
+  }
+}
+
+function parseScheduleTimeToMinutes_(val) {
+  if (val === null || val === undefined || val === "") return null;
+  if (Object.prototype.toString.call(val) === "[object Date]" && !isNaN(val.getTime())) {
+    return val.getHours() * 60 + val.getMinutes();
+  }
+  var s = String(val).trim().toUpperCase();
+  if (!s) return null;
+  var m = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/);
+  if (!m) return null;
+  var hh = parseInt(m[1], 10);
+  var mm = parseInt(m[2], 10);
+  var mer = m[3] || "";
+  if (mer === "PM" && hh < 12) hh += 12;
+  if (mer === "AM" && hh === 12) hh = 0;
+  return hh * 60 + mm;
+}
+
+function getEmployeeWeeklyScheduleMap_() {
+  var cache = CacheService.getScriptCache();
+  var cacheKey = "TNHS_EMP_WEEKLY_SCHED_V1";
+  var cached = cache.get(cacheKey);
+  if (cached) {
+    try { return JSON.parse(cached); } catch (e) {}
+  }
+
+  var ss = SpreadsheetApp.openById(DIRECTORY_SCHEDULE_SHEET_ID);
+  var sheets = ss.getSheets();
+  var schedSheet = null;
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].getSheetId() === DIRECTORY_SCHEDULE_GID || sheets[i].getName().toLowerCase() === "schedule") {
+      schedSheet = sheets[i];
+      break;
+    }
+  }
+  if (!schedSheet) return {};
+
+  var values = schedSheet.getDataRange().getValues();
+  var map = {};
+  for (var r = 4; r < values.length; r++) {
+    var row = values[r];
+    var last = String(row[0] || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+    var first = String(row[1] || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+    if (!last && !first) continue;
+
+    var weekSched = {};
+    for (var dow = 1; dow <= 5; dow++) {
+      var baseCol = 3 + (dow - 1) * 4;
+      weekSched[dow] = {
+        amIn: parseScheduleTimeToMinutes_(row[baseCol]),
+        amOut: parseScheduleTimeToMinutes_(row[baseCol + 1]),
+        pmIn: parseScheduleTimeToMinutes_(row[baseCol + 2]),
+        pmOut: parseScheduleTimeToMinutes_(row[baseCol + 3])
+      };
+    }
+    var key = last + "|" + first;
+    map[key] = weekSched;
+    map[last] = map[last] || weekSched;
+  }
+
+  try {
+    cache.put(cacheKey, JSON.stringify(map), 3600);
+  } catch (e) {}
+  return map;
+}
+
+function lookupEmployeeSchedule_(schedMap, empName) {
+  if (!schedMap || !empName) return null;
+  var norm = String(empName).normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+  var parsed = parseEmployeeFullNameParts_(norm);
+  var last = String(parsed.lastName || "").trim();
+  var first = String(parsed.firstName || "").trim();
+  if (last && first && schedMap[last + "|" + first]) return schedMap[last + "|" + first];
+  var firstWord = first.split(/\s+/)[0] || "";
+  var keys = Object.keys(schedMap);
+  for (var i = 0; i < keys.length; i++) {
+    if (last && firstWord && keys[i].indexOf(last + "|" + firstWord) === 0) {
+      return schedMap[keys[i]];
+    }
+  }
+  return last ? (schedMap[last] || null) : null;
+}
+
+function parseDtrClockPairToMins_(timeStr, defaultMeridiem) {
+  var m = String(timeStr || "").trim().toUpperCase().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/);
+  if (!m) return null;
+  var hh = parseInt(m[1], 10);
+  var mm = parseInt(m[2], 10);
+  var mer = m[3] || defaultMeridiem || "";
+  if (mer === "PM" && hh < 12) hh += 12;
+  if (mer === "AM" && hh === 12) hh = 0;
+  if (!mer && defaultMeridiem === "PM" && hh >= 1 && hh <= 7) hh += 12;
+  return hh * 60 + mm;
+}
+
+function extractPdfTextCached_(fileId) {
+  var cache = CacheService.getScriptCache();
+  var cacheKey = "TNHS_DTR_TXT_V2_" + fileId;
+  var cached = cache.get(cacheKey);
+  if (cached !== null) return cached;
+
+  var text = "";
+  if (typeof Drive !== "undefined" && Drive.Files && Drive.Files.copy) {
+    var tempDoc = null;
+    try {
+      tempDoc = Drive.Files.copy(
+        { name: "TMP_DTR_OCR_" + fileId, mimeType: "application/vnd.google-apps.document" },
+        fileId,
+        { supportsAllDrives: true }
+      );
+      if (tempDoc && tempDoc.id) {
+        text = DocumentApp.openById(tempDoc.id).getBody().getText() || "";
+        try { Drive.Files.remove(tempDoc.id); } catch (rmErr) {
+          try { DriveApp.getFileById(tempDoc.id).setTrashed(true); } catch (ignore) {}
+        }
+      }
+    } catch (e) {
+      if (tempDoc && tempDoc.id) {
+        try { Drive.Files.remove(tempDoc.id); } catch (rmErr2) {
+          try { DriveApp.getFileById(tempDoc.id).setTrashed(true); } catch (ignore2) {}
+        }
+      }
+    }
+  }
+
+  try {
+    if (text && text.length < 70000) cache.put(cacheKey, text, 21600);
+  } catch (e) {}
+  return text;
+}
+
+function classifyDtrRowSlots_(tokens, daySched) {
+  var minsList = [];
+  for (var i = 0; i < tokens.length; i++) {
+    var m = String(tokens[i] || "").trim().toUpperCase().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/);
+    if (!m) continue;
+    var hh = parseInt(m[1], 10);
+    var mm = parseInt(m[2], 10);
+    var mer = m[3] || "";
+    if (hh < 1 || hh > 23 || mm > 59) continue;
+    if (mer === "PM" && hh < 12) hh += 12;
+    else if (mer === "AM" && hh === 12) hh = 0;
+    else if (!mer) {
+      if (hh >= 1 && hh <= 5) hh += 12;
+    }
+    minsList.push(hh * 60 + mm);
+  }
+
+  var unique = [];
+  for (var u = 0; u < minsList.length; u++) {
+    if (unique.indexOf(minsList[u]) === -1) unique.push(minsList[u]);
+  }
+  unique.sort(function (a, b) { return a - b; });
+
+  var amIn = null, amOut = null, pmIn = null, pmOut = null;
+  var noonSplit = (daySched && daySched.amOut && daySched.pmIn)
+    ? Math.round((daySched.amOut + daySched.pmIn) / 2)
+    : (12 * 60 + 30);
+
+  var morning = [];
+  var afternoon = [];
+  for (var k = 0; k < unique.length; k++) {
+    if (unique[k] <= noonSplit) morning.push(unique[k]);
+    else afternoon.push(unique[k]);
+  }
+
+  if (morning.length >= 2) {
+    amIn = morning[0];
+    amOut = morning[morning.length - 1];
+  } else if (morning.length === 1) {
+    if (morning[0] < 10 * 60 + 30) amIn = morning[0];
+    else amOut = morning[0];
+  }
+
+  if (afternoon.length >= 2) {
+    pmIn = afternoon[0];
+    pmOut = afternoon[afternoon.length - 1];
+  } else if (afternoon.length === 1) {
+    if (afternoon[0] < 14 * 60 + 30) pmIn = afternoon[0];
+    else pmOut = afternoon[0];
+  }
+
+  return { amIn: amIn, amOut: amOut, pmIn: pmIn, pmOut: pmOut };
+}
+
+function computeDtrAttendanceStats_(fileId, periodStr, weekSched) {
+  var fallback = { daysPresent: "—", tardiness: "0", absences: "0" };
+  if (!weekSched) return fallback;
+
+  var monthNames = ["JANUARY","FEBRUARY","MARCH","APRIL","MAY","JUNE","JULY","AUGUST","SEPTEMBER","OCTOBER","NOVEMBER","DECEMBER"];
+  var upperPeriod = String(periodStr || "").toUpperCase();
+  var monthIdx = -1;
+  for (var m = 0; m < monthNames.length; m++) {
+    if (upperPeriod.indexOf(monthNames[m]) !== -1) {
+      monthIdx = m;
+      break;
+    }
+  }
+  var yrMatch = upperPeriod.match(/\b(20\d{2})\b/);
+  if (monthIdx === -1 || !yrMatch) return fallback;
+
+  var year = parseInt(yrMatch[1], 10);
+  var daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+
+  var rawText = extractPdfTextCached_(fileId);
+  if (!rawText) return fallback;
+
+  var dayTimes = {};
+  var lines = rawText.split(/\r?\n/);
+  var activeDay = null;
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (!line) continue;
+
+    var dm = line.match(/^(\d{1,2})(?!\s*:)(?:\b|\s|$)(.*)$/);
+    if (dm) {
+      var candDay = parseInt(dm[1], 10);
+      if (candDay >= 1 && candDay <= daysInMonth) {
+        activeDay = candDay;
+        var inlineMatches = dm[2].match(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi) || [];
+        if (inlineMatches.length) {
+          dayTimes[activeDay] = (dayTimes[activeDay] || []).concat(inlineMatches);
+        }
+        continue;
+      }
+    }
+
+    if (activeDay !== null) {
+      var wrappedMatches = line.match(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi) || [];
+      if (wrappedMatches.length) {
+        dayTimes[activeDay] = (dayTimes[activeDay] || []).concat(wrappedMatches);
+      } else if (/^[A-Z]{4,}/.test(line)) {
+        activeDay = null;
+      }
+    }
+  }
+
+  if (!Object.keys(dayTimes).length) return fallback;
+
+  var presentDays = 0;
+  var absentDays = 0;
+  var totalTardyUtMins = 0;
+
+  for (var d = 1; d <= daysInMonth; d++) {
+    var dow = new Date(year, monthIdx, d).getDay();
+    if (dow === 0 || dow === 6) continue;
+
+    var daySched = weekSched[dow];
+    if (!daySched || (daySched.amIn === null && daySched.pmIn === null)) continue;
+
+    var logs = dayTimes[d] || [];
+    if (!logs.length) {
+      absentDays += 1;
+      continue;
+    }
+
+    var slots = classifyDtrRowSlots_(logs, daySched);
+    var hasAm = (slots.amIn !== null || slots.amOut !== null);
+    var hasPm = (slots.pmIn !== null || slots.pmOut !== null);
+
+    if (hasAm && hasPm) {
+      presentDays += 1;
+    } else if (hasAm || hasPm) {
+      presentDays += 0.5;
+      absentDays += 0.5;
+    } else {
+      absentDays += 1;
+      continue;
+    }
+
+    if (hasAm && daySched.amIn !== null && slots.amIn !== null && slots.amIn > daySched.amIn) {
+      var lateAm = slots.amIn - daySched.amIn;
+      if (lateAm <= 240) totalTardyUtMins += lateAm;
+    }
+    if (hasAm && daySched.amOut !== null && slots.amOut !== null && slots.amOut < daySched.amOut) {
+      var utAm = daySched.amOut - slots.amOut;
+      if (utAm <= 240) totalTardyUtMins += utAm;
+    }
+    if (hasPm && daySched.pmIn !== null && slots.pmIn !== null && slots.pmIn > daySched.pmIn) {
+      var latePm = slots.pmIn - daySched.pmIn;
+      if (latePm <= 240) totalTardyUtMins += latePm;
+    }
+    if (hasPm && daySched.pmOut !== null && slots.pmOut !== null && slots.pmOut < daySched.pmOut) {
+      var utPm = daySched.pmOut - slots.pmOut;
+      if (utPm <= 240) totalTardyUtMins += utPm;
+    }
+  }
+
+  return {
+    daysPresent: String(presentDays),
+    tardiness: totalTardyUtMins > 0 ? (totalTardyUtMins + " mins") : "0",
+    absences: String(absentDays)
+  };
+}
+
+function getFastRosterNameLookup_(ss) {
+  var cache = CacheService.getScriptCache();
+  var cacheKey = "TNHS_ROSTER_NAMES_V1";
+  var cached = cache.get(cacheKey);
+  if (cached) {
+    try { return JSON.parse(cached); } catch (e) {}
+  }
+
+  var sh = ss.getSheetByName("SUMMARY");
+  if (!sh) return { byId: {}, surnameCounts: {} };
+  var values = sh.getDataRange().getValues();
+  if (values.length < 2) return { byId: {}, surnameCounts: {} };
+
+  var hdrIdx = findSummaryHeaderRow_(values);
+  var col = getSummaryColumnMap_(values[hdrIdx]);
+  var byId = {};
+  var surnameCounts = {};
+
+  for (var r = hdrIdx + 1; r < values.length; r++) {
+    var row = values[r];
+    var eId = col.empId !== -1 ? String(row[col.empId] || "").trim().replace(/\.0$/, "") : "";
+    var eName = col.empName !== -1 ? String(row[col.empName] || "").trim() : "";
+    if (!eName || eName.length < 3) continue;
+    var parsed = parseEmployeeFullNameParts_(eName);
+    var sur = String(parsed.lastName || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9\s]/g, "").trim();
+    if (sur) surnameCounts[sur] = (surnameCounts[sur] || 0) + 1;
+    if (eId) byId[eId.toLowerCase()] = eName;
+  }
+
+  var out = { byId: byId, surnameCounts: surnameCounts };
+  try {
+    cache.put(cacheKey, JSON.stringify(out), 3600);
+  } catch (e) {}
+  return out;
+}
+
+function getEmployeeDtrRecords(payload) {
+  try {
+    payload = payload || {};
+    var empId = String(payload.empId || "").trim().replace(/\.0$/, "");
+    var empName = String(payload.empName || payload.name || "").trim();
+    var monthFilter = String(payload.month || "").trim();
+    var yearFilter = String(payload.year || "").trim();
+    var forceRefresh = Boolean(payload.forceRefresh);
+
+    var cache = CacheService.getScriptCache();
+    var empDtrCacheKey = "TNHS_EMP_DTR_LIST_V1_" + (empId || empName).toUpperCase().replace(/[^A-Z0-9]/g, "_");
+    var allEmpRecords = null;
+    var monthsList = [];
+
+    if (!forceRefresh && empDtrCacheKey.length <= 240) {
+      var cachedEmpStr = cache.get(empDtrCacheKey);
+      if (cachedEmpStr) {
+        try {
+          var cachedObj = JSON.parse(cachedEmpStr);
+          if (cachedObj && Array.isArray(cachedObj.records)) {
+            allEmpRecords = cachedObj.records;
+            monthsList = cachedObj.months || [];
+          }
+        } catch (e) {}
+      }
+    }
+
+    var rootId = resolveDtrRootFolderId_();
+
+    if (!allEmpRecords) {
+      var ss = getSpreadsheet_();
+      var fastLookup = getFastRosterNameLookup_(ss);
+      if (!empName && empId && fastLookup.byId[empId.toLowerCase()]) {
+        empName = fastLookup.byId[empId.toLowerCase()];
+      }
+
+      var normName = String(empName || "")
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .trim().toUpperCase();
+      var parsed = parseEmployeeFullNameParts_(normName);
+      var surnameNorm = String(parsed.lastName || "")
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Z0-9\s]/g, "").trim();
+      var firstWordNorm = String(parsed.firstName || "")
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Z0-9\s]/g, "").trim().split(/\s+/)[0] || "";
+
+      var suffixes = { JR: 1, SR: 1, II: 1, III: 1, IV: 1, V: 1 };
+      var tokens = normName.split(/[^A-Z0-9]+/).filter(function (t) {
+        return t && t.length >= 2 && !suffixes[t];
+      });
+      var idUpper = empId.toUpperCase();
+      var sameSurnameCount = surnameNorm ? (fastLookup.surnameCounts[surnameNorm] || 0) : 0;
+
+      var allPdfFiles = buildCachedDtrFileIndex_(rootId, forceRefresh);
+      var monthSet = {};
+      var monthNames = ["JANUARY","FEBRUARY","MARCH","APRIL","MAY","JUNE","JULY","AUGUST","SEPTEMBER","OCTOBER","NOVEMBER","DECEMBER"];
+      allEmpRecords = [];
+
+      for (var i = 0; i < allPdfFiles.length; i++) {
+        var file = allPdfFiles[i];
+        var fileName = file.name;
+        var upperFile = fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+
+        var matchesId = Boolean(idUpper && upperFile.indexOf(idUpper) !== -1);
+        var matchesSurnameAndFirst = Boolean(
+          surnameNorm && firstWordNorm &&
+          upperFile.indexOf(surnameNorm) !== -1 &&
+          upperFile.indexOf(firstWordNorm) !== -1
+        );
+        var matchesTokens = Boolean(
+          tokens.length >= 2 &&
+          upperFile.indexOf(tokens[0]) !== -1 &&
+          upperFile.indexOf(tokens[1]) !== -1
+        );
+        var matchesUniqueSurname = Boolean(
+          surnameNorm && sameSurnameCount === 1 &&
+          new RegExp("\\b" + surnameNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b").test(upperFile)
+        );
+
+        if (!matchesId && !matchesSurnameAndFirst && !matchesTokens && !matchesUniqueSurname) {
+          continue;
+        }
+
+        var combinedMeta = upperFile + " " + String(file.hint || "").toUpperCase();
+        var yrMatch = combinedMeta.match(/\b(20\d{2})\b/);
+        var moFound = "";
+        for (var m = 0; m < monthNames.length; m++) {
+          if (combinedMeta.indexOf(monthNames[m]) !== -1 || combinedMeta.indexOf(monthNames[m].slice(0, 3)) !== -1) {
+            moFound = monthNames[m].charAt(0) + monthNames[m].slice(1).toLowerCase();
+            break;
+          }
+        }
+        var detectedPeriod = (moFound || yrMatch)
+          ? [moFound, yrMatch ? yrMatch[1] : ""].filter(Boolean).join(" ")
+          : (file.hint || "Monthly DTR");
+
+        if (detectedPeriod) monthSet[detectedPeriod] = true;
+
+        var cachedStats = null;
+        try {
+          var sRaw = cache.get("TNHS_DTR_STATS_V1_" + file.id);
+          if (sRaw) cachedStats = JSON.parse(sRaw);
+        } catch (e) {}
+
+        var viewUrl = "https://drive.google.com/file/d/" + file.id + "/preview";
+        allEmpRecords.push({
+          id: file.id,
+          fileId: file.id,
+          empId: empId,
+          empName: empName,
+          period: detectedPeriod,
+          month: detectedPeriod,
+          year: yrMatch ? yrMatch[1] : "",
+          daysPresent: (cachedStats && cachedStats.daysPresent) || "—",
+          tardiness: (cachedStats && cachedStats.tardiness) || "0",
+          absences: (cachedStats && cachedStats.absences) || "0",
+          fileName: fileName,
+          fileUrl: viewUrl,
+          docLink: viewUrl,
+          url: viewUrl,
+          viewUrl: viewUrl,
+          previewUrl: viewUrl,
+          downloadUrl: "https://drive.google.com/uc?export=download&id=" + file.id
+        });
+      }
+
+      monthsList = Object.keys(monthSet);
+      if (empDtrCacheKey.length <= 240) {
+        try {
+          cache.put(empDtrCacheKey, JSON.stringify({ records: allEmpRecords, months: monthsList }), 3600);
+        } catch (e) {}
+      }
+    }
+
+    var monthUpper = (monthFilter && monthFilter.toLowerCase() !== "all months")
+      ? monthFilter.toUpperCase()
+      : "";
+    var monthShort = monthUpper ? monthUpper.slice(0, 3) : "";
+
+    var filteredRecords = allEmpRecords.filter(function (rec) {
+      var meta = (String(rec.period || "") + " " + String(rec.fileName || "")).toUpperCase();
+      if (monthUpper && meta.indexOf(monthUpper) === -1 && meta.indexOf(monthShort) === -1) {
+        return false;
+      }
+      if (yearFilter && meta.indexOf(yearFilter) === -1) {
+        return false;
+      }
+      return true;
+    });
+
+    var resPayload = {
+      ok: true,
+      dtrFolderUrl: "https://drive.google.com/drive/folders/" + rootId,
+      months: monthsList,
+      availableMonths: monthsList,
+      records: filteredRecords,
+      dtrRecords: filteredRecords
+    };
+    return Object.assign({}, resPayload, { data: resPayload });
+  } catch (err) {
+    return {
+      ok: false,
+      months: [],
+      records: [],
+      message: "Failed to load DTR records: " + (err && err.message ? err.message : String(err))
+    };
+  }
+}
+
+function computeSingleDtrStats(payload) {
+  try {
+    payload = payload || {};
+    var fileId = String(payload.fileId || "").trim();
+    var periodStr = String(payload.period || "").trim();
+    var empName = String(payload.empName || "").trim();
+    if (!fileId) return { ok: false, daysPresent: "—", tardiness: "0", absences: "0" };
+
+    var cache = CacheService.getScriptCache();
+    var statsKey = "TNHS_DTR_STATS_V1_" + fileId;
+    var cached = cache.get(statsKey);
+    if (cached) {
+      try {
+        var parsed = JSON.parse(cached);
+        if (parsed && parsed.daysPresent !== undefined) {
+          return Object.assign({ ok: true }, parsed);
+        }
+      } catch (e) {}
+    }
+
+    var schedMap = getEmployeeWeeklyScheduleMap_();
+    var empWeekSched = lookupEmployeeSchedule_(schedMap, empName);
+    var stats = computeDtrAttendanceStats_(fileId, periodStr, empWeekSched);
+
+    if (stats && stats.daysPresent && stats.daysPresent !== "—") {
+      try {
+        cache.put(statsKey, JSON.stringify(stats), 21600);
+      } catch (e) {}
+    }
+
+    return Object.assign({ ok: true }, stats);
+  } catch (err) {
+    return { ok: false, daysPresent: "—", tardiness: "0", absences: "0" };
+  }
+}
+
+function resolveEmployeeSheets_(ss, empObj) {
+  if (!ss) ss = getSpreadsheet_();
+  var empName = String((empObj && (empObj.empName || empObj.name)) || "").trim();
+  var empId = String((empObj && (empObj.empId || empObj.id)) || "").trim();
+  var rawPrefix = String((empObj && empObj.masterTabPrefix) || "").trim();
+  var surname = empName.indexOf(",") !== -1
+    ? empName.split(",")[0].trim()
+    : empName.split(/\s+/).pop();
+  var prefix = String(rawPrefix || surname || empId || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+  var result = {
+    earned: null,
+    used: null,
+    wellness: null,
+    earnedSheet: null,
+    usedSheet: null,
+    wellnessSheet: null,
+    prefix: prefix
+  };
+  if (!prefix) return result;
+
+  var allSheets = ss.getSheets();
+  for (var i = 0; i < allSheets.length; i++) {
+    var sh = allSheets[i];
+    var upper = sh.getName().toUpperCase().replace(/\s+/g, " ").trim();
+    if (upper === prefix + " - EARNED" || upper === prefix + "-EARNED") {
+      result.earned = sh;
+      result.earnedSheet = sh;
+    } else if (upper === prefix + " - USED" || upper === prefix + "-USED") {
+      result.used = sh;
+      result.usedSheet = sh;
+    } else if (upper === prefix + " - WELLNESS" || upper === prefix + "-WELLNESS") {
+      result.wellness = sh;
+      result.wellnessSheet = sh;
+    }
+  }
+  return result;
+}
+
+/**
+ * Restores Employee 5814261's access code & portal link across SUMMARY and Portal_Links.
+ */
+function restoreMyAccessCode() {
+  var myEmpId = "5814261";
+  var targetCode = "5814261"; // Change to "3GMB9" if you prefer your original code from ORIGINAL_PORTAL_CODES_BY_ID
+  var targetLink = ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL + "?k=" + encodeURIComponent(targetCode);
+
+  var ss = getSpreadsheet_();
+  var sumSh = ss.getSheetByName("SUMMARY");
+  var empObj = { empId: myEmpId, empName: "", position: "", dept: "", email: "" };
+
+  if (sumSh) {
+    var sumVals = sumSh.getDataRange().getValues();
+    var hdrIdx = findSummaryHeaderRow_(sumVals);
+    var col = getSummaryColumnMap_(sumVals[hdrIdx] || []);
+    for (var r = hdrIdx + 1; r < sumVals.length; r++) {
+      var rowId = col.empId !== -1 ? String(sumVals[r][col.empId] || "").trim().replace(/\.0$/, "") : "";
+      if (rowId.toLowerCase() === myEmpId.toLowerCase()) {
+        empObj.empName = col.empName !== -1 ? String(sumVals[r][col.empName] || "").trim() : "";
+        empObj.position = col.position !== -1 ? String(sumVals[r][col.position] || "").trim() : "";
+        empObj.dept = col.dept !== -1 ? String(sumVals[r][col.dept] || "").trim() : "";
+        empObj.email = col.email !== -1 ? String(sumVals[r][col.email] || "").trim() : "";
+        if (col.accessCode !== -1) sumSh.getRange(r + 1, col.accessCode + 1).setValue(targetCode);
+        if (col.portalUrl !== -1) sumSh.getRange(r + 1, col.portalUrl + 1).setValue(targetLink);
+        break;
+      }
+    }
+  }
+
+  upsertSingleEmployeePortalLink_(ss, empObj, targetCode, targetLink);
+  if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+  Logger.log("Restored Emp ID " + myEmpId + " (" + empObj.empName + ") -> Code: " + targetCode + " | Link: " + targetLink);
+}
+
+/**
+ * Restores all employees' original access codes and portal URLs in SUMMARY and Portal_Links.
+ */
+function restoreAllOriginalPortalCodes() {
+  var ss = getSpreadsheet_();
+  var sumSh = ss.getSheetByName("SUMMARY");
+  if (!sumSh) throw new Error("SUMMARY sheet not found.");
+
+  var sumVals = sumSh.getDataRange().getValues();
+  var hdrIdx = findSummaryHeaderRow_(sumVals);
+  var hdrRow = sumVals[hdrIdx] || [];
+  var col = getSummaryColumnMap_(hdrRow);
+  var baseUrl = ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL;
+  var restoredCount = 0;
+
+  for (var r = hdrIdx + 1; r < sumVals.length; r++) {
+    var rowId = col.empId !== -1 ? String(sumVals[r][col.empId] || "").trim().replace(/\.0$/, "") : "";
+    if (!rowId) continue;
+
+    var originalCode = ORIGINAL_PORTAL_CODES_BY_ID[rowId];
+    if (!originalCode) continue;
+
+    var portalUrl = baseUrl + "?k=" + encodeURIComponent(originalCode);
+    var empObj = {
+      empId: rowId,
+      empName: col.empName !== -1 ? String(sumVals[r][col.empName] || "").trim() : "",
+      position: col.position !== -1 ? String(sumVals[r][col.position] || "").trim() : "",
+      dept: col.dept !== -1 ? String(sumVals[r][col.dept] || "").trim() : "",
+      email: col.email !== -1 ? String(sumVals[r][col.email] || "").trim() : ""
+    };
+
+    if (col.accessCode !== -1) {
+      sumSh.getRange(r + 1, col.accessCode + 1).setValue(originalCode);
+    }
+    if (col.portalUrl !== -1) {
+      sumSh.getRange(r + 1, col.portalUrl + 1).setValue(portalUrl);
+    }
+
+    upsertSingleEmployeePortalLink_(ss, empObj, originalCode, portalUrl);
+    restoredCount++;
+  }
+
+  if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+  Logger.log("Successfully restored " + restoredCount + " employees' original access codes and portal URLs.");
+}
+
+/* ============================================================================
+ * MISSING CLIENT RPC WRAPPERS & DIRECTORY HELPERS
+ * ============================================================================ */
+
+function getEmployeeDirectoryWorkbook_() {
+  var dirId = (typeof resolveEmployeeDirectorySpreadsheetId_ === "function")
+    ? resolveEmployeeDirectorySpreadsheetId_()
+    : ((typeof EMPLOYEE_DIRECTORY_SPREADSHEET_ID !== "undefined") ? EMPLOYEE_DIRECTORY_SPREADSHEET_ID : "");
+  if (!dirId) return null;
+  try {
+    return openSpreadsheetWithRetry_(dirId);
+  } catch (e) {
+    Logger.log("getEmployeeDirectoryWorkbook_ error: " + e.message);
+    return null;
+  }
+}
+
+function resolveEmployeePortalBaseUrl_() {
+  var props = PropertiesService.getScriptProperties();
+  var custom = props.getProperty("EMPLOYEE_PORTAL_EXEC_URL") || "";
+  if (
+    custom &&
+    custom.indexOf("script.google.com") !== -1 &&
+    custom.indexOf("AKfycbzZCkCED") === -1 &&
+    custom.indexOf("QEIPMIFc") === -1 &&
+    custom.indexOf("QElPMlPc") === -1
+  ) {
+    return custom.trim();
+  }
+  return ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL;
+}
+
+function generateAccessCode_(length) {
+  var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  var len = Number(length) || 5;
+  var code = "";
+  for (var i = 0; i < len; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return code;
+}
+
+function addNewEmployeeWithPhoto(payload) {
+  try {
+    payload = payload || {};
+    var savePayload = Object.assign({}, payload, {
+      dept: payload.dept || payload.department || ""
+    });
+    saveEmployeeRecord(savePayload);
+
+    var photoUrl = "";
+    if (payload.photoBase64) {
+      var rawB64 = String(payload.photoBase64);
+      var commaIdx = rawB64.indexOf(",");
+      if (commaIdx !== -1 && rawB64.substring(0, commaIdx).indexOf("base64") !== -1) {
+        rawB64 = rawB64.substring(commaIdx + 1);
+      }
+      var mime = String(payload.photoMimeType || "image/jpeg").trim();
+      var ext = mime.indexOf("png") !== -1 ? "png" : (mime.indexOf("webp") !== -1 ? "webp" : "jpg");
+      var safeId = String(payload.empId || "EMP").replace(/[^a-zA-Z0-9_-]/g, "");
+      var safeName = String(payload.lastName || payload.empName || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+      var fileName = safeId + (safeName ? "_" + safeName : "") + "." + ext;
+      var folderId = (typeof EMPLOYEE_PHOTO_FOLDER_ID !== "undefined" && EMPLOYEE_PHOTO_FOLDER_ID)
+        ? String(EMPLOYEE_PHOTO_FOLDER_ID).trim()
+        : PHOTO_FOLDER_ID_FALLBACK;
+      var folder = DriveApp.getFolderById(folderId);
+      var blob = Utilities.newBlob(Utilities.base64Decode(rawB64), mime, fileName);
+      var created = folder.createFile(blob);
+      try { created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+      photoUrl = "https://lh3.googleusercontent.com/d/" + created.getId() + "=s320";
+      try { CacheService.getScriptCache().remove(PHOTO_CACHE_KEY); } catch (ignore) {}
+    }
+
+    if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+    return {
+      ok: true,
+      empId: String(payload.empId || "").trim(),
+      photoUrl: photoUrl
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err && err.message ? err.message : String(err)
+    };
+  }
+}
+
+function deleteEmployeeRecord(payload) {
+  payload = payload || {};
+  var empId = String(payload.empId || "").trim();
+  if (!empId) throw new Error("Employee ID is required.");
+
+  var ss = getSpreadsheet_();
+  var empName = "";
+
+  var sumSh = ss.getSheetByName("SUMMARY");
+  if (sumSh && sumSh.getLastRow() >= 2) {
+    var vals = sumSh.getDataRange().getValues();
+    var hdrIdx = findSummaryHeaderRow_(vals);
+    var col = getSummaryColumnMap_(vals[hdrIdx]);
+    for (var r = vals.length - 1; r > hdrIdx; r--) {
+      var rowId = col.empId !== -1 ? String(vals[r][col.empId] || "").trim().replace(/\.0$/, "") : "";
+      if (rowId.toLowerCase() === empId.toLowerCase()) {
+        if (col.empName !== -1) empName = String(vals[r][col.empName] || "").trim();
+        sumSh.deleteRow(r + 1);
+      }
+    }
+  }
+
+  var pSh = ss.getSheetByName("Portal_Links");
+  if (pSh && pSh.getLastRow() >= 2) {
+    var pVals = pSh.getDataRange().getValues();
+    for (var p = pVals.length - 1; p >= 1; p--) {
+      if (String(pVals[p][0] || "").trim().replace(/\.0$/, "").toLowerCase() === empId.toLowerCase()) {
+        pSh.deleteRow(p + 1);
+      }
+    }
+  }
+
+  if (typeof removeEmployeeFromDirectoryWorkbook_ === "function") {
+    try { removeEmployeeFromDirectoryWorkbook_(empId, empName); } catch (e) {}
+  }
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("DELETE_EMPLOYEE", "Deleted employee " + (empName || empId) + " (" + empId + ")");
+  }
+  if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, "EMPLOYEE"); } catch (e) {}
+  }
+  return { ok: true, empId: empId, empName: empName };
+}
+
+function syncPortalAccessCodes(payload) {
+  var ss = getSpreadsheet_();
+  var sumSh = ss.getSheetByName("SUMMARY");
+  if (!sumSh) throw new Error("SUMMARY sheet not found.");
+
+  var vals = sumSh.getDataRange().getValues();
+  var hdrIdx = findSummaryHeaderRow_(vals);
+  var col = getSummaryColumnMap_(vals[hdrIdx]);
+  var baseUrl = resolveEmployeePortalBaseUrl_();
+  var usedCodes = {};
+  var synced = 0;
+
+  for (var i = hdrIdx + 1; i < vals.length; i++) {
+    var existing = col.accessCode !== -1 ? sanitizePortalAccessCode_(vals[i][col.accessCode]) : "";
+    if (existing) usedCodes[existing.toUpperCase()] = true;
+  }
+
+  for (var r = hdrIdx + 1; r < vals.length; r++) {
+    var rowId = col.empId !== -1 ? String(vals[r][col.empId] || "").trim().replace(/\.0$/, "") : "";
+    var rowName = col.empName !== -1 ? String(vals[r][col.empName] || "").trim() : "";
+    if (!rowId || !rowName) continue;
+
+    var code = col.accessCode !== -1 ? sanitizePortalAccessCode_(vals[r][col.accessCode]) : "";
+    if (!code && ORIGINAL_PORTAL_CODES_BY_ID[rowId]) {
+      code = ORIGINAL_PORTAL_CODES_BY_ID[rowId];
+    }
+    if (!code) {
+      do {
+        code = generateAccessCode_(5);
+      } while (usedCodes[code.toUpperCase()]);
+    }
+    usedCodes[code.toUpperCase()] = true;
+
+    var pUrl = baseUrl + "?k=" + encodeURIComponent(code);
+    if (col.accessCode !== -1) sumSh.getRange(r + 1, col.accessCode + 1).setValue(code);
+    if (col.portalUrl !== -1) sumSh.getRange(r + 1, col.portalUrl + 1).setValue(pUrl);
+
+    upsertSingleEmployeePortalLink_(ss, {
+      empId: rowId,
+      empName: rowName,
+      position: col.position !== -1 ? String(vals[r][col.position] || "").trim() : "",
+      dept: col.dept !== -1 ? String(vals[r][col.dept] || "").trim() : "",
+      email: col.email !== -1 ? String(vals[r][col.email] || "").trim() : ""
+    }, code, pUrl);
+    synced++;
+  }
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("SYNC_CODES", "Synced access codes and Portal_Links for " + synced + " employees.");
+  }
+  if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, "EMPLOYEE"); } catch (e) {}
+  }
+  return { ok: true, syncedCount: synced };
+}
+
+/**
+ * One-click repair for the TNHS SUMMARY sheet:
+ * - Restores clean Row 16 column headers (A-L)
+ * - Moves any employee row sitting below TOTAL back above TOTAL
+ * - Retains every employee's existing ?k= access code & Photo URL
+ * - Rebuilds every individual Portal URL on the new working deployment
+ * - Cleans numeric codes (e.g. 12345.00 -> 12345) and stray TOTAL row links
+ * - Updates ScriptProperties and Portal_Links to match
+ */
+function repairSummaryHeadersAndLinks() {
+  var ss = getSpreadsheet_();
+  var sumSh = ss.getSheetByName("SUMMARY");
+  if (!sumSh) throw new Error("SUMMARY sheet not found.");
+
+  var vals = sumSh.getDataRange().getValues();
+  var hdrIdx = findSummaryHeaderRow_(vals);
+  var canonicalHeaders = [
+    "Employee Number", "Employee Name", "Position", "Personnel Type", "Department",
+    "Total Earned", "Total Used", "Available Balance", "Access Code", "Portal URL",
+    "Wellness Used", "Photo URL"
+  ];
+  sumSh.getRange(hdrIdx + 1, 1, 1, canonicalHeaders.length).setValues([canonicalHeaders]).setFontWeight("bold");
+
+  var baseUrl = ORIGINAL_EMPLOYEE_PORTAL_EXEC_URL;
+  try {
+    PropertiesService.getScriptProperties().setProperty("EMPLOYEE_PORTAL_EXEC_URL", baseUrl);
+  } catch (e) {}
+
+  var empRows = [];
+  var totalRow = null;
+
+  for (var r = hdrIdx + 1; r < vals.length; r++) {
+    var row = vals[r].slice(0, 12);
+    while (row.length < 12) row.push("");
+    var idTxt = String(row[0] || "").trim().replace(/\.0$/, "");
+    var nameTxt = String(row[1] || "").trim();
+    if (!idTxt && !nameTxt) continue;
+    if (/^TOTAL\b/i.test(idTxt)) {
+      totalRow = row;
+      continue;
+    }
+
+    var statusWordRx = /^(active|inactive|pending|approved|generated|sent|yes|no|true|false)$/i;
+    var rawCode = sanitizePortalAccessCode_(row[8]);
+    var code = (rawCode && !statusWordRx.test(rawCode)) ? rawCode : (ORIGINAL_PORTAL_CODES_BY_ID[idTxt] || "");
+    var existingUrl = normalizePortalUrl_(row[9]);
+    var urlCodeMatch = existingUrl ? existingUrl.match(/[?&]k=([^&\s]+)/i) : null;
+    var urlCode = urlCodeMatch ? sanitizePortalAccessCode_(decodeURIComponent(urlCodeMatch[1]).trim()) : "";
+    if (!code && urlCode && !statusWordRx.test(urlCode)) {
+      code = urlCode;
+    }
+    var fixedUrl = code ? (baseUrl + "?k=" + encodeURIComponent(code)) : existingUrl;
+    var emailVal = String(row[10] || "").indexOf("@") !== -1 ? String(row[10]).trim() : "";
+    if (!emailVal && idTxt === "5815299") {
+      emailVal = "rene.abundabar001@deped.gov.ph";
+    }
+
+    row[8] = code;
+    row[9] = fixedUrl;
+    if (String(row[10] || "").indexOf("@") !== -1) row[10] = 0;
+
+    empRows.push(row);
+
+    upsertSingleEmployeePortalLink_(ss, {
+      empId: idTxt,
+      empName: nameTxt,
+      position: String(row[2] || "").trim(),
+      dept: String(row[4] || "").trim(),
+      email: emailVal
+    }, code, fixedUrl);
+  }
+
+  var rowsToWrite = empRows.slice();
+  if (totalRow) {
+    totalRow[1] = empRows.length + " Employees";
+    totalRow[8] = "";
+    totalRow[9] = "";
+    rowsToWrite.push(totalRow);
+  }
+
+  var oldDataRows = Math.max(0, vals.length - (hdrIdx + 1));
+  if (oldDataRows > 0) {
+    sumSh.getRange(hdrIdx + 2, 1, oldDataRows, 12).clearContent();
+  }
+  if (rowsToWrite.length > 0) {
+    if (empRows.length > 0) {
+      sumSh.getRange(hdrIdx + 2, 9, empRows.length, 1).setNumberFormat("@");
+    }
+    sumSh.getRange(hdrIdx + 2, 1, rowsToWrite.length, 12).setValues(rowsToWrite);
+  }
+
+  if (typeof logAdminAudit_ === "function") {
+    logAdminAudit_("REPAIR_SUMMARY", "Repaired SUMMARY headers and rebuilt " + empRows.length + " individual links on the new working deployment.");
+  }
+  if (typeof invalidateDashboardCache_ === "function") invalidateDashboardCache_();
+  if (typeof invalidatePortalCachesSafe_ === "function") invalidatePortalCachesSafe_();
+  if (typeof bumpAdminPortalSyncStamp_ === "function") {
+    try { bumpAdminPortalSyncStamp_(ss, "EMPLOYEE"); } catch (e) {}
+  }
+  Logger.log("Repaired SUMMARY & Portal_Links for " + empRows.length + " employees -> " + baseUrl);
+  return { ok: true, count: empRows.length, baseUrl: baseUrl };
+}

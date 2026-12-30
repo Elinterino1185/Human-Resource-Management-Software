@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { FileDropzone } from '../ui/FileDropzone';
 import type { HrSummaryPayload } from '../../types/hr';
 import {
   DEFAULT_CLOUD_PORTAL_URL,
@@ -64,7 +65,6 @@ export function HrCloudSyncModal({
   const [error, setError] = useState<string | null>(null);
   const [remoteSummary, setRemoteSummary] = useState<{ origin: string; summary: HrSummaryPayload } | null>(null);
   const [lastCounts, setLastCounts] = useState<HrSyncCounts | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const isDesktop = typeof window !== 'undefined' && Boolean(window.desktopApp?.isDesktop);
 
@@ -177,10 +177,8 @@ export function HrCloudSyncModal({
     }
   };
 
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportFile = (file: File | undefined) => {
     setError(null);
-    const file = e.target.files?.[0];
-    e.target.value = '';
     if (!file) return;
     if (file.size > 40 * 1024 * 1024) {
       setError('Snapshot file exceeds the 40 MB limit.');
@@ -456,13 +454,6 @@ export function HrCloudSyncModal({
             </form>
           ) : (
             <div className="space-y-4">
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".json,application/json"
-                onChange={handleImportFile}
-                className="hidden"
-              />
               <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 p-4">
                 <div className="text-xs font-semibold text-[var(--app-ink)]">
                   Export Portable HR Snapshot
@@ -485,18 +476,19 @@ export function HrCloudSyncModal({
                 <div className="text-xs font-semibold text-[var(--app-ink)]">
                   Import HR Snapshot File
                 </div>
-                <p className="mt-1 text-xs text-[var(--app-ink-muted)]">
+                <p className="mt-1 mb-3 text-xs text-[var(--app-ink-muted)]">
                   Bring a snapshot exported from your hosted web portal (for example via USB drive) and merge it safely without overwriting newer records.
                 </p>
-                <button
-                  type="button"
+                <FileDropzone
+                  accept=".json,application/json"
                   disabled={busy !== null}
-                  onClick={() => fileRef.current?.click()}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600 dark:hover:bg-teal-500"
-                >
-                  {busy === 'import' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                  Choose Snapshot File
-                </button>
+                  busy={busy === 'import'}
+                  busyText="Importing HR snapshot..."
+                  title="Drop .json HR snapshot here, or click to browse"
+                  subtitle="Supports exported HR snapshot (.json) up to 40 MB"
+                  icon={<Upload className="h-4 w-4" />}
+                  onFilesSelected={(files) => handleImportFile(files[0])}
+                />
               </div>
             </div>
           )}

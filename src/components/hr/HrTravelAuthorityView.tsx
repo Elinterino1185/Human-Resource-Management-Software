@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { SchoolEmployee, SchoolSettings } from '../../types/dtr';
 import type {
+  FilingConflictItem,
   HrPersonnelRecord,
   HrRequestStatus,
   HrTravelAccompanyingPerson,
@@ -21,8 +22,8 @@ import type {
   HrTravelType,
 } from '../../types/hr';
 import {
+  buildSchoolHeaderFromSettings,
   calculateCalendarDaysInclusive,
-  formatPeso,
   formatShortDateRange,
   getStatusLabelClass,
   HR_TRAVEL_FUND_SOURCES,
@@ -30,10 +31,13 @@ import {
   HR_TRAVEL_TYPES,
 } from '../../utils/hrRules';
 import {
+  checkHrFilingOverlap,
   createHrTravelAuthority,
   deleteHrTravelAuthority,
+  HrSupersedeConflictError,
   updateHrTravelStatus,
 } from '../../utils/hrClient';
+import { OfficialHrFormsModal } from './OfficialHrFormsModal';
 
 interface HrTravelAuthorityViewProps {
   employees: SchoolEmployee[];
@@ -80,6 +84,10 @@ export function HrTravelAuthorityView({
     action: 'Endorsed' | 'Approved' | 'Disapproved' | 'Completed';
   } | null>(null);
   const [decisionRemarks, setDecisionRemarks] = useState('');
+  const [conflictPrompt, setConflictPrompt] = useState<{
+    conflicts: FilingConflictItem[];
+  } | null>(null);
+  const schoolHeader = useMemo(() => buildSchoolHeaderFromSettings(settings), [settings]);
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -156,6 +164,7 @@ export function HrTravelAuthorityView({
 
   const openNewModal = () => {
     setFormError(null);
+    setConflictPrompt(null);
     setForm({
       employeeKey: staffOptions[0]?.key || '__manual__',
       manualName: '',
@@ -186,8 +195,7 @@ export function HrTravelAuthorityView({
     }));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitTravelPayload = async (confirmSupersede: boolean) => {
     setFormError(null);
     const isManual = form.employeeKey === '__manual__' || staffOptions.length === 0;
     const employeeName = isManual ? form.manualName.trim() : selectedStaff?.name || '';
@@ -223,6 +231,18 @@ export function HrTravelAuthorityView({
 
     setSubmitting(true);
     try {
+      if (!confirmSupersede) {
+        const conflicts = await checkHrFilingOverlap({
+          employeeKey,
+          startDate: form.startDate,
+          endDate: form.endDate,
+        }).catch(() => [] as FilingConflictItem[]);
+        if (conflicts.length > 0) {
+          setConflictPrompt({ conflicts });
+          return;
+        }
+      }
+
       const created = await createHrTravelAuthority({
         employeeKey,
         employeeName,
@@ -243,15 +263,26 @@ export function HrTravelAuthorityView({
         fundSource: form.fundSource,
         estimatedExpense: Math.max(0, Number(form.estimatedExpense) || 0),
         itineraryNotes: form.itineraryNotes.trim(),
+        confirmSupersede,
       });
       onTravelCreated(created);
+      setConflictPrompt(null);
       setModalOpen(false);
       onToast(`Created Authority to Travel ${created.controlNo}`);
     } catch (err) {
+      if (err instanceof HrSupersedeConflictError) {
+        setConflictPrompt({ conflicts: err.conflicts });
+        return;
+      }
       setFormError(err instanceof Error ? err.message : 'Unable to save travel request.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitTravelPayload(false);
   };
 
   const handleConfirmDecision = async (e: React.FormEvent) => {
@@ -840,137 +871,70 @@ export function HrTravelAuthorityView({
         </div>
       )}
 
-      </div>
-
-      {/* Printable Authority to Travel Modal */}
-      {printTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-[2px] print:static print:inset-auto print:block print:overflow-visible print:bg-white print:p-0 print:backdrop-blur-none">
-          <div className="hr-print-sheet w-full max-w-2xl rounded-xl border border-[var(--app-border)] bg-white text-slate-900 shadow-2xl">
-            <div className="no-print flex items-center justify-between border-b border-slate-200 px-5 py-3">
-              <span className="text-xs font-semibold text-slate-700">
-                Print Preview — Authority to Travel ({printTarget.controlNo})
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  Print
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintTarget(null)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700"
-                >
-                  Close
-                </button>
+      {/* Supersede Conflict Confirmation Modal */}
+      {conflictPrompt && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="text-sm font-bold text-[var(--app-ink)]">
+                Conflicting Filing Detected
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConflictPrompt(null)}
+                aria-label="Close modal"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <p className="text-[var(--app-ink-secondary)]">
+                An existing active filing overlaps with these travel dates. Submitting now will supersede the existing filing(s) below:
+              </p>
+              <div className="space-y-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 p-3">
+                {conflictPrompt.conflicts.map((c) => (
+                  <div key={`${c.kind}-${c.id}`} className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-semibold text-[var(--app-ink)]">{c.controlNo}</span>
+                      <span className="ml-2 text-[var(--app-ink-secondary)]">{c.label}</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                      {formatShortDateRange(c.startDate, c.endDate)} · {c.status}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
-            <div className="space-y-4 p-8 text-xs">
-              <div className="text-center">
-                <div className="text-[11px] font-medium">Republic of the Philippines · Department of Education</div>
-                <div className="text-xs font-semibold">{settings.regionDivision || 'Schools Division Office'}</div>
-                <div className="text-sm font-bold">{settings.schoolName || 'School Name'}</div>
-                <h4 className="mt-3 text-base font-bold tracking-wide uppercase">
-                  Authority to Travel
-                </h4>
-                <div className="font-mono text-[11px] text-slate-600">
-                  Control No. {printTarget.controlNo} · Date Filed: {printTarget.dateFiled}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 border-y border-slate-300 py-3">
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Name of Employee</span>
-                  <div className="font-semibold">{printTarget.employeeName}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Position / Department</span>
-                  <div className="font-semibold">
-                    {printTarget.positionTitle || '—'} · {printTarget.department}
-                  </div>
-                </div>
-                {printTarget.accompanyingPersonnel.length > 0 && (
-                  <div className="col-span-2">
-                    <span className="text-[10px] uppercase text-slate-500">Accompanying Personnel</span>
-                    <div>
-                      {printTarget.accompanyingPersonnel
-                        .map((p) => `${p.name}${p.positionTitle ? ` (${p.positionTitle})` : ''}`)
-                        .join(', ')}
-                    </div>
-                  </div>
-                )}
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Destination</span>
-                  <div className="font-semibold">{printTarget.destination}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Venue / Office</span>
-                  <div>{printTarget.venue || '—'}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Inclusive Dates</span>
-                  <div className="font-semibold">
-                    {formatShortDateRange(printTarget.startDate, printTarget.endDate)} ({printTarget.estimatedDays} day(s))
-                  </div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Scope &amp; Classification</span>
-                  <div>{printTarget.travelScope} · {printTarget.travelType}</div>
-                </div>
-                <div className="col-span-2">
-                  <span className="text-[10px] uppercase text-slate-500">Purpose of Travel</span>
-                  <div className="leading-relaxed">{printTarget.purpose}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Source of Fund</span>
-                  <div>{printTarget.fundSource}</div>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-slate-500">Estimated Expense</span>
-                  <div className="font-mono font-semibold">
-                    {formatPeso(printTarget.estimatedExpense)}
-                  </div>
-                </div>
-                {printTarget.memoReference && (
-                  <div className="col-span-2">
-                    <span className="text-[10px] uppercase text-slate-500">Reference Memorandum</span>
-                    <div>{printTarget.memoReference}</div>
-                  </div>
-                )}
-                {printTarget.itineraryNotes && (
-                  <div className="col-span-2">
-                    <span className="text-[10px] uppercase text-slate-500">Itinerary &amp; Notes</span>
-                    <div>{printTarget.itineraryNotes}</div>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-8 pt-6 text-center">
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">
-                    {settings.certifiedByName || settings.hrmoName || '_______________________'}
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-600">Recommending Approval</div>
-                </div>
-                <div>
-                  <div className="border-b border-slate-700 pb-1 font-semibold">
-                    {printTarget.approverName || settings.approvedByName || '_______________________'}
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-600">
-                    {settings.approvedByTitle || 'Approving Authority'}
-                  </div>
-                </div>
-              </div>
-              <div className="text-right text-[11px] text-slate-500">
-                Status: <strong className="text-slate-900">{printTarget.status}</strong>
-              </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setConflictPrompt(null)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)]"
+              >
+                Go Back
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitTravelPayload(true)}
+                className="rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+              >
+                {submitting ? 'Submitting...' : 'Supersede & Submit'}
+              </button>
             </div>
           </div>
         </div>
       )}
+
+      </div>
+
+      <OfficialHrFormsModal
+        open={Boolean(printTarget)}
+        record={printTarget ? { kind: 'travel', data: printTarget } : null}
+        schoolHeader={schoolHeader}
+        onClose={() => setPrintTarget(null)}
+      />
     </div>
   );
 }

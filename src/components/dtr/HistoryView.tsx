@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { FileDropzone } from '../ui/FileDropzone';
 import {
   AlertTriangle,
   Archive,
@@ -108,8 +109,6 @@ export function HistoryView({
   } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [sqliteDownloading, setSqliteDownloading] = useState(false);
-
-  const backupInputRef = useRef<HTMLInputElement>(null);
 
   const handleDownloadSqlite = async () => {
     if (!onDownloadSqliteDb) return;
@@ -252,9 +251,7 @@ export function HistoryView({
     onToast(`Downloaded history backup (${historyItems.length} saved report${historyItems.length === 1 ? '' : 's'})`);
   };
 
-  const handleImportJsonBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handleImportJsonBackupFile = async (file: File | undefined) => {
     if (!file) return;
     setImportError(null);
     try {
@@ -270,14 +267,6 @@ export function HistoryView({
 
   return (
     <div className="space-y-6">
-      <input
-        ref={backupInputRef}
-        type="file"
-        accept=".json,application/json"
-        onChange={(e) => void handleImportJsonBackup(e)}
-        className="hidden"
-      />
-
       {/* Page Title & Backup Utilities */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
@@ -306,14 +295,6 @@ export function HistoryView({
           )}
           <button
             type="button"
-            onClick={() => backupInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/50 hover:text-[var(--app-ink)] whitespace-nowrap"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            Import Backup (.json)
-          </button>
-          <button
-            type="button"
             disabled={historyItems.length === 0}
             onClick={handleExportJsonBackup}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/50 hover:text-[var(--app-ink)] disabled:opacity-50 whitespace-nowrap"
@@ -323,6 +304,15 @@ export function HistoryView({
           </button>
         </div>
       </div>
+
+      <FileDropzone
+        compact
+        accept=".json,application/json"
+        title="Drop a History Backup (.json) file here to import, or click to browse"
+        subtitle="Restores exported report snapshots from another PC or USB drive"
+        icon={<Upload className="h-4 w-4" />}
+        onFilesSelected={(files) => void handleImportJsonBackupFile(files[0])}
+      />
 
       {importError && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-[#311c20] dark:text-[#f0b4ba]">

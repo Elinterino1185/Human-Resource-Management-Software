@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { FileDropzone } from '../ui/FileDropzone';
 import {
   AlertCircle,
   CheckCircle2,
@@ -163,7 +164,6 @@ export function HrPersonnel201View({
   const [uploadRemarks, setUploadRemarks] = useState('');
   const [uploadFileName, setUploadFileName] = useState('');
   const [uploadFileDataUrl, setUploadFileDataUrl] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const mergedRoster = useMemo<RosterPerson[]>(() => {
     const map = new Map<string, RosterPerson>();
@@ -449,9 +449,7 @@ export function HrPersonnel201View({
     setUploadModalOpen(true);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handle201FileSelected = (file: File | undefined) => {
     if (!file) return;
     setUploadError(null);
     if (file.size > 5 * 1024 * 1024) {
@@ -1528,23 +1526,17 @@ export function HrPersonnel201View({
                 </Field>
               </div>
               <Field label="File Attachment (PDF, JPG, PNG, WebP · max 5 MB)">
-                <input
-                  ref={fileInputRef}
-                  type="file"
+                <FileDropzone
                   accept="application/pdf,image/jpeg,image/png,image/webp"
-                  onChange={handleFileChange}
-                  className="hidden"
+                  title="Drop PDF or image scan here, or click to browse"
+                  subtitle="Optional · PDF, JPG, PNG, or WebP up to 5 MB"
+                  fileName={uploadFileName}
+                  onFilesSelected={(files) => handle201FileSelected(files[0])}
+                  onClear={() => {
+                    setUploadFileName('');
+                    setUploadFileDataUrl('');
+                  }}
                 />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center justify-between rounded-lg border border-dashed border-[var(--app-border)] bg-[var(--app-surface-muted)]/40 px-3 py-2.5 text-xs text-[var(--app-ink-secondary)] hover:border-teal-600/60"
-                >
-                  <span className="truncate">
-                    {uploadFileName || 'Choose PDF or image scan (optional)...'}
-                  </span>
-                  <Upload className="h-3.5 w-3.5 shrink-0" />
-                </button>
               </Field>
               <Field label="Remarks">
                 <textarea

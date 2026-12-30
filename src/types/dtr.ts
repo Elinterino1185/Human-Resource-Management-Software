@@ -4,6 +4,7 @@ export type DtrAppSection =
   | 'hr-leave'
   | 'hr-travel'
   | 'hr-locator'
+  | 'hr-requests'
   | 'dashboard'
   | 'import-dtr'
   | 'worksheets'

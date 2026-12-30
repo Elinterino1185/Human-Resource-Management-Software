@@ -78,7 +78,9 @@ const LARGE_JSON_ROUTES = new Set([
   'POST:/api/parse-dtr',
   'POST:/api/hr/documents',
   'POST:/api/hr/sync/import',
+  'POST:/api/hr/memos',
   'POST:/api/employee/documents',
+  'POST:/api/employee/doc-requests',
 ]);
 app.use((req: Request, res: Response, next: express.NextFunction) => {
   if (LARGE_JSON_ROUTES.has(`${req.method}:${req.path}`)) {
@@ -142,7 +144,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 app.get('/api/app/version', (_req: Request, res: Response) => {
   res.status(200).json({
-    version: '1.0.2',
+    version: process.env.APP_VERSION || '1.0.2',
     appName: 'Payroll Reports Generator',
     releasedAt: '2026-12-25',
     cloudOcrAvailable: Boolean(process.env.GEMINI_API_KEY),
@@ -2053,6 +2055,9 @@ const getSchoolHeaderInfo = async () => {
       hrmoName: String(s.hrmoName || ''),
       hrmoTitle: String(s.hrmoTitle || ''),
       certifiedByName: String(s.certifiedByName || ''),
+      certifiedByTitle: String(s.certifiedByTitle || ''),
+      preparedByName: String(s.preparedByName || ''),
+      preparedByTitle: String(s.preparedByTitle || ''),
       approvedByName: String(s.approvedByName || ''),
       approvedByTitle: String(s.approvedByTitle || ''),
     };
@@ -2071,6 +2076,9 @@ const getSchoolHeaderInfo = async () => {
       hrmoName: '',
       hrmoTitle: '',
       certifiedByName: '',
+      certifiedByTitle: '',
+      preparedByName: '',
+      preparedByTitle: '',
       approvedByName: '',
       approvedByTitle: '',
     };

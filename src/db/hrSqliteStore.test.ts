@@ -8,17 +8,32 @@ import {
   applySyncSnapshotToSqlite,
   bulkUpsertHrPersonnelSqlite,
   createHr201DocumentSqlite,
+  createHrDocRequestSqlite,
   createHrLeaveApplicationSqlite,
+  createHrLocatorSlipSqlite,
+  createHrProfileUpdateSqlite,
+  createHrSchoolMemoSqlite,
   createHrTravelAuthoritySqlite,
   deleteHr201DocumentSqlite,
+  findOverlappingFilingsSqlite,
   getHr201DocumentFileSqlite,
+  getHrDocRequestAttachmentSqlite,
   getHrEmployeeAccountByLoginSqlite,
+  getHrLeaveByIdSqlite,
+  getHrPersonnelByKeySqlite,
+  getHrSchoolMemoFileSqlite,
   getHrSummarySqlite,
+  listHrDocRequestsSqlite,
   listHrLeaveApplicationsSqlite,
   listHrPersonnelSqlite,
+  listHrProfileUpdatesSqlite,
+  listHrSchoolMemosSqlite,
   listHrTravelAuthoritiesSqlite,
+  supersedeOverlappingFilingsSqlite,
   updateHr201DocumentStatusSqlite,
+  updateHrDocRequestStatusSqlite,
   updateHrLeaveStatusSqlite,
+  updateHrProfileUpdateStatusSqlite,
   upsertHrEmployeeAccountSqlite,
 } from './hrSqliteStore';
 
@@ -221,6 +236,113 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
     assert.equal(syncCounts.travelsUpserted, 1);
 
     assert.equal(await deleteHr201DocumentSqlite(doc.id), true);
+
+    // Document Requests CRUD
+    const docReq = await createHrDocRequestSqlite({
+      employeeKey: 'emp-001',
+      employeeName: 'DELA CRUZ, JUAN',
+      empNo: '4829103',
+      department: 'JHS',
+      positionTitle: 'Teacher III',
+      docType: 'Certificate of Employment',
+      otherDocType: '',
+      purpose: 'GSIS Loan Application',
+      firstDayOfService: '',
+      attachmentFileName: '',
+      attachmentMimeType: '',
+      attachmentSizeBytes: 0,
+      attachmentDataUrl: '',
+    });
+    assert.match(docReq.controlNo, /^HR-\d{4}-\d{4}$/);
+    const readyDocReq = await updateHrDocRequestStatusSqlite(docReq.id, {
+      status: 'Ready',
+      hrRemarks: 'Signed by Principal',
+      processedBy: 'HR Admin',
+    });
+    assert.equal(readyDocReq?.status, 'Ready');
+    assert.equal((await listHrDocRequestsSqlite('emp-001')).length, 1);
+    assert.equal((await getHrDocRequestAttachmentSqlite(docReq.id))?.fileDataUrl, '');
+
+    // Profile Update & Apply to Personnel 201
+    const pu = await createHrProfileUpdateSqlite({
+      employeeKey: 'emp-001',
+      employeeName: 'DELA CRUZ, JUAN',
+      empNo: '4829103',
+      fieldKey: 'mobileNumber',
+      fieldLabel: 'Contact Number',
+      currentValue: '09171234567',
+      newValue: '09180001122',
+      remarks: 'Changed SIM',
+    });
+    assert.match(pu.controlNo, /^PU-\d{4}-\d{4}$/);
+    const approvedPu = await updateHrProfileUpdateStatusSqlite(pu.id, {
+      status: 'Approved',
+      reviewedBy: 'HR Admin',
+      reviewerRemarks: 'Verified ID',
+      applyToProfile: true,
+    });
+    assert.equal(approvedPu?.status, 'Approved');
+    assert.equal((await getHrPersonnelByKeySqlite('emp-001'))?.mobileNumber, '09180001122');
+    assert.equal((await listHrProfileUpdatesSqlite('emp-001')).length, 1);
+
+    // School Memos & Calendars
+    const memo = await createHrSchoolMemoSqlite({
+      title: 'School Calendar December 2026',
+      memoNumber: 'SM-042',
+      series: '2026',
+      kind: 'calendar',
+      calendarMonth: 'December 2026',
+      issuedDate: '2026-12-01',
+      description: 'Monthly schedule of activities',
+      fileName: 'cal.pdf',
+      mimeType: 'application/pdf',
+      fileSizeBytes: 64,
+      fileDataUrl: 'data:application/pdf;base64,JVBERi0xLjQK',
+      uploadedBy: 'Admin',
+    });
+    assert.equal(memo.hasFile, true);
+    assert.equal((await listHrSchoolMemosSqlite('calendar')).length, 1);
+    assert.equal((await getHrSchoolMemoFileSqlite(memo.id))?.fileName, 'cal.pdf');
+
+    // Filing Overlap Detection & Supersede
+    const locator = await createHrLocatorSlipSqlite({
+      employeeKey: 'emp-001',
+      employeeName: 'DELA CRUZ, JUAN',
+      empNo: '4829103',
+      department: 'JHS',
+      positionTitle: 'Teacher III',
+      permanentStation: 'Main Campus',
+      dateFiled: '2026-12-10',
+      locatorDate: '2026-12-15',
+      timeRange: '08:00 AM - 12:00 PM',
+      locatorType: 'On Official Business',
+      destination: 'SDO',
+      purpose: 'Submit forms',
+    });
+    const conflicts = await findOverlappingFilingsSqlite({
+      employeeKey: 'emp-001',
+      startDate: '2026-12-15',
+      endDate: '2026-12-15',
+      excludeKind: 'locator',
+      excludeId: locator.id,
+    });
+    assert.equal(conflicts.length, 1);
+    assert.equal(conflicts[0].controlNo, leave.controlNo);
+
+    const superseded = await supersedeOverlappingFilingsSqlite({
+      employeeKey: 'emp-001',
+      startDate: '2026-12-15',
+      endDate: '2026-12-15',
+      supersededByControlNo: locator.controlNo,
+      supersededByLabel: 'Locator Slip',
+      excludeKind: 'locator',
+      excludeId: locator.id,
+    });
+    assert.equal(superseded.length, 1);
+    const updatedLeaveAfterSupersede = await getHrLeaveByIdSqlite(leave.id);
+    assert.equal(updatedLeaveAfterSupersede?.status, 'Disapproved');
+    assert.match(updatedLeaveAfterSupersede?.approverRemarks || '', /Superseded by LS-/);
+
     assert.equal(fs.existsSync(path.join(tempDir, 'payroll-reports.db')), true);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });

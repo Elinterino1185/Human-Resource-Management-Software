@@ -1,13 +1,20 @@
 import { authFetch } from './adminAuth';
 import type {
+  FilingConflictItem,
   Hr201CategoryId,
   Hr201Document,
+  HrDocRequestStatus,
+  HrDocumentRequest,
   HrEmployeeAccount,
   HrLeaveApplication,
   HrLocatorSlip,
   HrLocatorType,
   HrPersonnelRecord,
+  HrProfileUpdateRequest,
+  HrProfileUpdateStatus,
   HrRequestStatus,
+  HrSchoolMemoItem,
+  HrSchoolMemoKind,
   HrSummaryPayload,
   HrTravelAccompanyingPerson,
   HrTravelAuthority,
@@ -17,12 +24,36 @@ import type {
 } from '../types/hr';
 import type { HrSyncCounts, HrSyncSnapshotPayload } from './hrSyncRules';
 
+export class HrSupersedeConflictError extends Error {
+  conflicts: FilingConflictItem[];
+  constructor(message: string, conflicts: FilingConflictItem[]) {
+    super(message);
+    this.name = 'HrSupersedeConflictError';
+    this.conflicts = conflicts;
+  }
+}
+
 async function readJson<T>(res: Response, fallback: string): Promise<T> {
-  let payload: (T & { error?: string }) | null = null;
+  let payload: (T & { error?: string; code?: string; conflicts?: FilingConflictItem[] }) | null =
+    null;
   try {
-    payload = (await res.json()) as T & { error?: string };
+    payload = (await res.json()) as T & {
+      error?: string;
+      code?: string;
+      conflicts?: FilingConflictItem[];
+    };
   } catch {
     payload = null;
+  }
+  if (
+    res.status === 409 &&
+    payload?.code === 'SUPERSEDE_CONFIRM_REQUIRED' &&
+    Array.isArray(payload.conflicts)
+  ) {
+    throw new HrSupersedeConflictError(
+      payload.error || 'Conflicting filing found for these dates.',
+      payload.conflicts
+    );
   }
   if (!res.ok || !payload) {
     throw new Error(payload?.error || fallback);
@@ -179,6 +210,7 @@ export async function createHrLeaveApplication(input: {
   locationDetail: string;
   reason: string;
   creditBalanceAtFiling: number;
+  confirmSupersede?: boolean;
 }): Promise<HrLeaveApplication> {
   const res = await authFetch('/api/hr/leaves', {
     method: 'POST',
@@ -247,6 +279,7 @@ export async function createHrTravelAuthority(input: {
   fundSource: HrTravelFundSource;
   estimatedExpense: number;
   itineraryNotes: string;
+  confirmSupersede?: boolean;
 }): Promise<HrTravelAuthority> {
   const res = await authFetch('/api/hr/travels', {
     method: 'POST',
@@ -402,6 +435,7 @@ export async function createHrLocatorSlip(input: {
   locatorType: HrLocatorType;
   destination: string;
   purpose: string;
+  confirmSupersede?: boolean;
 }): Promise<HrLocatorSlip> {
   const res = await authFetch('/api/hr/locators', {
     method: 'POST',
@@ -440,6 +474,180 @@ export async function updateHrLocatorStatus(
   );
   return data.item;
 }
+
+export async function checkHrFilingOverlap(input: {
+  employeeKey: string;
+  startDate: string;
+  endDate: string;
+  excludeKind?: 'leave' | 'travel' | 'locator';
+  excludeId?: number;
+}): Promise<FilingConflictItem[]> {
+  const res = await authFetch('/api/hr/check-overlap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ conflicts: FilingConflictItem[] }>(
+    res,
+    'Unable to check filing overlaps.'
+  );
+  return data.conflicts;
+}
+
+export async function fetchHrDocRequests(): Promise<HrDocumentRequest[]> {
+  const res = await authFetch('/api/hr/doc-requests', { cache: 'no-store' });
+  const data = await readJson<{ items: HrDocumentRequest[] }>(
+    res,
+    'Unable to load HR document requests.'
+  );
+  return data.items;
+}
+
+export async function updateHrDocRequestStatus(
+  id: number,
+  payload: {
+    status?: HrDocRequestStatus;
+    hrRemarks?: string;
+    processedBy?: string;
+  }
+): Promise<HrDocumentRequest> {
+  const res = await authFetch(`/api/hr/doc-requests/${id}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await readJson<{ item: HrDocumentRequest }>(
+    res,
+    'Unable to update document request.'
+  );
+  return data.item;
+}
+
+export async function deleteHrDocRequest(id: number): Promise<void> {
+  const res = await authFetch(`/api/hr/doc-requests/${id}`, { method: 'DELETE' });
+  await readJson<{ ok: boolean }>(res, 'Unable to delete document request.');
+}
+
+export async function downloadHrDocRequestAttachment(
+  reqItem: HrDocumentRequest
+): Promise<void> {
+  const res = await authFetch(`/api/hr/doc-requests/${reqItem.id}/attachment`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error('Unable to download attachment.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = reqItem.attachmentFileName || `${reqItem.controlNo}-attachment.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function fetchHrProfileUpdates(): Promise<HrProfileUpdateRequest[]> {
+  const res = await authFetch('/api/hr/profile-updates', { cache: 'no-store' });
+  const data = await readJson<{ items: HrProfileUpdateRequest[] }>(
+    res,
+    'Unable to load profile correction requests.'
+  );
+  return data.items;
+}
+
+export async function updateHrProfileUpdateStatus(
+  id: number,
+  payload: {
+    status: HrProfileUpdateStatus;
+    reviewedBy?: string;
+    reviewerRemarks?: string;
+    applyToProfile?: boolean;
+  }
+): Promise<HrProfileUpdateRequest> {
+  const res = await authFetch(`/api/hr/profile-updates/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await readJson<{ item: HrProfileUpdateRequest }>(
+    res,
+    'Unable to update profile correction request.'
+  );
+  return data.item;
+}
+
+export async function deleteHrProfileUpdate(id: number): Promise<void> {
+  const res = await authFetch(`/api/hr/profile-updates/${id}`, { method: 'DELETE' });
+  await readJson<{ ok: boolean }>(res, 'Unable to delete profile correction request.');
+}
+
+export async function fetchHrSchoolMemos(): Promise<HrSchoolMemoItem[]> {
+  const res = await authFetch('/api/hr/memos', { cache: 'no-store' });
+  const data = await readJson<{ items: HrSchoolMemoItem[] }>(
+    res,
+    'Unable to load school memoranda.'
+  );
+  return data.items;
+}
+
+export async function createHrSchoolMemo(input: {
+  title: string;
+  memoNumber?: string;
+  series?: string;
+  kind: HrSchoolMemoKind;
+  calendarMonth?: string;
+  issuedDate?: string;
+  description?: string;
+  fileName?: string;
+  fileDataUrl?: string;
+}): Promise<HrSchoolMemoItem> {
+  const res = await authFetch('/api/hr/memos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await readJson<{ item: HrSchoolMemoItem }>(
+    res,
+    'Unable to publish school memorandum.'
+  );
+  return data.item;
+}
+
+export async function deleteHrSchoolMemo(id: number): Promise<void> {
+  const res = await authFetch(`/api/hr/memos/${id}`, { method: 'DELETE' });
+  await readJson<{ ok: boolean }>(res, 'Unable to delete school memorandum.');
+}
+
+export async function fetchHrMemoBlobUrl(
+  id: number
+): Promise<{ url: string; mimeType: string }> {
+  const res = await authFetch(`/api/hr/memos/${id}/file`, { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error('Unable to load school memorandum file.');
+  }
+  const blob = await res.blob();
+  return {
+    url: URL.createObjectURL(blob),
+    mimeType: blob.type || res.headers.get('Content-Type') || 'application/pdf',
+  };
+}
+
+export async function downloadHrMemoFile(id: number, fileName: string): Promise<void> {
+  const res = await authFetch(`/api/hr/memos/${id}/file?download=1`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error('Unable to download school memorandum.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName || 'school-memorandum.pdf';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 
 
 

@@ -1,0 +1,3545 @@
+<script>
+  window.DATA = null;
+  var ACTIVE_CODE = "";
+  var ACTIVE_EMP_ID = "";
+  var LV_VAC_FILES = [];
+  var LV_MEDICAL_FILES = [];
+  var TRV_SUPPORTING_FILES = [];
+  var TRV_DOCS_FOLDER_MAP = {
+    "Locator Slip": "1xyhAbTA8TC2hCF71rTXid8wnqwoHk04zS7ppge1x2yQ-pe9LRAbKvuhLgGT8N9OaM0YuoQml",
+    "Authority to Travel": "15QgvWTYRBqrchefFHbHGPuzNigSPMgHeOBOUnCqV1sor8vCZ7RaCHkZsVd0GqaK9L50Eas9B"
+  };
+
+  var ALL_MEMOS = [];
+  var FILTERED_MEMOS = [];
+  var ACTIVE_MEMO_SERIES = "All";
+  var ACTIVE_MEMO_INDEX = -1;
+
+  var ALL_FILED_LEAVES = [];
+  var MERGED_FILED_LEAVES = [];
+  var FILTERED_FILED_LEAVES = [];
+  var ACTIVE_FILED_LEAVE_STATUS = "All";
+  var ACTIVE_FILED_LEAVE_INDEX = -1;
+  var FILED_LEAVES_LOADED_FOR = "";
+
+  var ALL_IPCRF_ITEMS = [];
+  var FILTERED_IPCRF_ITEMS = [];
+  var ACTIVE_IPCRF_CATEGORY = "All";
+  var ACTIVE_IPCRF_YEAR = "All";
+  var ACTIVE_IPCRF_INDEX = -1;
+  var IPCRF_LOADED_FOR = "";
+
+  function escapeHtmlClient_(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(msg) {
+    var box = document.getElementById("portalToast");
+    var txt = document.getElementById("portalToastMsg");
+    if (!box || !txt) return;
+    txt.textContent = String(msg || "Done.");
+    box.classList.add("show");
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(hideToast, 4800);
+  }
+
+  function hideToast() {
+    var box = document.getElementById("portalToast");
+    if (box) box.classList.remove("show");
+  }
+
+  function dedupeClientRows_(arr, keyFn) {
+    var seen = {};
+    var out = [];
+    (arr || []).forEach(function(item) {
+      var k = keyFn(item);
+      if (k && seen[k]) return;
+      if (k) seen[k] = true;
+      out.push(item);
+    });
+    return out;
+  }
+
+  function isTeachingPersonnel_(emp) {
+    if (!emp) return true;
+    if (typeof emp.isTeacher === "boolean") return emp.isTeacher;
+    var combined = ((emp.personnelType || "") + " " + (emp.position || "")).toLowerCase();
+    return !/non[\s-]*teaching|\bntp\b|administrative|admin\b|registrar|librarian|nurse|guidance|utility|security|bookkeeper|disbursing|clerk|watchman|driver|aide|principal/i.test(combined);
+  }
+
+  function normalizeEmployeeSex_(emp) {
+    var g = String((emp && (emp.gender || emp.sex)) || "").trim().toLowerCase();
+    if (!g) return "";
+    if (g === "m" || /^male\b/.test(g) || g === "man" || g === "boy") return "male";
+    if (g === "f" || /^female\b/.test(g) || g === "woman" || g === "girl") return "female";
+    return g;
+  }
+
+  function isUnmarriedStatus_(emp) {
+    var cs = String((emp && emp.civilStatus) || "").trim().toLowerCase();
+    if (!cs) return false;
+    return /^(single|unmarried|widow|widower|widowed|annulled|divorced|separated)\b/.test(cs);
+  }
+
+  function showGateAlert(msg) {
+    var el = document.getElementById("gateAlert");
+    if (!el) return;
+    el.style.overflowWrap = "anywhere";
+    el.style.wordBreak = "break-word";
+    el.textContent = msg;
+    el.style.display = msg ? "block" : "none";
+  }
+
+  function resolveAccessCodeFromPage_() {
+    var bodyCode = (document.body && document.body.getAttribute("data-code")) || "";
+    if (bodyCode.indexOf("<?") !== -1) bodyCode = "";
+    var paramCode = "";
+    try {
+      var urlParams = new URLSearchParams(window.location.search || "");
+      paramCode = urlParams.get("k") || urlParams.get("code") || "";
+    } catch (e) {}
+    var savedCode = "";
+    try {
+      savedCode = sessionStorage.getItem("tnhs_portal_code") || "";
+    } catch (e) {}
+    return String(bodyCode || paramCode || savedCode || "").trim();
+  }
+
+  function applyResolvedGateCode_(code) {
+    if (!code) return;
+    ACTIVE_CODE = String(code).trim();
+    var badge = document.getElementById("codeBadge");
+    var manualGroup = document.getElementById("manualCodeGroup");
+    var codeInput = document.getElementById("codeInput");
+    if (badge) badge.style.display = "inline-flex";
+    if (manualGroup) manualGroup.style.display = "none";
+    if (codeInput) codeInput.value = ACTIVE_CODE;
+  }
+
+  var SCHOOL_CALENDARS = [];
+  var ACTIVE_CAL_INDEX = 0;
+  var CAL_BODY_HIDDEN = false;
+
+  function applyPortalBranding_() {
+    var body = document.body;
+    if (!body) return;
+    var logoSrc = body.getAttribute("data-logo") || "";
+    if (logoSrc && logoSrc.indexOf("<?") === -1) {
+      var gLogo = document.getElementById("gateLogo");
+      var gFallback = document.getElementById("gateLogoFallback");
+      var sLogo = document.getElementById("sbLogo");
+      if (gLogo) {
+        gLogo.src = logoSrc;
+        gLogo.style.display = "block";
+        if (gFallback) gFallback.style.display = "none";
+      }
+      if (sLogo) {
+        sLogo.src = logoSrc;
+        sLogo.style.display = "block";
+      }
+    }
+    var createdBy = body.getAttribute("data-created-by") || "";
+    var createdDate = body.getAttribute("data-created-date") || "";
+    if (createdBy.indexOf("<?") !== -1) createdBy = "";
+    if (createdDate.indexOf("<?") !== -1) createdDate = "";
+    var sbCredit = document.getElementById("sbCreditLine");
+    if (sbCredit && (createdBy || createdDate)) {
+      sbCredit.textContent = [createdBy, createdDate].filter(Boolean).join(" • ");
+    }
+  }
+
+  function populateLeaveTypeOptions_() {
+    var typeEl = document.getElementById("lvType");
+    if (!typeEl || typeof LEAVE_RULES_INFO === "undefined") return;
+    if (typeEl.options && typeEl.options.length > 0) return;
+    Object.keys(LEAVE_RULES_INFO).forEach(function(key) {
+      var opt = document.createElement("option");
+      opt.value = key;
+      opt.textContent = key;
+      opt.dataset.baseLabel = key;
+      typeEl.appendChild(opt);
+    });
+  }
+
+  function initGate() {
+    var gateEl = document.getElementById("gateView");
+    var portalEl = document.getElementById("portalView");
+    if (portalEl) portalEl.style.display = "none";
+    if (gateEl) gateEl.style.display = "flex";
+    try { applyPortalBranding_(); } catch (e) {}
+    try { populateLeaveTypeOptions_(); } catch (e) {}
+    ACTIVE_CODE = resolveAccessCodeFromPage_();
+
+    var badge = document.getElementById("codeBadge");
+    var manualGroup = document.getElementById("manualCodeGroup");
+    var codeInput = document.getElementById("codeInput");
+    var empInput = document.getElementById("empIdInput");
+    var savedEmp = "";
+    try {
+      savedEmp = sessionStorage.getItem("tnhs_portal_emp") || "";
+    } catch (e) {}
+
+    if (ACTIVE_CODE) {
+      applyResolvedGateCode_(ACTIVE_CODE);
+    } else {
+      if (badge) badge.style.display = "none";
+      if (manualGroup) manualGroup.style.display = "block";
+    }
+
+    if (savedEmp && empInput) {
+      empInput.value = savedEmp;
+    }
+
+    if (!ACTIVE_CODE && window.google && google.script && google.script.url) {
+      google.script.url.getLocation(function(loc) {
+        var k = (loc && loc.parameter && (loc.parameter.k || loc.parameter.code)) || "";
+        if (k) {
+          applyResolvedGateCode_(k);
+          if (savedEmp) verifyEmployee(true);
+        }
+      });
+    } else if (ACTIVE_CODE && savedEmp) {
+      verifyEmployee(true);
+    }
+  }
+
+  function verifyEmployee(isAuto, isNullRetry) {
+    var codeInput = document.getElementById("codeInput");
+    var empInput = document.getElementById("empIdInput");
+    var btn = document.getElementById("verifyBtn");
+
+    if (!ACTIVE_CODE) {
+      ACTIVE_CODE = resolveAccessCodeFromPage_();
+    }
+
+    var codeVal = ACTIVE_CODE || (codeInput ? codeInput.value.trim() : "");
+    var empVal = empInput ? empInput.value.trim() : "";
+
+    if (!codeVal && !isAuto && window.google && google.script && google.script.url) {
+      google.script.url.getLocation(function(loc) {
+        var k = (loc && loc.parameter && (loc.parameter.k || loc.parameter.code)) || "";
+        if (k) {
+          applyResolvedGateCode_(k);
+          verifyEmployee(false);
+        } else {
+          var manualGroup = document.getElementById("manualCodeGroup");
+          if (manualGroup) manualGroup.style.display = "block";
+          showGateAlert("Please enter your Personal Access Code.");
+        }
+      });
+      return;
+    }
+
+    if (!codeVal) {
+      var manualGroup = document.getElementById("manualCodeGroup");
+      if (manualGroup) manualGroup.style.display = "block";
+      if (!isAuto) showGateAlert("Please enter your Personal Access Code.");
+      return;
+    }
+    if (!empVal) {
+      if (!isAuto) showGateAlert("Please enter your DepEd Employee ID.");
+      return;
+    }
+
+    showGateAlert("");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Verifying Credentials...";
+    }
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (!res && !isNullRetry) {
+          setTimeout(function() {
+            verifyEmployee(isAuto, true);
+          }, 350);
+          return;
+        }
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Open My Portal";
+        }
+        if (!res) {
+          showGateAlert("Empty response from server. Please refresh the page and try again.");
+          return;
+        }
+        if (!res.ok) {
+          var diagMsg = res.message || res.error || "Verification failed. Please check your credentials.";
+          showGateAlert(String(diagMsg));
+          return;
+        }
+        ACTIVE_CODE = codeVal;
+        ACTIVE_EMP_ID = empVal;
+        try {
+          sessionStorage.setItem("tnhs_portal_code", codeVal);
+          sessionStorage.setItem("tnhs_portal_emp", empVal);
+        } catch (e) {}
+
+        window.DATA = res;
+        var gateEl = document.getElementById("gateView");
+        var portalEl = document.getElementById("portalView");
+        if (gateEl) gateEl.style.display = "none";
+        if (portalEl) portalEl.style.display = "flex";
+        try {
+          renderPortal(res);
+          startPortalLiveSync_(res.syncMs);
+          loadDeferredPortalAssets_(res);
+        } catch (renderErr) {
+          if (portalEl) portalEl.style.display = "none";
+          if (gateEl) gateEl.style.display = "flex";
+          showGateAlert("Portal display error: " + (renderErr && renderErr.message ? renderErr.message : String(renderErr)));
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Open My Portal";
+        }
+        showGateAlert("Server error: " + (err && err.message ? err.message : String(err)));
+      })
+      .loadEmployeePortalV2(codeVal, empVal);
+  }
+
+  function refreshPortal() {
+    if (!ACTIVE_CODE || !ACTIVE_EMP_ID) return;
+    var btn = document.getElementById("refreshBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Syncing...";
+    }
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = "&#8635; Refresh";
+        }
+        if (res && res.ok) {
+          window.DATA = res;
+          if (res.syncMs) LAST_PORTAL_SYNC_MS_ = Number(res.syncMs) || LAST_PORTAL_SYNC_MS_;
+          FILED_LEAVES_LOADED_FOR = "";
+          ALL_FILED_LEAVES = [];
+          renderPortal(res);
+          rebuildMergedFiledLeaves_();
+          loadDeferredPortalAssets_(res);
+          var flView = document.getElementById("view-filed-leaves");
+          if (flView && flView.classList.contains("active")) {
+            fetchMyFiledLeaves(false);
+          }
+          showToast("Portal data refreshed.");
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = "&#8635; Refresh";
+        }
+        showToast("Refresh failed: " + (err && err.message ? err.message : String(err)));
+      })
+      .loadEmployeePortalV2(ACTIVE_CODE, ACTIVE_EMP_ID);
+  }
+
+  function logoutPortal() {
+    stopPortalLiveSync_();
+    try {
+      sessionStorage.removeItem("tnhs_portal_emp");
+    } catch (e) {}
+    window.DATA = null;
+    ACTIVE_EMP_ID = "";
+    FILED_LEAVES_LOADED_FOR = "";
+    IPCRF_LOADED_FOR = "";
+    var gateEl = document.getElementById("gateView");
+    var portalEl = document.getElementById("portalView");
+    if (portalEl) portalEl.style.display = "none";
+    if (gateEl) gateEl.style.display = "flex";
+    showGateAlert("");
+  }
+
+  var PORTAL_SYNC_TIMER_ = null;
+  var PORTAL_SYNC_IN_FLIGHT_ = false;
+  var LAST_PORTAL_SYNC_MS_ = 0;
+  var PORTAL_SYNC_LISTENERS_BOUND_ = false;
+
+  function stopPortalLiveSync_() {
+    if (PORTAL_SYNC_TIMER_) {
+      clearInterval(PORTAL_SYNC_TIMER_);
+      PORTAL_SYNC_TIMER_ = null;
+    }
+    PORTAL_SYNC_IN_FLIGHT_ = false;
+  }
+
+  function loadDeferredPortalAssets_(res) {
+    if (!res) return;
+    var emp = res.employee || {};
+    if (res.memosDeferred && window.google && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(mr) {
+          if (mr && mr.ok && Array.isArray(mr.memos)) {
+            if (window.DATA) {
+              window.DATA.schoolMemos = mr.memos;
+              window.DATA.memosDeferred = false;
+            }
+            renderSchoolMemos(mr.memos, (window.DATA && window.DATA.memosFolderUrl) || "");
+          }
+        })
+        .withFailureHandler(function() {})
+        .refreshSchoolMemosCache();
+    }
+    if (!emp.photoUrl && emp.empId && window.google && google.script && google.script.run) {
+      var expectedId = emp.empId;
+      google.script.run
+        .withSuccessHandler(function(pr) {
+          if (pr && pr.ok && pr.photoUrl && ACTIVE_EMP_ID === expectedId) {
+            var safePhoto = String(pr.photoUrl || "").trim();
+            if (!/^(https?:\/\/|data:image\/)/i.test(safePhoto)) return;
+            if (window.DATA && window.DATA.employee) {
+              window.DATA.employee.photoUrl = safePhoto;
+            }
+            var avatarEl = document.getElementById("avatarBox");
+            if (avatarEl) {
+              avatarEl.innerHTML = '<img src="' + escapeHtmlClient_(safePhoto) + '" alt="Photo" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;">';
+            }
+          }
+        })
+        .withFailureHandler(function() {})
+        .getEmployeePhotoDataUri(emp.empId, emp.empName || "");
+    }
+  }
+
+  function startPortalLiveSync_(initialSyncMs) {
+    stopPortalLiveSync_();
+    if (!ACTIVE_CODE || !ACTIVE_EMP_ID) return;
+    if (typeof initialSyncMs === "number" && initialSyncMs > 0) {
+      LAST_PORTAL_SYNC_MS_ = initialSyncMs;
+    } else {
+      // Fallback seed only if login payload didn't include syncMs
+      google.script.run
+        .withSuccessHandler(function(r) {
+          if (r && r.syncMs) LAST_PORTAL_SYNC_MS_ = Number(r.syncMs) || 0;
+        })
+        .withFailureHandler(function() {})
+        .getPortalSyncStamp(ACTIVE_EMP_ID);
+    }
+
+    PORTAL_SYNC_TIMER_ = setInterval(function() {
+      if (document.visibilityState === "visible") checkPortalSyncNow_();
+    }, 6000);
+
+    if (!PORTAL_SYNC_LISTENERS_BOUND_) {
+      PORTAL_SYNC_LISTENERS_BOUND_ = true;
+      document.addEventListener("visibilitychange", function() {
+        if (document.visibilityState === "visible") checkPortalSyncNow_();
+      });
+      window.addEventListener("focus", function() {
+        checkPortalSyncNow_();
+      });
+    }
+  }
+
+  function checkPortalSyncNow_() {
+    if (!ACTIVE_CODE || !ACTIVE_EMP_ID || PORTAL_SYNC_IN_FLIGHT_) return;
+    PORTAL_SYNC_IN_FLIGHT_ = true;
+    google.script.run
+      .withSuccessHandler(function(r) {
+        PORTAL_SYNC_IN_FLIGHT_ = false;
+        var remoteMs = (r && Number(r.syncMs)) || 0;
+        var remoteEv = (r && r.syncEvent) ? String(r.syncEvent) : "";
+        if (remoteMs > LAST_PORTAL_SYNC_MS_) {
+          var isFirstSeed = LAST_PORTAL_SYNC_MS_ === 0;
+          LAST_PORTAL_SYNC_MS_ = remoteMs;
+          if (!isFirstSeed) silentRefreshPortal_(remoteEv);
+        }
+      })
+      .withFailureHandler(function() {
+        PORTAL_SYNC_IN_FLIGHT_ = false;
+      })
+      .getPortalSyncStamp(ACTIVE_EMP_ID);
+  }
+
+  function silentRefreshPortal_(syncEvent) {
+    if (!ACTIVE_CODE || !ACTIVE_EMP_ID) return;
+    var ev = String(syncEvent || "").toUpperCase();
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.ok) {
+          if (res.syncMs) LAST_PORTAL_SYNC_MS_ = Number(res.syncMs) || LAST_PORTAL_SYNC_MS_;
+          window.DATA = res;
+          FILED_LEAVES_LOADED_FOR = "";
+          if (ev === "LEAVE") {
+            ALL_FILED_LEAVES = [];
+          }
+          window.__SILENT_PORTAL_SYNC__ = true;
+          try {
+            renderPortal(res);
+            rebuildMergedFiledLeaves_();
+          } finally {
+            window.__SILENT_PORTAL_SYNC__ = false;
+          }
+          loadDeferredPortalAssets_(res);
+          var flView = document.getElementById("view-filed-leaves");
+          if (ev === "LEAVE" || (flView && flView.classList.contains("active"))) {
+            fetchMyFiledLeaves(false);
+          }
+          if (ev === "CALENDAR") {
+            SCHOOL_CALENDARS = [];
+            loadSchoolCalendar(true);
+          }
+          if (ev === "IPCRF") {
+            IPCRF_LOADED_FOR = "";
+            var ipView = document.getElementById("view-ipcrf");
+            if (ipView && ipView.classList.contains("active")) {
+              fetchMyIpcrfPdfs(true);
+            }
+          }
+        }
+      })
+      .withFailureHandler(function() {})
+      .loadEmployeePortalV2(ACTIVE_CODE, ACTIVE_EMP_ID);
+  }
+
+  function toggleMobileSidebar(open) {
+    var sb = document.getElementById("appSidebar");
+    var ov = document.getElementById("sidebarOverlay");
+    if (!sb || !ov) return;
+    if (open) {
+      sb.classList.add("open");
+      ov.classList.add("open");
+    } else {
+      sb.classList.remove("open");
+      ov.classList.remove("open");
+    }
+  }
+
+  function switchView(viewName, btnEl) {
+    document.querySelectorAll(".portal-view").forEach(function(v) {
+      v.classList.remove("active");
+    });
+    document.querySelectorAll(".nav-btn").forEach(function(b) {
+      b.classList.remove("active");
+    });
+    var target = document.getElementById("view-" + viewName);
+    if (target) target.classList.add("active");
+    if (btnEl) btnEl.classList.add("active");
+    toggleMobileSidebar(false);
+  }
+
+  function toggleTheme() {
+    var body = document.body;
+    var btn = document.getElementById("themeToggleBtn");
+    if (!body) return;
+    var isLight = body.classList.toggle("light-theme");
+    if (btn) btn.innerHTML = isLight ? "&#9790; Dark" : "&#9728; Light";
+  }
+
+  function switchLedgerTab(tabKey, btnEl) {
+    document.querySelectorAll(".ledger-panel").forEach(function(p) {
+      p.classList.remove("active");
+    });
+    var parent = btnEl ? btnEl.parentElement : null;
+    if (parent) {
+      parent.querySelectorAll(".tab-btn").forEach(function(b) {
+        b.classList.remove("active");
+      });
+    }
+    var panel = document.getElementById("ledger-" + tabKey);
+    if (panel) panel.classList.add("active");
+    if (btnEl) btnEl.classList.add("active");
+  }
+
+  function switchCreditsPageTab(tabKey, btnEl) {
+    document.querySelectorAll(".cred-page-panel").forEach(function(p) {
+      p.style.display = "none";
+    });
+    var parent = btnEl ? btnEl.parentElement : null;
+    if (parent) {
+      parent.querySelectorAll(".tab-btn").forEach(function(b) {
+        b.classList.remove("active");
+      });
+    }
+    var panel = document.getElementById("cred-panel-" + tabKey);
+    if (panel) panel.style.display = "block";
+    if (btnEl) btnEl.classList.add("active");
+  }
+
+  function renderPortal(data) {
+    var emp = data.employee || {};
+    var bal = data.balances || {};
+    var isTeacher = isTeachingPersonnel_(emp);
+
+    var titleEl = document.getElementById("empTitle");
+    var metaEl = document.getElementById("empMeta");
+    var mobNameEl = document.getElementById("mobEmpName");
+    var updEl = document.getElementById("lastUpdatedTxt");
+    var avatarEl = document.getElementById("avatarBox");
+
+    if (titleEl) titleEl.textContent = emp.empName || "Employee";
+    if (mobNameEl) mobNameEl.textContent = emp.empName || "Employee Workspace";
+    if (metaEl) {
+      metaEl.textContent =
+        "ID: " + (emp.empId || "—") +
+        " • " + (emp.position || "Personnel") +
+        (emp.dept ? " (" + emp.dept + ")" : "");
+    }
+    if (updEl) updEl.textContent = "Updated: " + (data.updatedAt || "Just now");
+
+    if (avatarEl) {
+      if (emp.photoUrl) {
+        avatarEl.innerHTML = '<img src="' + escapeHtmlClient_(emp.photoUrl) + '" alt="Photo" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;">';
+      } else {
+        var initials = String(emp.empName || "TN")
+          .split(/[^A-Za-z]+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map(function(s) { return s.charAt(0).toUpperCase(); })
+          .join("") || "TN";
+        avatarEl.textContent = initials;
+      }
+    }
+
+    var lblEarned = document.getElementById("lblEarned");
+    var subEarned = document.getElementById("subEarned");
+    var lblUsed = document.getElementById("lblUsed");
+    var subUsed = document.getElementById("subUsed");
+    var lblAvail = document.getElementById("lblAvail");
+    var subAvail = document.getElementById("subAvail");
+    var ledgerTitle = document.getElementById("ledgerCardTitle");
+    var ledgerSub = document.getElementById("ledgerCardSub");
+
+    if (isTeacher) {
+      if (lblEarned) lblEarned.textContent = "VACATION SERVICE CREDITS";
+      if (subEarned) subEarned.textContent = emp.latestSo ? ("Latest SO: " + emp.latestSo) : "Total Earned Service Credits (VSC)";
+      if (lblUsed) lblUsed.textContent = "USED SERVICE CREDITS";
+      if (subUsed) subUsed.textContent = "Applied Service Credits";
+      if (lblAvail) lblAvail.textContent = "REMAINING VSC BALANCE";
+      if (subAvail) subAvail.textContent = "Available Service Credits";
+      if (ledgerTitle) ledgerTitle.textContent = "Vacation Service Credits & Leave Ledgers";
+      if (ledgerSub) ledgerSub.textContent = "Official DepEd Vacation Service Credits (VSC) & wellness logs";
+    } else {
+      if (lblEarned) lblEarned.textContent = "TOTAL EARNED CREDITS";
+      if (subEarned) subEarned.textContent = "Accumulated VL / SL Credits";
+      if (lblUsed) lblUsed.textContent = "USED LEAVE CREDITS";
+      if (subUsed) subUsed.textContent = "Deducted Leave Applications";
+      if (lblAvail) lblAvail.textContent = "AVAILABLE LEAVE BALANCE";
+      if (subAvail) subAvail.textContent = "Remaining Leave Credits";
+      if (ledgerTitle) ledgerTitle.textContent = "Leave Credits & Wellness Ledgers";
+      if (ledgerSub) ledgerSub.textContent = "Official Civil Service leave balances & wellness logs";
+    }
+
+    document.getElementById("valEarned").textContent = Number(bal.earned || 0).toFixed(2);
+    document.getElementById("valUsed").textContent = Number(bal.used || 0).toFixed(2);
+    document.getElementById("valAvail").textContent = Number(bal.available || 0).toFixed(2);
+
+    var wLeft = bal.wellnessLeft != null ? Number(bal.wellnessLeft) : 5;
+    var wMax = Number(bal.wellnessAllowance || 5);
+    document.getElementById("valWellness").textContent = wLeft + " / " + wMax;
+    document.getElementById("subWellness").textContent = "CY " + (bal.wellnessYear || new Date().getFullYear()) + " Wellness Quota";
+
+    var credBadge = document.getElementById("creditsBalanceBadge");
+    if (credBadge) {
+      var availNum = Number(bal.available || 0);
+      credBadge.textContent = availNum.toFixed(availNum % 1 === 0 ? 0 : 1);
+      credBadge.style.display = "inline-flex";
+      credBadge.title = "Available: " + availNum.toFixed(2) + " • Used: " + Number(bal.used || 0).toFixed(2) + " • Wellness: " + wLeft + "/" + wMax;
+    }
+
+    var recentLeaves = data.recentLeaves || [];
+    var latestEl = document.getElementById("valLatestLeave");
+    var subLatestEl = document.getElementById("subLatestLeave");
+    if (recentLeaves.length > 0) {
+      if (latestEl) latestEl.textContent = recentLeaves[0].leaveType || "Leave";
+      if (subLatestEl) subLatestEl.textContent = (recentLeaves[0].startDate || "") + " (" + (recentLeaves[0].days || 1) + "d) • " + (recentLeaves[0].status || "Pending");
+    } else {
+      if (latestEl) latestEl.textContent = "None yet";
+      if (subLatestEl) subLatestEl.textContent = "No leave filings on record";
+    }
+
+    var lvEmail = document.getElementById("lvEmail");
+    var trvEmail = document.getElementById("trvEmail");
+    if (lvEmail && !lvEmail.value && emp.email) lvEmail.value = emp.email;
+    if (trvEmail && !trvEmail.value && emp.email) trvEmail.value = emp.email;
+
+    renderLedgers(data.ledgers || {}, recentLeaves);
+    rebuildMergedFiledLeaves_();
+    renderDashboardActivity(data);
+    renderSchoolMemos(data.schoolMemos || [], data.memosFolderUrl || "");
+    renderProfileView(emp, data.profileUpdates || []);
+    renderTravelHistory(data.travelLogs || []);
+    renderHrRequests(data.hrRequests || []);
+    if (!window.__SILENT_PORTAL_SYNC__ && typeof onHrDocTypeChange === "function") onHrDocTypeChange();
+
+    var adminNav = document.getElementById("adminNavGroup");
+    var pendingBadge = document.getElementById("pendingBadge");
+    var approvals = data.pendingApprovals || [];
+    if (data.isAdmin) {
+      if (adminNav) adminNav.style.display = "block";
+      if (pendingBadge) pendingBadge.textContent = String(approvals.length);
+      renderApprovalsQueue(approvals);
+    } else {
+      if (adminNav) adminNav.style.display = "none";
+    }
+
+    if (!window.__SILENT_PORTAL_SYNC__) {
+      toggleTravelFields();
+      loadSchoolCalendar(false);
+    }
+  }
+
+  function renderLedgers(ledgers, recentLeaves) {
+    var recEl = document.getElementById("ledger-recent");
+    var earnEl = document.getElementById("ledger-earned");
+    var usedEl = document.getElementById("ledger-used");
+    var wellEl = document.getElementById("ledger-wellness");
+    var empObj = (window.DATA && window.DATA.employee) || {};
+    var bal = (window.DATA && window.DATA.balances) || {};
+    var isTeacher = isTeachingPersonnel_(empObj);
+
+    if (recEl) {
+      recEl.innerHTML = (!recentLeaves || !recentLeaves.length)
+        ? '<div class="empty-state">No recent leave applications recorded.</div>'
+        : '<table class="data-table"><thead><tr><th>Date Filed</th><th>Leave Type</th><th>Inclusive Dates</th><th>Days</th><th>Status</th></tr></thead><tbody>' +
+          recentLeaves.slice(0, 10).map(function(r) {
+            var st = String(r.status || "Pending");
+            var stColor = /approv/i.test(st) && !/disapprov/i.test(st) ? "#4ade80" : (/disapprov/i.test(st) ? "#f87171" : "#facc15");
+            return '<tr><td>' + escapeHtmlClient_(r.timestamp) + '</td><td><strong>' + escapeHtmlClient_(r.leaveType) + '</strong></td><td>' + escapeHtmlClient_(r.startDate + (r.endDate && r.endDate !== r.startDate ? " to " + r.endDate : "")) + '</td><td>' + escapeHtmlClient_(r.days) + '</td><td><span style="font-weight:800;color:' + stColor + ';">' + escapeHtmlClient_(st) + '</span></td></tr>';
+          }).join("") + '</tbody></table>';
+    }
+
+    if (earnEl) {
+      var earned = ledgers.earned || [];
+      var col1Hdr = isTeacher ? "Date / Period" : "Month / Period";
+      var col2Hdr = isTeacher ? "Activity / Memorandum" : "Leave Type (VL / SL)";
+      var col3Hdr = isTeacher ? "Order / Reference" : "Reference / Leave Card";
+      var col4Hdr = isTeacher ? "Hours / Basis" : "Monthly Rate / Basis";
+      earnEl.innerHTML = !earned.length
+        ? '<div class="empty-state">' + (isTeacher ? "No earned service credit entries found." : "No accrued leave credit (VL/SL) entries found.") + '</div>'
+        : '<table class="data-table"><thead><tr><th>' + col1Hdr + '</th><th>' + col2Hdr + '</th><th>' + col3Hdr + '</th><th>' + col4Hdr + '</th><th>Credits</th></tr></thead><tbody>' +
+          earned.map(function(r) {
+            return '<tr><td>' + escapeHtmlClient_(r.col1) + '</td><td><strong>' + escapeHtmlClient_(r.col2) + '</strong></td><td>' + escapeHtmlClient_(r.col3 || "—") + '</td><td>' + escapeHtmlClient_(r.col4 || r.remarks || "—") + '</td><td style="color:#4ade80;font-weight:700;">+' + escapeHtmlClient_(r.amount) + '</td></tr>';
+          }).join("") + '</tbody></table>';
+    }
+
+    if (usedEl) {
+      var used = ledgers.used || [];
+      usedEl.innerHTML = !used.length
+        ? '<div class="empty-state">No used credit deductions found.</div>'
+        : '<table class="data-table"><thead><tr><th>Date Filed</th><th>Inclusive Dates</th><th>Leave Type</th><th>Tracking / Ref</th><th>Deducted</th></tr></thead><tbody>' +
+          used.map(function(r) {
+            return '<tr><td>' + escapeHtmlClient_(r.col1) + '</td><td><strong>' + escapeHtmlClient_(r.col2) + '</strong></td><td>' + escapeHtmlClient_(r.col3 || "—") + '</td><td>' + escapeHtmlClient_(r.col4 || r.remarks || "—") + '</td><td style="color:#f87171;font-weight:700;">-' + escapeHtmlClient_(r.amount) + '</td></tr>';
+          }).join("") + '</tbody></table>';
+    }
+
+    if (wellEl) {
+      var well = ledgers.wellness || [];
+      wellEl.innerHTML = !well.length
+        ? '<div class="empty-state">No wellness leave records available.</div>'
+        : '<table class="data-table"><thead><tr><th>Availment</th><th>Date Taken</th><th>Purpose / Activity</th><th>Days</th></tr></thead><tbody>' +
+          well.map(function(r) {
+            var isAvail = r.col1 === "Available";
+            return '<tr><td><strong>' + escapeHtmlClient_(r.availment) + '</strong></td><td>' + (isAvail ? '<span style="color:#4ade80;font-weight:700;">Available</span>' : escapeHtmlClient_(r.col1)) + '</td><td>' + escapeHtmlClient_(r.col2) + '</td><td>' + escapeHtmlClient_(r.amount) + '</td></tr>';
+          }).join("") + '</tbody></table>';
+    }
+
+    var setTxt = function(id, val) {
+      var el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+
+    setTxt("sbCreditsTitle", isTeacher ? "Service Credits & Wellness" : "Leave Credits & Wellness");
+    setTxt("sbCreditsDesc", isTeacher ? "VSC Earned, Used & Wellness" : "VL / SL & Wellness Ledger");
+    setTxt("credLblEarned", isTeacher ? "VACATION SERVICE CREDITS" : "TOTAL EARNED CREDITS");
+    setTxt("credSubEarned", isTeacher ? (empObj.latestSo ? "Latest SO: " + empObj.latestSo : "Total Earned VSC") : "Accumulated VL / SL Credits");
+    setTxt("credLblUsed", isTeacher ? "USED SERVICE CREDITS" : "USED LEAVE CREDITS");
+    setTxt("credSubUsed", isTeacher ? "Applied Service Credits" : "Deducted Leave Applications");
+    setTxt("credLblAvail", isTeacher ? "REMAINING VSC BALANCE" : "AVAILABLE LEAVE BALANCE");
+    setTxt("credSubAvail", isTeacher ? "Available Service Credits" : "Remaining Leave Credits");
+    setTxt("credPageTitle", isTeacher ? "Vacation Service Credits & Wellness Ledger" : "Leave Credits & Wellness Ledger");
+    setTxt("credPageSub", isTeacher ? "Official DepEd Vacation Service Credits (VSC) & wellness logs" : "Official Civil Service VL/SL balances & wellness logs");
+
+    setTxt("credValEarned", Number(bal.earned || 0).toFixed(2));
+    setTxt("credValUsed", Number(bal.used || 0).toFixed(2));
+    setTxt("credValAvail", Number(bal.available || 0).toFixed(2));
+    var cwLeft = bal.wellnessLeft != null ? Number(bal.wellnessLeft) : 5;
+    var cwMax = Number(bal.wellnessAllowance || 5);
+    setTxt("credValWellness", cwLeft + " / " + cwMax);
+    setTxt("credSubWellness", "CY " + (bal.wellnessYear || new Date().getFullYear()) + " Wellness Quota");
+
+    var cpEarned = document.getElementById("cred-panel-earned");
+    var cpUsed = document.getElementById("cred-panel-used");
+    var cpWell = document.getElementById("cred-panel-wellness");
+    if (cpEarned && earnEl) cpEarned.innerHTML = earnEl.innerHTML;
+    if (cpUsed && usedEl) cpUsed.innerHTML = usedEl.innerHTML;
+    if (cpWell && wellEl) cpWell.innerHTML = wellEl.innerHTML;
+  }
+
+  function renderDashboardActivity(data) {
+    var box = document.getElementById("dashActivitySummary");
+    if (!box) return;
+    var items = [];
+    (data.travelLogs || []).slice(0, 3).forEach(function(t) {
+      items.push({
+        title: (t.type || "Travel") + " — " + (t.destination || ""),
+        sub: (t.dates || t.date) + " • " + (t.trackingNo || ""),
+        status: t.status || "Pending"
+      });
+    });
+    (data.hrRequests || []).slice(0, 3).forEach(function(h) {
+      items.push({
+        title: h.docType || "HR Document",
+        sub: (h.date || "") + " • " + (h.trackingNo || ""),
+        status: h.status || "Pending"
+      });
+    });
+    (data.profileUpdates || []).slice(0, 2).forEach(function(p) {
+      items.push({
+        title: "Profile Update: " + (p.field || ""),
+        sub: (p.date || "") + " • " + (p.trackingNo || ""),
+        status: p.status || "Pending"
+      });
+    });
+
+    if (!items.length) {
+      box.innerHTML = '<div class="empty-state">No recent travel, HR document, or profile filings yet.</div>';
+      return;
+    }
+
+    box.innerHTML = '<div style="display:flex;flex-direction:column;gap:8px;">' +
+      items.slice(0, 5).map(function(it) {
+        var stColor = /approved|completed|ready/i.test(it.status) && !/disapprov/i.test(it.status) ? "#4ade80" : (/disapproved|declined/i.test(it.status) ? "#f87171" : "#facc15");
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;background:rgba(15,23,42,0.45);border:1px solid var(--border);">' +
+          '<div style="min-width:0;">' +
+            '<div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlClient_(it.title) + '</div>' +
+            '<div style="font-size:11px;color:var(--text-sub);">' + escapeHtmlClient_(it.sub) + '</div>' +
+          '</div>' +
+          '<span style="font-size:10.5px;font-weight:800;color:' + stColor + ';flex-shrink:0;">' + escapeHtmlClient_(it.status) + '</span>' +
+        '</div>';
+      }).join("") + '</div>';
+  }
+
+  // ==================== SCHOOL MEMOS READER ====================
+  function renderSchoolMemos(memos, folderUrl) {
+    ALL_MEMOS = Array.isArray(memos) ? memos : [];
+    var badge = document.getElementById("memoCountBadge");
+    if (badge) badge.textContent = String(ALL_MEMOS.length);
+
+    var driveBtn = document.getElementById("btnOpenMemosDrive");
+    if (driveBtn && folderUrl) driveBtn.href = folderUrl;
+
+    var dashBox = document.getElementById("dashMemosPreview");
+    if (dashBox) {
+      if (!ALL_MEMOS.length) {
+        dashBox.innerHTML = '<div class="empty-state">No school memoranda synced yet.</div>';
+      } else {
+        dashBox.innerHTML = '<div style="display:flex;flex-direction:column;gap:8px;">' +
+          ALL_MEMOS.slice(0, 4).map(function(m, idx) {
+            return '<div onclick="switchView(\'memos\', document.getElementById(\'nav-memos\')); openMemo(' + idx + ');" style="cursor:pointer;padding:9px 11px;border-radius:10px;background:rgba(15,23,42,0.45);border:1px solid var(--border);">' +
+              '<div style="font-size:10px;font-weight:800;color:var(--accent);text-transform:uppercase;">' + escapeHtmlClient_(m.series || "School Memo") + ' • ' + escapeHtmlClient_(m.dateLabel || "") + '</div>' +
+              '<div style="font-size:12.5px;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlClient_(m.title || m.fileName || "Memorandum") + '</div>' +
+            '</div>';
+          }).join("") + '</div>';
+      }
+    }
+
+    var seriesMap = { "All": true };
+    ALL_MEMOS.forEach(function(m) {
+      if (m.series) seriesMap[m.series] = true;
+    });
+    var tabsEl = document.getElementById("memoSeriesTabs");
+    if (tabsEl) {
+      tabsEl.innerHTML = Object.keys(seriesMap).map(function(s) {
+        var activeCls = (s === ACTIVE_MEMO_SERIES) ? " active" : "";
+        return '<button type="button" class="tab-btn' + activeCls + '" onclick="selectMemoSeries(\'' + escapeHtmlClient_(s) + '\')">' + escapeHtmlClient_(s) + '</button>';
+      }).join("");
+    }
+
+    filterMemoList();
+  }
+
+  function selectMemoSeries(series) {
+    ACTIVE_MEMO_SERIES = series || "All";
+    var tabsEl = document.getElementById("memoSeriesTabs");
+    if (tabsEl) {
+      tabsEl.querySelectorAll(".tab-btn").forEach(function(btn) {
+        btn.classList.toggle("active", btn.textContent === ACTIVE_MEMO_SERIES);
+      });
+    }
+    filterMemoList();
+  }
+
+  function filterMemoList() {
+    var qEl = document.getElementById("memoSearchInput");
+    var q = qEl ? qEl.value.trim().toLowerCase() : "";
+    FILTERED_MEMOS = ALL_MEMOS.filter(function(m) {
+      var matchSeries = ACTIVE_MEMO_SERIES === "All" || m.series === ACTIVE_MEMO_SERIES;
+      var hay = ((m.title || "") + " " + (m.fileName || "") + " " + (m.series || "")).toLowerCase();
+      return matchSeries && (!q || hay.indexOf(q) !== -1);
+    });
+
+    var listEl = document.getElementById("memoArchiveList");
+    if (!listEl) return;
+    if (!FILTERED_MEMOS.length) {
+      listEl.innerHTML = '<div class="empty-state">No matching memoranda found.</div>';
+      return;
+    }
+
+    listEl.innerHTML = FILTERED_MEMOS.map(function(m, idx) {
+      var activeCls = idx === ACTIVE_MEMO_INDEX ? " active" : "";
+      return '<div class="memo-item' + activeCls + '" onclick="openMemo(' + idx + ')">' +
+        '<div style="font-size:10px;font-weight:800;color:var(--accent);">' + escapeHtmlClient_(m.series || "MEMO") + ' • ' + escapeHtmlClient_(m.dateLabel || "") + '</div>' +
+        '<div style="font-size:12.5px;font-weight:700;margin-top:2px;">' + escapeHtmlClient_(m.title || m.fileName) + '</div>' +
+      '</div>';
+    }).join("");
+  }
+
+  function openMemo(idx) {
+    var m = FILTERED_MEMOS[idx];
+    if (!m) return;
+    ACTIVE_MEMO_INDEX = idx;
+    filterMemoList();
+
+    var sEl = document.getElementById("memoActiveSeries");
+    var tEl = document.getElementById("memoActiveTitle");
+    var bodyEl = document.getElementById("memoViewerBody");
+    var tabEl = document.getElementById("memoOpenNewTab");
+
+    if (sEl) sEl.textContent = (m.series || "SCHOOL MEMORANDUM") + (m.dateLabel ? " • " + m.dateLabel : "");
+    if (tEl) tEl.textContent = m.title || m.fileName || "Memorandum";
+    if (tabEl && (m.viewUrl || m.previewUrl)) {
+      tabEl.href = m.viewUrl || m.previewUrl;
+      tabEl.style.display = "inline-flex";
+    }
+    if (bodyEl) {
+      bodyEl.innerHTML = '<iframe src="' + escapeHtmlClient_(m.previewUrl || m.viewUrl) + '" style="width:100%;height:620px;border:none;background:#fff;" sandbox="allow-scripts allow-same-origin"></iframe>';
+    }
+  }
+
+  function stepMemo(delta) {
+    if (!FILTERED_MEMOS.length) return;
+    var next = ACTIVE_MEMO_INDEX + delta;
+    if (next < 0) next = FILTERED_MEMOS.length - 1;
+    if (next >= FILTERED_MEMOS.length) next = 0;
+    openMemo(next);
+  }
+
+  function toggleMemoFullScreen() {
+    var pane = document.querySelector("#view-memos .memo-viewer-pane");
+    if (pane) pane.classList.toggle("fullscreen-viewer");
+  }
+
+  function syncMemosFolder() {
+    refreshPortal();
+  }
+
+  // ==================== PROFILE & 201 VIEW ====================
+  function renderProfileView(emp, updates) {
+    var grid = document.getElementById("profileInfoGrid");
+    var btn201 = document.getElementById("btnOpen201");
+    if (btn201) {
+      if (emp.driveFolderUrl) {
+        btn201.href = emp.driveFolderUrl;
+        btn201.style.display = "inline-flex";
+      } else {
+        btn201.style.display = "none";
+      }
+    }
+
+    if (grid) {
+      var fields = [
+        ["Full Name", emp.empName],
+        ["DepEd Employee ID", emp.empId],
+        ["Position / Item", emp.position],
+        ["Personnel Type", emp.personnelType],
+        ["Department / Unit", emp.dept],
+        ["DepEd Email", emp.email],
+        ["Monthly Salary", emp.salary],
+        ["Sex / Civil Status", [emp.gender, emp.civilStatus].filter(Boolean).join(" • ")],
+        ["Date of Birth", emp.dob]
+      ];
+      grid.innerHTML = fields.map(function(pair) {
+        return '<div class="info-item"><div class="info-lbl">' + escapeHtmlClient_(pair[0]) + '</div><div class="info-val">' + escapeHtmlClient_(pair[1] || "—") + '</div></div>';
+      }).join("");
+    }
+
+    var listEl = document.getElementById("profileUpdatesList");
+    if (listEl) {
+      listEl.innerHTML = (!updates || !updates.length)
+        ? '<div class="empty-state">No profile update requests submitted yet.</div>'
+        : '<table class="data-table"><thead><tr><th>Date</th><th>Field</th><th>New Value</th><th>Status</th></tr></thead><tbody>' +
+          updates.map(function(u) {
+            return '<tr><td>' + escapeHtmlClient_(u.date) + '</td><td><strong>' + escapeHtmlClient_(u.field) + '</strong></td><td>' + escapeHtmlClient_(u.newValue) + '</td><td>' + escapeHtmlClient_(u.status) + '</td></tr>';
+          }).join("") + '</tbody></table>';
+    }
+  }
+
+  function submitProfileUpdate(e) {
+    e.preventDefault();
+    if (!window.DATA || !window.DATA.employee) return;
+    var btn = document.getElementById("btnSubmitUpd");
+    btn.disabled = true;
+    btn.textContent = "Submitting...";
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        btn.disabled = false;
+        btn.textContent = "Submit Update Request";
+        document.getElementById("profileUpdateForm").reset();
+        showToast((res && res.message) || "Profile update request submitted.");
+        refreshPortal();
+      })
+      .withFailureHandler(function(err) {
+        btn.disabled = false;
+        btn.textContent = "Submit Update Request";
+        showToast("Error: " + (err && err.message ? err.message : String(err)));
+      })
+      .submitProfileUpdateFromPortal({
+        empId: window.DATA.employee.empId,
+        fieldName: document.getElementById("updField").value,
+        newValue: document.getElementById("updNewValue").value,
+        remarks: document.getElementById("updRemarks").value
+      });
+  }// ==================== TRAVEL & LOCATOR SLIP + SUPPORTING DOCS ====================
+  function toggleTravelFields() {
+    var typeEl = document.getElementById("trvType");
+    if (!typeEl) return;
+    var val = typeEl.value;
+    var isLocator = val === "Locator Slip";
+
+    var lblStart = document.getElementById("lblTrvStart");
+    var endWrap = document.getElementById("trvEndWrap");
+    var daysWrap = document.getElementById("trvDaysWrap");
+    var singleNotice = document.getElementById("locatorSingleDayNotice");
+    var attNotice = document.getElementById("attPolicyNotice");
+    var timeRow = document.getElementById("locatorTimeRow");
+    var attExtra = document.getElementById("attExtraFields");
+    var locCompliance = document.getElementById("locatorComplianceWrap");
+    var attCompliance = document.getElementById("attComplianceWrap");
+    var docsLabel = document.getElementById("trvDocsLabelTitle");
+    var docsHint = document.getElementById("trvDocsHintText");
+
+    var startEl = document.getElementById("trvStart");
+    var endEl = document.getElementById("trvEnd");
+    var daysEl = document.getElementById("trvDays");
+
+    if (lblStart) lblStart.textContent = isLocator ? "Date of Travel (Single Day)" : "Inclusive Start Date";
+    if (endWrap) endWrap.style.display = isLocator ? "none" : "block";
+    if (daysWrap) daysWrap.style.display = isLocator ? "none" : "block";
+    if (singleNotice) singleNotice.style.display = isLocator ? "block" : "none";
+    if (attNotice) attNotice.style.display = isLocator ? "none" : "block";
+    if (timeRow) timeRow.style.display = isLocator ? "block" : "none";
+    if (attExtra) attExtra.style.display = isLocator ? "none" : "block";
+    if (locCompliance) locCompliance.style.display = isLocator ? "block" : "none";
+    if (attCompliance) attCompliance.style.display = isLocator ? "none" : "block";
+    if (docsLabel) {
+      docsLabel.textContent = isLocator
+        ? "Supporting Locator Documents (Call Slip / DepEd Memo / Notice)"
+        : "Supporting Travel Documents (DO 043, s. 2022 Requirements)";
+    }
+    if (docsHint) {
+      docsHint.textContent = isLocator
+        ? "Attach Call Slip, DepEd Memorandum, Advisory, or Official Notice. The Certification (Certificate of Appearance) block is already built into the generated Locator Slip."
+        : "Attach official Invitation / Memo, Itinerary of Travel (IoT), Approved WFP / Activity Request (if funded), and Endorsement Letter.";
+    }
+
+    var tStartEl = document.getElementById("trvTimeStart");
+    var tEndEl = document.getElementById("trvTimeEnd");
+    if (tStartEl) tStartEl.required = isLocator;
+    if (tEndEl) tEndEl.required = isLocator;
+    var locCertEl = document.getElementById("trvLocCert");
+    var attCertEl = document.getElementById("trvAttCert");
+    if (locCertEl) locCertEl.required = isLocator;
+    if (attCertEl) attCertEl.required = !isLocator;
+    var justEl = document.getElementById("trvJustification");
+    if (justEl) justEl.required = false;
+
+    var modalTitle = document.getElementById("travelModalTitle");
+    var modalSub = document.getElementById("travelModalSubtitle");
+    var submitBtn = document.getElementById("btnSubmitTravel");
+    if (modalTitle) modalTitle.textContent = isLocator ? "File Locator Slip" : "File Authority to Travel";
+    if (modalSub) modalSub.textContent = isLocator
+      ? "Official TNHS Locator Slip form (built-in Certification block included)"
+      : "DepEd Order No. 043, s. 2022 Omnibus Travel Guidelines compliant";
+    if (submitBtn && !submitBtn.disabled) {
+      submitBtn.textContent = isLocator
+        ? "Submit Locator Slip for Approval"
+        : "Submit Authority to Travel for Approval";
+    }
+
+    if (isLocator) {
+      if (daysEl) daysEl.value = 1;
+      if (endEl && startEl) endEl.value = startEl.value || "";
+      syncTravelTimeDuration();
+    } else {
+      if (endEl && endEl.value && startEl && endEl.value >= startEl.value) {
+        recalcTravelDaysFromDates();
+      } else {
+        recalcTravelEndDateFromDays();
+      }
+    }
+    previewTravelDateConflict_();
+  }
+
+  function formatTime12Hr_(hhmm) {
+    if (!hhmm || hhmm.indexOf(":") === -1) return "";
+    var parts = hhmm.split(":");
+    var h = parseInt(parts[0], 10);
+    var m = parseInt(parts[1], 10);
+    if (isNaN(h) || isNaN(m)) return "";
+    var suffix = h >= 12 ? "PM" : "AM";
+    var h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    return h12 + ":" + String(m).padStart(2, "0") + " " + suffix;
+  }
+
+  function syncTravelTimeDuration() {
+    var startEl = document.getElementById("trvTimeStart");
+    var endEl = document.getElementById("trvTimeEnd");
+    var hiddenEl = document.getElementById("trvTime");
+    var badgeEl = document.getElementById("trvTimeDurationBadge");
+    var hintEl = document.getElementById("trvTimeDurationHint");
+    if (!startEl || !endEl) return { valid: true, formatted: hiddenEl ? hiddenEl.value : "" };
+
+    var sVal = (startEl.value || "").trim();
+    var eVal = (endEl.value || "").trim();
+    if (!sVal || !eVal) {
+      if (hiddenEl) hiddenEl.value = "";
+      if (badgeEl) {
+        badgeEl.textContent = "Select times";
+        badgeEl.style.background = "rgba(148,163,184,0.14)";
+        badgeEl.style.borderColor = "rgba(148,163,184,0.35)";
+        badgeEl.style.color = "#cbd5e1";
+      }
+      if (hintEl) {
+        hintEl.textContent = "Choose both Start Time and End Time.";
+        hintEl.style.color = "var(--text-sub)";
+      }
+      return { valid: false, formatted: "" };
+    }
+
+    var sp = sVal.split(":");
+    var ep = eVal.split(":");
+    var startMins = parseInt(sp[0], 10) * 60 + parseInt(sp[1], 10);
+    var endMins = parseInt(ep[0], 10) * 60 + parseInt(ep[1], 10);
+    var formatted = formatTime12Hr_(sVal) + " - " + formatTime12Hr_(eVal);
+
+    if (isNaN(startMins) || isNaN(endMins) || endMins <= startMins) {
+      if (hiddenEl) hiddenEl.value = "";
+      if (badgeEl) {
+        badgeEl.textContent = "Invalid range";
+        badgeEl.style.background = "rgba(248,113,113,0.14)";
+        badgeEl.style.borderColor = "rgba(248,113,113,0.4)";
+        badgeEl.style.color = "#fca5a5";
+      }
+      if (hintEl) {
+        hintEl.textContent = "End Time must be later than Start Time.";
+        hintEl.style.color = "#fca5a5";
+      }
+      return { valid: false, formatted: "" };
+    }
+
+    var diffMins = endMins - startMins;
+    var hrs = Math.floor(diffMins / 60);
+    var mins = diffMins % 60;
+    var durParts = [];
+    if (hrs > 0) durParts.push(hrs + (hrs === 1 ? " hr" : " hrs"));
+    if (mins > 0) durParts.push(mins + (mins === 1 ? " min" : " mins"));
+    var durLabel = durParts.join(" ");
+
+    if (hiddenEl) hiddenEl.value = formatted;
+    if (badgeEl) {
+      badgeEl.textContent = durLabel;
+      badgeEl.style.background = "rgba(74,222,128,0.14)";
+      badgeEl.style.borderColor = "rgba(74,222,128,0.35)";
+      badgeEl.style.color = "#4ade80";
+    }
+    if (hintEl) {
+      hintEl.textContent = "Schedule: " + formatted;
+      hintEl.style.color = "var(--text-sub)";
+    }
+    return { valid: true, formatted: formatted, durationLabel: durLabel };
+  }
+
+  function recalcTravelDaysFromDates() {
+    var typeEl = document.getElementById("trvType");
+    var startEl = document.getElementById("trvStart");
+    var endEl = document.getElementById("trvEnd");
+    var daysEl = document.getElementById("trvDays");
+    if (!startEl || !endEl || !daysEl) return;
+
+    if (!typeEl || typeEl.value === "Locator Slip") {
+      endEl.value = startEl.value || "";
+      daysEl.value = 1;
+      previewTravelDateConflict_();
+      return;
+    }
+
+    if (!startEl.value || !endEl.value) return;
+    var sp = startEl.value.split("-");
+    var ep = endEl.value.split("-");
+    if (sp.length !== 3 || ep.length !== 3) return;
+
+    var d1 = new Date(Number(sp[0]), Number(sp[1]) - 1, Number(sp[2]));
+    var d2 = new Date(Number(ep[0]), Number(ep[1]) - 1, Number(ep[2]));
+    if (d2 < d1) {
+      endEl.value = startEl.value;
+      daysEl.value = 1;
+      showToast("End date cannot be earlier than start date.");
+      previewTravelDateConflict_();
+      return;
+    }
+
+    var diffDays = Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1;
+    daysEl.value = Math.max(1, diffDays);
+    previewTravelDateConflict_();
+  }
+
+  function recalcTravelEndDateFromDays() {
+    var typeEl = document.getElementById("trvType");
+    var startEl = document.getElementById("trvStart");
+    var endEl = document.getElementById("trvEnd");
+    var daysEl = document.getElementById("trvDays");
+    if (!startEl || !endEl || !daysEl) return;
+
+    if (!typeEl || typeEl.value === "Locator Slip") {
+      endEl.value = startEl.value || "";
+      daysEl.value = 1;
+      previewTravelDateConflict_();
+      return;
+    }
+
+    var rawDays = parseInt(daysEl.value, 10);
+    if (isNaN(rawDays) || rawDays < 1) return;
+    if (!startEl.value) return;
+
+    var sp = startEl.value.split("-");
+    if (sp.length !== 3) return;
+
+    var cur = new Date(Number(sp[0]), Number(sp[1]) - 1, Number(sp[2]));
+    if (isNaN(cur.getTime())) return;
+
+    cur.setDate(cur.getDate() + (rawDays - 1));
+    var yyyy = cur.getFullYear();
+    var mm = String(cur.getMonth() + 1).padStart(2, "0");
+    var dd = String(cur.getDate()).padStart(2, "0");
+    endEl.value = yyyy + "-" + mm + "-" + dd;
+    previewTravelDateConflict_();
+  }
+
+  function previewTravelDateConflict_() {
+    var typeEl = document.getElementById("trvType");
+    var startEl = document.getElementById("trvStart");
+    var endEl = document.getElementById("trvEnd");
+    var noticeEl = document.getElementById("trvOverlapNotice");
+    if (!startEl || !startEl.value) {
+      if (noticeEl) { noticeEl.style.display = "none"; noticeEl.innerHTML = ""; }
+      return;
+    }
+
+    var isLoc = typeEl && typeEl.value === "Locator Slip";
+    var sVal = startEl.value || "";
+    var eVal = isLoc ? sVal : ((endEl && endEl.value) || sVal);
+    var conflicts = findDateOverlapConflicts_(sVal, eVal);
+    renderOverlapNoticeBox_("trvOverlapNotice", conflicts);
+  }
+
+  function handleTrvDropzoneDragOver(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var dz = document.getElementById("trvDocsDropzone");
+    if (dz) {
+      dz.style.borderColor = "#4ade80";
+      dz.style.background = "rgba(74,222,128,0.14)";
+    }
+  }
+
+  function handleTrvDropzoneDragLeave(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var dz = document.getElementById("trvDocsDropzone");
+    if (dz) {
+      dz.style.borderColor = "rgba(74,222,128,0.45)";
+      dz.style.background = "rgba(74,222,128,0.05)";
+    }
+  }
+
+  function handleTrvDropzoneDrop(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    handleTrvDropzoneDragLeave(e);
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      handleTrvDocsFileSelect(e.dataTransfer.files);
+    }
+  }
+
+  function handleTrvDocsFileSelect(fileList) {
+    if (!fileList || !fileList.length) return;
+    var maxBytes = 10 * 1024 * 1024;
+    Array.prototype.forEach.call(fileList, function(file) {
+      if (file.size > maxBytes) {
+        showToast("Skipped '" + file.name + "' (exceeds 10 MB limit).");
+        return;
+      }
+      var dup = TRV_SUPPORTING_FILES.some(function(f) { return f.name === file.name && f.size === file.size; });
+      if (!dup) {
+        TRV_SUPPORTING_FILES.push(file);
+      }
+    });
+    var inp = document.getElementById("trvDocsFileInput");
+    if (inp) inp.value = "";
+    renderTrvDocsFileList_();
+  }
+
+  function removeTrvSupportingFile(idx) {
+    TRV_SUPPORTING_FILES.splice(idx, 1);
+    renderTrvDocsFileList_();
+  }
+
+  function renderTrvDocsFileList_() {
+    var box = document.getElementById("trvDocsFileList");
+    if (!box) return;
+    if (!TRV_SUPPORTING_FILES.length) {
+      box.innerHTML = "";
+      return;
+    }
+    box.innerHTML = TRV_SUPPORTING_FILES.map(function(f, idx) {
+      var kb = f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + " MB" : Math.max(1, Math.round(f.size / 1024)) + " KB";
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(74,222,128,0.28);font-size:12px;">' +
+        '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
+          '<strong style="color:#4ade80;">&#128196; ' + escapeHtmlClient_(f.name) + '</strong> ' +
+          '<span style="color:var(--text-sub);font-size:11px;">(' + kb + ')</span>' +
+        '</div>' +
+        '<button type="button" onclick="removeTrvSupportingFile(' + idx + ')" style="background:none;border:none;color:#f87171;font-weight:800;cursor:pointer;padding:2px 6px;" title="Remove file">&times;</button>' +
+      '</div>';
+    }).join("");
+  }
+
+  function executeTravelSubmit_(confirmSupersedeFlag) {
+    if (!window.DATA || !window.DATA.employee) return;
+    var travelTypeVal = document.getElementById("trvType").value;
+    var isLocator = travelTypeVal === "Locator Slip";
+    var startVal = document.getElementById("trvStart").value;
+    var endVal = isLocator ? startVal : (document.getElementById("trvEnd").value || startVal);
+    var daysVal = isLocator ? 1 : (parseInt(document.getElementById("trvDays").value, 10) || 1);
+    var timeCheck = isLocator ? syncTravelTimeDuration() : { valid: true, formatted: "" };
+    var scopeEl = document.getElementById("trvScope");
+    var memoRefEl = document.getElementById("trvMemoRef");
+    var justEl = document.getElementById("trvJustification");
+    var locCertEl = document.getElementById("trvLocCert");
+    var attCertEl = document.getElementById("trvAttCert");
+    var travelScopeVal = isLocator ? "Within Division (Single Day)" : (scopeEl ? scopeEl.value : "Within Division (SDO)");
+    var memoRefVal = memoRefEl ? String(memoRefEl.value || "").trim() : "";
+    var justificationVal = justEl ? String(justEl.value || "").trim() : "";
+    var isCertified = isLocator ? Boolean(locCertEl && locCertEl.checked) : Boolean(attCertEl && attCertEl.checked);
+
+    var targetFolderId = TRV_DOCS_FOLDER_MAP[travelTypeVal] || TRV_DOCS_FOLDER_MAP["Locator Slip"];
+    var filesToUpload = TRV_SUPPORTING_FILES.slice();
+    var defaultBtnLabel = isLocator
+      ? "Submit Locator Slip for Approval"
+      : "Submit Authority to Travel for Approval";
+
+    var btn = document.getElementById("btnSubmitTravel");
+    btn.disabled = true;
+    btn.textContent = filesToUpload.length
+      ? "Uploading Docs & Submitting for Approval..."
+      : "Submitting Request for Approval...";
+
+    encodeFilesToBase64_(filesToUpload)
+      .then(function(encodedAttachments) {
+        google.script.run
+          .withSuccessHandler(function(res) {
+            btn.disabled = false;
+            btn.textContent = defaultBtnLabel;
+            document.getElementById("travelForm").reset();
+            TRV_SUPPORTING_FILES = [];
+            renderTrvDocsFileList_();
+            renderOverlapNoticeBox_("trvOverlapNotice", []);
+            toggleTravelFields();
+            if (window.DATA && window.DATA.employee && window.DATA.employee.email) {
+              document.getElementById("trvEmail").value = window.DATA.employee.email;
+            }
+            closeTravelModal();
+            var extraMsg = (res && res.uploadedDocsCount)
+              ? " + " + res.uploadedDocsCount + " supporting doc(s) uploaded"
+              : "";
+            var supMsg = (res && res.supersededCount)
+              ? " Superseded: " + (res.supersededTrackingNos || []).join(", ") + "."
+              : "";
+            showToast("Submitted (" + res.trackingNo + ") for Admin approval" + extraMsg + "." + supMsg);
+            refreshPortal();
+          })
+          .withFailureHandler(function(err) {
+            btn.disabled = false;
+            btn.textContent = defaultBtnLabel;
+            showToast("Error: " + (err && err.message ? err.message : String(err)));
+          })
+          .submitTravelFromPortal({
+            empId: window.DATA.employee.empId,
+            travelType: travelTypeVal,
+            nature: document.getElementById("trvNature").value,
+            startDate: startVal,
+            endDate: endVal,
+            travelDays: daysVal,
+            timeSchedule: isLocator ? timeCheck.formatted : "",
+            destination: document.getElementById("trvDest").value,
+            purpose: document.getElementById("trvPurpose").value,
+            hostSponsor: document.getElementById("trvHost").value,
+            fundSource: document.getElementById("trvFund").value,
+            travelScope: travelScopeVal,
+            memoRef: memoRefVal,
+            justification: justificationVal,
+            depedCertified: isCertified,
+            confirmSupersede: Boolean(confirmSupersedeFlag),
+            email: document.getElementById("trvEmail").value,
+            supportingFolderId: targetFolderId,
+            attachments: encodedAttachments
+          });
+      })
+      .catch(function(readErr) {
+        btn.disabled = false;
+        btn.textContent = defaultBtnLabel;
+        showToast("File read error: " + readErr.message);
+      });
+  }
+
+  function submitTravelRequest(e) {
+    e.preventDefault();
+    if (!window.DATA || !window.DATA.employee) return;
+
+    var travelTypeVal = document.getElementById("trvType").value;
+    var isLocator = travelTypeVal === "Locator Slip";
+    var startVal = document.getElementById("trvStart").value;
+    var endVal = isLocator ? startVal : (document.getElementById("trvEnd").value || startVal);
+    var todayStr = getTodayIsoLocal_();
+
+    if (!startVal) {
+      showToast("Please select a Date of Travel.");
+      return;
+    }
+    if (startVal < todayStr) {
+      showToast("Backdating is not allowed. Please select today (" + todayStr + ") or a future date.");
+      return;
+    }
+    if (!isLocator && endVal < startVal) {
+      showToast("Inclusive End Date cannot be earlier than Start Date.");
+      return;
+    }
+
+    var timeCheck = isLocator ? syncTravelTimeDuration() : { valid: true, formatted: "" };
+    if (isLocator && !timeCheck.valid) {
+      showToast("Please select a valid Start Time and End Time (End Time must be after Start Time).");
+      return;
+    }
+
+    var locCertEl = document.getElementById("trvLocCert");
+    var attCertEl = document.getElementById("trvAttCert");
+    var isCertified = isLocator ? Boolean(locCertEl && locCertEl.checked) : Boolean(attCertEl && attCertEl.checked);
+
+    if (!isCertified) {
+      showToast(isLocator
+        ? "Please confirm the Locator Slip certification acknowledgment."
+        : "Please confirm the DepEd Order No. 043, s. 2022 compliance certification.");
+      return;
+    }
+
+    var trvConflicts = findDateOverlapConflicts_(startVal, endVal);
+    if (trvConflicts.length) {
+      openSupersedeConfirmModal_(trvConflicts, function() {
+        executeTravelSubmit_(true);
+      });
+      return;
+    }
+
+    executeTravelSubmit_(false);
+  }
+
+  var ALL_TRAVEL_LOGS = [];
+  var ACTIVE_TRAVEL_FILTER = "All";
+
+  function openTravelModal(docType) {
+    var modal = document.getElementById("travelModal");
+    if (!modal) return;
+    applyMinTodayToDateInputs_();
+    var typeEl = document.getElementById("trvType");
+    if (typeEl && (docType === "Locator Slip" || docType === "Authority to Travel")) {
+      typeEl.value = docType;
+    }
+    if (window.DATA && window.DATA.employee && window.DATA.employee.email) {
+      var emailEl = document.getElementById("trvEmail");
+      if (emailEl && !emailEl.value) emailEl.value = window.DATA.employee.email;
+    }
+    if (typeof toggleTravelFields === "function") toggleTravelFields();
+    if (typeof syncTravelTimeDuration === "function") syncTravelTimeDuration();
+    previewTravelDateConflict_();
+    modal.classList.add("open");
+  }
+
+  function closeTravelModal() {
+    var modal = document.getElementById("travelModal");
+    if (modal) modal.classList.remove("open");
+  }
+
+  function setTravelFilter(filterName) {
+    ACTIVE_TRAVEL_FILTER = filterName || "All";
+    var map = {
+      "All": "trvFilterAll",
+      "Locator Slip": "trvFilterLocator",
+      "Authority to Travel": "trvFilterAtt",
+      "Pending": "trvFilterPending",
+      "Approved": "trvFilterApproved"
+    };
+    Object.keys(map).forEach(function(k) {
+      var el = document.getElementById(map[k]);
+      if (el) el.classList.toggle("active", ACTIVE_TRAVEL_FILTER === k);
+    });
+    filterTravelHistory();
+  }
+
+  function filterTravelHistory() {
+    var qEl = document.getElementById("trvSearchInput");
+    var q = qEl ? String(qEl.value || "").trim().toLowerCase() : "";
+    var list = (ALL_TRAVEL_LOGS || []).filter(function(t) {
+      var st = String(t.status || "Pending");
+      var tp = String(t.type || t.travelType || "");
+      if (ACTIVE_TRAVEL_FILTER === "Locator Slip" && !/locator/i.test(tp)) return false;
+      if (ACTIVE_TRAVEL_FILTER === "Authority to Travel" && !/authority|travel/i.test(tp)) return false;
+      if (ACTIVE_TRAVEL_FILTER === "Pending" && !/pending/i.test(st)) return false;
+      if (ACTIVE_TRAVEL_FILTER === "Approved" && !(/approv/i.test(st) && !/disapprov/i.test(st))) return false;
+      if (q) {
+        var hay = [t.trackingNo, tp, t.destination, t.purpose, t.dates, t.startDate, t.endDate, st, t.remarks].join(" ").toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    renderTravelHistoryTable_(list);
+  }
+
+  function renderTravelHistory(logs) {
+    ALL_TRAVEL_LOGS = Array.isArray(logs) ? logs : [];
+    var total = ALL_TRAVEL_LOGS.length;
+    var pending = 0;
+    var approved = 0;
+    var locators = 0;
+    ALL_TRAVEL_LOGS.forEach(function(t) {
+      var st = String(t.status || "Pending");
+      var tp = String(t.type || t.travelType || "");
+      if (/pending/i.test(st)) pending++;
+      else if (/approv/i.test(st) && !/disapprov/i.test(st)) approved++;
+      if (/locator/i.test(tp)) locators++;
+    });
+    var eT = document.getElementById("trvStatTotal");
+    var eP = document.getElementById("trvStatPending");
+    var eA = document.getElementById("trvStatApproved");
+    var eL = document.getElementById("trvStatLocators");
+    if (eT) eT.textContent = String(total);
+    if (eP) eP.textContent = String(pending);
+    if (eA) eA.textContent = String(approved);
+    if (eL) eL.textContent = String(locators);
+
+    var trvNavBadge = document.getElementById("travelPendingBadge");
+    if (trvNavBadge) {
+      trvNavBadge.textContent = String(pending);
+      trvNavBadge.style.display = "inline-flex";
+      trvNavBadge.style.background = pending > 0 ? "#ef4444" : "rgba(148,163,184,0.22)";
+      trvNavBadge.style.color = pending > 0 ? "#ffffff" : "#cbd5e1";
+      trvNavBadge.title = pending + " pending, " + approved + " approved, " + total + " total";
+    }
+
+    filterTravelHistory();
+  }
+
+  function renderTravelHistoryTable_(logs) {
+    var box = document.getElementById("travelHistoryList");
+    if (!box) return;
+    box.innerHTML = (!logs || !logs.length)
+      ? '<div class="empty-state" style="padding:36px 20px;">' + (ALL_TRAVEL_LOGS.length ? 'No matching Locator Slips or Authority to Travel logs.' : 'No Locator Slips or Authority to Travel logs yet. Click <strong>+ Locator Slip</strong> or <strong>+ Authority to Travel</strong> above to submit one.') + '</div>'
+      : '<table class="data-table" style="width:100%;"><thead><tr><th>Tracking</th><th>Type</th><th>Destination</th><th>Date(s)</th><th>Status</th><th>PDF</th></tr></thead><tbody>' +
+        logs.map(function(t) {
+          var st = String(t.status || "Pending");
+          var isApproved = /approv/i.test(st) && !/disapprov/i.test(st);
+          var url = t.pdfUrl || t.docLink || "";
+          var pdfTitle = [t.trackingNo, t.type].filter(Boolean).join(" \u2014 ") || "Document PDF";
+          var pdfLink = (isApproved && url)
+            ? '<button type="button" class="btn-icon-sm" data-pdf-url="' + escapeHtmlClient_(url) + '" data-pdf-title="' + escapeHtmlClient_(pdfTitle) + '" onclick="openPdfLightboxFromEl_(this)" style="padding:5px 10px;font-size:11px;white-space:nowrap;cursor:pointer;">View PDF</button>'
+            : '<span style="font-size:11px;color:var(--text-sub);white-space:nowrap;">' + (/disapprov/i.test(st) ? 'None' : 'Upon Approval') + '</span>';
+          var remarksHtml = t.remarks
+            ? '<div style="font-size:10.5px;color:' + (/disapprov/i.test(st) ? '#fca5a5' : 'var(--text-sub)') + ';margin-top:3px;">' + escapeHtmlClient_(t.remarks) + '</div>'
+            : '';
+          return '<tr>' +
+            '<td><strong>' + escapeHtmlClient_(t.trackingNo) + '</strong></td>' +
+            '<td>' + escapeHtmlClient_(t.type) + '</td>' +
+            '<td>' + escapeHtmlClient_(t.destination) + '</td>' +
+            '<td>' + escapeHtmlClient_(t.dates || t.date) + '</td>' +
+            '<td>' + getLeaveStatusBadgeHtml_(st) + remarksHtml + '</td>' +
+            '<td>' + pdfLink + '</td>' +
+          '</tr>';
+        }).join("") + '</tbody></table>';
+  }
+
+  // ==================== FILED LEAVES & APPROVAL STATUS VIEW ====================
+  function extractDriveFileIdFromUrl_(url) {
+    var m = String(url || "").match(/\/d\/([a-zA-Z0-9_-]+)/);
+    if (m) return m[1];
+    var m2 = String(url || "").match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    return m2 ? m2[1] : "";
+  }
+
+  function resetFiledLeaveViewer_(emptyMessage) {
+    ACTIVE_FILED_LEAVE_INDEX = -1;
+    var metaEl = document.getElementById("leaveActiveMeta");
+    var titleEl = document.getElementById("leaveActiveTitle");
+    var dlBtn = document.getElementById("leaveDownloadBtn");
+    var tabBtn = document.getElementById("leaveOpenNewTab");
+    var bannerEl = document.getElementById("leaveStatusBanner");
+    var bodyEl = document.getElementById("leaveViewerBody");
+
+    if (metaEl) metaEl.textContent = "CIVIL SERVICE FORM NO. 6";
+    if (titleEl) titleEl.textContent = "Select a filed leave on the left to view status & PDF";
+    if (dlBtn) {
+      dlBtn.href = "#";
+      dlBtn.style.display = "none";
+    }
+    if (tabBtn) {
+      tabBtn.href = "#";
+      tabBtn.style.display = "none";
+    }
+    if (bannerEl) {
+      bannerEl.innerHTML = "";
+      bannerEl.style.display = "none";
+    }
+    if (bodyEl) {
+      bodyEl.innerHTML = '<div class="empty-state" style="padding:80px 20px;">' +
+        escapeHtmlClient_(emptyMessage || "Select a leave application from the left list to view its approval status, remarks, and CS Form No. 6 PDF.") +
+        '</div>';
+    }
+  }
+
+  function rebuildMergedFiledLeaves_() {
+    var recent = (window.DATA && Array.isArray(window.DATA.recentLeaves)) ? window.DATA.recentLeaves : [];
+    var folderFiles = Array.isArray(ALL_FILED_LEAVES) ? ALL_FILED_LEAVES : [];
+
+    var usedFileIds = {};
+    var merged = [];
+
+    recent.forEach(function(r) {
+      var rFileId = extractDriveFileIdFromUrl_(r.pdfUrl);
+      var matchedFile = null;
+
+      if (rFileId) {
+        matchedFile = folderFiles.find(function(f) { return f.id === rFileId; }) || null;
+      }
+      if (!matchedFile && r.trackingNo && r.trackingNo !== "—") {
+        var trkUpper = String(r.trackingNo).toUpperCase();
+        matchedFile = folderFiles.find(function(f) {
+          return String(f.fileName || f.title || "").toUpperCase().indexOf(trkUpper) !== -1;
+        }) || null;
+      }
+
+      if (matchedFile && matchedFile.id) {
+        usedFileIds[matchedFile.id] = true;
+      }
+
+      var st = String(r.status || "Pending");
+      var isApproved = /approv/i.test(st) && !/disapprov/i.test(st);
+
+      var effectiveFileId = isApproved ? ((matchedFile && matchedFile.id) || rFileId) : "";
+      var viewUrl = isApproved ? ((matchedFile && matchedFile.viewUrl) || r.pdfUrl || (effectiveFileId ? "https://drive.google.com/file/d/" + effectiveFileId + "/view" : "")) : "";
+      var previewUrl = isApproved ? ((matchedFile && matchedFile.previewUrl) || (effectiveFileId ? "https://drive.google.com/file/d/" + effectiveFileId + "/preview" : "")) : "";
+      var downloadUrl = isApproved ? ((matchedFile && matchedFile.downloadUrl) || (effectiveFileId ? "https://drive.google.com/uc?export=download&id=" + effectiveFileId : viewUrl)) : "";
+
+      var inclusiveDates = (r.startDate || "") + (r.endDate && r.endDate !== r.startDate ? " to " + r.endDate : "");
+      var displayTitle = (r.trackingNo && r.trackingNo !== "—" ? r.trackingNo + " — " : "") +
+        (r.leaveType || "Leave Application") +
+        (inclusiveDates ? " (" + inclusiveDates + ")" : "");
+
+      var rawNote = String(r.disapprovalReason || r.reason || r.remarks || "").trim();
+      if (rawNote.charAt(0) === "{") rawNote = "";
+
+      merged.push({
+        trackingNo: r.trackingNo || "—",
+        leaveType: r.leaveType || "Leave Application",
+        startDate: r.startDate || "",
+        endDate: r.endDate || r.startDate || "",
+        inclusiveDates: inclusiveDates,
+        days: r.days || 1,
+        timestamp: r.timestamp || "",
+        status: st,
+        reason: rawNote,
+        disapprovalReason: rawNote,
+        remarks: rawNote,
+        withPayDays: r.withPayDays != null ? r.withPayDays : null,
+        withoutPayDays: r.withoutPayDays != null ? r.withoutPayDays : null,
+        actionDate: r.actionDate || "",
+        title: displayTitle,
+        category: (matchedFile && matchedFile.category) || "CS Form 6",
+        sizeLabel: (matchedFile && matchedFile.sizeLabel) || "",
+        viewUrl: viewUrl,
+        previewUrl: previewUrl,
+        downloadUrl: downloadUrl
+      });
+    });
+
+    // Sheet rows (window.DATA.recentLeaves) are the single source of truth.
+    // Do NOT fabricate "Approved" entries from orphaned Drive PDFs that have been deleted from the sheet.
+    MERGED_FILED_LEAVES = merged;
+
+    var total = 0, pending = 0, approved = 0, disapproved = 0;
+    merged.forEach(function(item) {
+      total++;
+      var st = String(item.status || "");
+      if (/disapprov/i.test(st)) disapproved++;
+      else if (/approv/i.test(st)) approved++;
+      else if (/pending/i.test(st)) pending++;
+    });
+
+    var elTotal = document.getElementById("lvStatTotal");
+    var elPend = document.getElementById("lvStatPending");
+    var elApp = document.getElementById("lvStatApproved");
+    var elDis = document.getElementById("lvStatDisapproved");
+    if (elTotal) elTotal.textContent = String(total);
+    if (elPend) elPend.textContent = String(pending);
+    if (elApp) elApp.textContent = String(approved);
+    if (elDis) elDis.textContent = String(disapproved);
+
+    var navBadge = document.getElementById("filedLeavesPendingBadge");
+    if (navBadge) {
+      navBadge.textContent = String(pending);
+      navBadge.style.display = "inline-flex";
+      navBadge.style.background = pending > 0 ? "#ef4444" : "rgba(148,163,184,0.22)";
+      navBadge.style.color = pending > 0 ? "#ffffff" : "#cbd5e1";
+      navBadge.title = pending + " pending, " + approved + " approved, " + disapproved + " disapproved";
+    }
+
+    var countEl = document.getElementById("filedLeavesCountLabel");
+    if (countEl) {
+      countEl.textContent = merged.length + " leave filing(s) on record • " + pending + " Pending, " + approved + " Approved, " + disapproved + " Disapproved";
+    }
+
+    filterFiledLeavesList();
+  }
+
+  function openFiledLeavesView(btnEl) {
+    switchView("filed-leaves", btnEl || document.getElementById("nav-filed-leaves"));
+    rebuildMergedFiledLeaves_();
+    if (window.DATA && window.DATA.employee && FILED_LEAVES_LOADED_FOR !== window.DATA.employee.empId) {
+      fetchMyFiledLeaves(false);
+    }
+  }
+
+  function refreshFiledLeavesAndStatus() {
+    FILED_LEAVES_LOADED_FOR = "";
+    refreshPortal();
+  }
+
+  function selectFiledLeavesStatusFilter(statusFilter, btnEl) {
+    ACTIVE_FILED_LEAVE_STATUS = statusFilter || "All";
+    var tabsEl = document.getElementById("filedLeavesStatusTabs");
+    if (tabsEl) {
+      tabsEl.querySelectorAll(".tab-btn").forEach(function(b) {
+        b.classList.toggle("active", b === btnEl || b.textContent.trim() === ACTIVE_FILED_LEAVE_STATUS);
+      });
+    }
+    filterFiledLeavesList();
+  }
+
+  function fetchMyFiledLeaves(forceRefresh) {
+    if (!window.DATA || !window.DATA.employee) return;
+    var emp = window.DATA.employee;
+    var btn = document.getElementById("btnSyncFiledLeaves");
+    if (btn) btn.disabled = true;
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) btn.disabled = false;
+        FILED_LEAVES_LOADED_FOR = emp.empId;
+        var deletedMap = {};
+        if (res && Array.isArray(res.deletedTrackingNos)) {
+          res.deletedTrackingNos.forEach(function(dt) {
+            var k = String(dt || "").trim().toUpperCase();
+            if (k) deletedMap[k] = true;
+          });
+        }
+        var rawItems = (res && Array.isArray(res.items)) ? res.items : [];
+        ALL_FILED_LEAVES = rawItems.filter(function(f) {
+          var upper = String((f && (f.fileName || f.title)) || "").toUpperCase();
+          var keys = Object.keys(deletedMap);
+          for (var i = 0; i < keys.length; i++) {
+            if (upper.indexOf(keys[i]) !== -1) return false;
+          }
+          return true;
+        });
+
+        var folderBtn = document.getElementById("btnOpenLeavesDrive");
+        if (folderBtn && res && res.folderUrl) {
+          folderBtn.href = res.folderUrl;
+          folderBtn.style.display = "inline-flex";
+        }
+        rebuildMergedFiledLeaves_();
+        if (forceRefresh) showToast("Filed leaves and status refreshed.");
+      })
+      .withFailureHandler(function(err) {
+        if (btn) btn.disabled = false;
+        rebuildMergedFiledLeaves_();
+        showToast("Folder sync note: " + (err && err.message ? err.message : String(err)));
+      })
+      .getEmployeeFiledLeaves(emp.empId, emp.empName, emp.driveFolderUrl || "");
+  }
+
+  function getLeaveStatusBadgeHtml_(status) {
+    var st = String(status || "Pending");
+    var isDisapproved = /disapprov/i.test(st);
+    var isApproved = /approv/i.test(st) && !isDisapproved;
+    var isPending = /pending/i.test(st);
+
+    var style = isApproved
+      ? "background:rgba(74,222,128,0.16);color:#4ade80;border:1px solid rgba(74,222,128,0.45);"
+      : (isDisapproved
+          ? "background:rgba(248,113,113,0.16);color:#f87171;border:1px solid rgba(248,113,113,0.45);"
+          : (isPending
+              ? "background:rgba(250,204,21,0.16);color:#facc15;border:1px solid rgba(250,204,21,0.45);"
+              : "background:rgba(56,189,248,0.16);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);"));
+
+    var icon = isApproved ? "&#9989; " : (isDisapproved ? "&#10060; " : (isPending ? "&#9203; " : "&#128196; "));
+    return '<span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;padding:2px 8px;border-radius:999px;white-space:nowrap;' + style + '">' + icon + escapeHtmlClient_(st.toUpperCase()) + '</span>';
+  }
+
+  function filterFiledLeavesList() {
+    var qEl = document.getElementById("filedLeavesSearchInput");
+    var q = qEl ? qEl.value.trim().toLowerCase() : "";
+    var listEl = document.getElementById("filedLeavesList");
+    if (!listEl) return;
+
+    FILTERED_FILED_LEAVES = MERGED_FILED_LEAVES.filter(function(it) {
+      var st = String(it.status || "Pending");
+      var matchStatus = ACTIVE_FILED_LEAVE_STATUS === "All" || st.toLowerCase() === ACTIVE_FILED_LEAVE_STATUS.toLowerCase();
+      var hay = [it.trackingNo, it.title, it.leaveType, it.inclusiveDates, it.timestamp, st, it.reason, it.category].join(" ").toLowerCase();
+      return matchStatus && (!q || hay.indexOf(q) !== -1);
+    });
+
+    if (!FILTERED_FILED_LEAVES.length) {
+      listEl.innerHTML = '<div class="empty-state">No leave filings found matching your filter.</div>';
+      resetFiledLeaveViewer_("No leave filings match the selected filter (" + ACTIVE_FILED_LEAVE_STATUS + ").");
+      return;
+    }
+
+    if (ACTIVE_FILED_LEAVE_INDEX >= FILTERED_FILED_LEAVES.length) {
+      ACTIVE_FILED_LEAVE_INDEX = -1;
+    }
+
+    listEl.innerHTML = FILTERED_FILED_LEAVES.map(function(it, idx) {
+      var activeCls = idx === ACTIVE_FILED_LEAVE_INDEX ? " active" : "";
+      var st = String(it.status || "Pending");
+      var isDisapproved = /disapprov/i.test(st);
+      var isApproved = /approv/i.test(st) && !isDisapproved;
+      var cardReason = String(it.disapprovalReason || it.reason || it.remarks || "").trim();
+      var statusNote = isDisapproved
+        ? (cardReason ? '<div style="font-size:11px;color:#fca5a5;margin-top:4px;">Reason: ' + escapeHtmlClient_(cardReason) + '</div>' : '')
+        : (!isApproved
+            ? '<div style="font-size:10.5px;color:#fde047;margin-top:4px;">Awaiting Admin approval (PDF not yet generated)</div>'
+            : '');
+
+      return '<div class="memo-item' + activeCls + '" onclick="openFiledLeavePdf(' + idx + ')">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">' +
+          '<span style="font-size:10px;font-weight:800;color:var(--accent);">' + escapeHtmlClient_(it.trackingNo !== "—" ? it.trackingNo : it.category) + '</span>' +
+          getLeaveStatusBadgeHtml_(st) +
+        '</div>' +
+        '<div style="font-size:12.5px;font-weight:700;">' + escapeHtmlClient_(it.leaveType || it.title) + '</div>' +
+        '<div style="font-size:11px;color:var(--text-sub);margin-top:2px;">' +
+          escapeHtmlClient_(it.inclusiveDates || it.timestamp || "") +
+          (it.days ? ' (' + escapeHtmlClient_(it.days) + 'd)' : '') +
+        '</div>' +
+        statusNote +
+      '</div>';
+    }).join("");
+  }
+
+  function openFiledLeavePdf(idx) {
+    var it = FILTERED_FILED_LEAVES[idx];
+    if (!it) return;
+    ACTIVE_FILED_LEAVE_INDEX = idx;
+    filterFiledLeavesList();
+
+    var metaEl = document.getElementById("leaveActiveMeta");
+    var titleEl = document.getElementById("leaveActiveTitle");
+    var dlBtn = document.getElementById("leaveDownloadBtn");
+    var tabBtn = document.getElementById("leaveOpenNewTab");
+    var bannerEl = document.getElementById("leaveStatusBanner");
+    var bodyEl = document.getElementById("leaveViewerBody");
+
+    var st = String(it.status || "Pending");
+    var isDisapproved = /disapprov/i.test(st);
+    var isApproved = /approv/i.test(st) && !isDisapproved;
+    var hasPdf = Boolean(isApproved && (it.previewUrl || it.viewUrl));
+
+    var rawReason = String(it.disapprovalReason || it.reason || it.remarks || "").trim();
+    if (rawReason.charAt(0) === "{") rawReason = "";
+
+    if (metaEl) {
+      metaEl.textContent = (it.trackingNo !== "—" ? it.trackingNo + " • " : "") + (it.category || "CIVIL SERVICE FORM NO. 6");
+    }
+    if (titleEl) {
+      titleEl.textContent = (it.leaveType || it.title) + (it.inclusiveDates ? " (" + it.inclusiveDates + ")" : "");
+    }
+    if (dlBtn) {
+      if (hasPdf && (it.downloadUrl || it.viewUrl)) {
+        dlBtn.href = it.downloadUrl || it.viewUrl;
+        dlBtn.style.display = "inline-flex";
+      } else {
+        dlBtn.style.display = "none";
+      }
+    }
+    if (tabBtn) {
+      if (hasPdf && (it.viewUrl || it.previewUrl)) {
+        tabBtn.href = it.viewUrl || it.previewUrl;
+        tabBtn.style.display = "inline-flex";
+      } else {
+        tabBtn.style.display = "none";
+      }
+    }
+
+    if (bannerEl) {
+      var payText = "";
+      if (it.withPayDays != null || it.withoutPayDays != null) {
+        payText = ' &bull; With Pay: <strong>' + Number(it.withPayDays || 0).toFixed(2) + 'd</strong> | Without Pay: <strong>' + Number(it.withoutPayDays || 0).toFixed(2) + 'd</strong>';
+      }
+      var reasonHtml = "";
+      if (isDisapproved) {
+        reasonHtml = '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.42);color:#fca5a5;font-size:12px;">' +
+          '<strong>Reason for Disapproval:</strong> ' + escapeHtmlClient_(rawReason || "Disapproved by Approving Authority") +
+        '</div>';
+      } else if (rawReason) {
+        reasonHtml = '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);color:#bae6fd;font-size:12px;">' +
+          '<strong>HRMO / Principal Remarks:</strong> ' + escapeHtmlClient_(rawReason) +
+        '</div>';
+      }
+
+      bannerEl.style.display = "block";
+      bannerEl.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<div style="font-size:12px;color:var(--text-sub);">' +
+            'Filed: <strong style="color:var(--text-main);">' + escapeHtmlClient_(it.timestamp || "—") + '</strong>' +
+            (it.days ? ' &bull; Duration: <strong style="color:var(--text-main);">' + escapeHtmlClient_(it.days) + ' working day/s</strong>' : '') +
+            (it.actionDate ? ' &bull; Acted: <strong style="color:var(--text-main);">' + escapeHtmlClient_(it.actionDate) + '</strong>' : '') +
+            payText +
+          '</div>' +
+          '<div>' + getLeaveStatusBadgeHtml_(st) + '</div>' +
+        '</div>' +
+        reasonHtml;
+    }
+
+    if (bodyEl) {
+      if (hasPdf) {
+        bodyEl.innerHTML = '<iframe src="' + escapeHtmlClient_(it.previewUrl || it.viewUrl) + '" style="width:100%;height:590px;border:none;background:#fff;" sandbox="allow-scripts allow-same-origin"></iframe>';
+      } else if (isDisapproved) {
+        bodyEl.innerHTML = '<div class="empty-state" style="padding:70px 20px;color:#fca5a5;">&#10060; <strong>Application Disapproved</strong><br/><span style="font-size:12px;">No CS Form No. 6 PDF was generated for this request.</span></div>';
+      } else {
+        bodyEl.innerHTML = '<div class="empty-state" style="padding:70px 20px;">&#9203; <strong>Pending Admin Approval</strong><br/><span style="font-size:12px;color:var(--text-sub);">Your official CS Form No. 6 PDF will be generated, saved here, and emailed to you once approved by the Admin.</span></div>';
+      }
+    }
+  }
+
+  function stepFiledLeave(delta) {
+    if (!FILTERED_FILED_LEAVES.length) return;
+    var next = ACTIVE_FILED_LEAVE_INDEX + delta;
+    if (next < 0) next = FILTERED_FILED_LEAVES.length - 1;
+    if (next >= FILTERED_FILED_LEAVES.length) next = 0;
+    openFiledLeavePdf(next);
+  }
+
+  function toggleFiledLeaveFullScreen() {
+    var pane = document.getElementById("filedLeavesViewerPane");
+    if (pane) pane.classList.toggle("fullscreen-viewer");
+  }
+
+  // ==================== IPCRF / IPCR / IDP VIEW ====================
+  function openIpcrfView(btnEl) {
+    switchView("ipcrf", btnEl || document.getElementById("nav-ipcrf"));
+    if (window.DATA && window.DATA.employee && IPCRF_LOADED_FOR !== window.DATA.employee.empId) {
+      fetchMyIpcrfPdfs(false);
+    }
+  }
+
+  function fetchMyIpcrfPdfs(forceRefresh) {
+    if (!window.DATA || !window.DATA.employee) return;
+    var emp = window.DATA.employee;
+    var listEl = document.getElementById("ipcrfList");
+    var btn = document.getElementById("btnSyncIpcrf");
+    if (listEl) listEl.innerHTML = '<div class="empty-state">Scanning IPCRF / IPCR / IDP records from Google Drive...</div>';
+    if (btn) btn.disabled = true;
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) btn.disabled = false;
+        IPCRF_LOADED_FOR = emp.empId;
+        ALL_IPCRF_ITEMS = (res && res.items) ? res.items : [];
+
+        var yrSel = document.getElementById("ipcrfYearSelect");
+        if (yrSel) {
+          var years = (res && res.availableYears) ? res.availableYears : [];
+          yrSel.innerHTML = '<option value="All">All School Years</option>' +
+            years.map(function(y) {
+              return '<option value="' + escapeHtmlClient_(y) + '">' + escapeHtmlClient_(y) + '</option>';
+            }).join("");
+          yrSel.value = ACTIVE_IPCRF_YEAR;
+        }
+
+        var catTabs = document.getElementById("ipcrfCategoryTabs");
+        if (catTabs) {
+          var cats = ["All", "Scanned IPCRF", "Scanned IPCR", "Scanned IDP"];
+          catTabs.innerHTML = cats.map(function(c) {
+            var activeCls = c === ACTIVE_IPCRF_CATEGORY ? " active" : "";
+            return '<button type="button" class="tab-btn' + activeCls + '" onclick="selectIpcrfCategory(\'' + escapeHtmlClient_(c) + '\')">' + escapeHtmlClient_(c === "All" ? "All Types" : c.replace("Scanned ", "")) + '</button>';
+          }).join("");
+        }
+
+        filterIpcrfList();
+        if (forceRefresh && res && res.message) showToast(res.message);
+      })
+      .withFailureHandler(function(err) {
+        if (btn) btn.disabled = false;
+        if (listEl) listEl.innerHTML = '<div class="empty-state">Error: ' + escapeHtmlClient_(err && err.message ? err.message : String(err)) + '</div>';
+      })
+      .getEmployeeIpcrfPdfs(emp.empId, emp.empName, emp.driveFolderUrl || "", !!forceRefresh);
+  }
+
+  function selectIpcrfCategory(cat) {
+    ACTIVE_IPCRF_CATEGORY = cat || "All";
+    var catTabs = document.getElementById("ipcrfCategoryTabs");
+    if (catTabs) {
+      catTabs.querySelectorAll(".tab-btn").forEach(function(b) {
+        var label = ACTIVE_IPCRF_CATEGORY === "All" ? "All Types" : ACTIVE_IPCRF_CATEGORY.replace("Scanned ", "");
+        b.classList.toggle("active", b.textContent === label);
+      });
+    }
+    filterIpcrfList();
+  }
+
+  function selectIpcrfYear(yr) {
+    ACTIVE_IPCRF_YEAR = yr || "All";
+    filterIpcrfList();
+  }
+
+  function clearIpcrfFilters() {
+    ACTIVE_IPCRF_CATEGORY = "All";
+    ACTIVE_IPCRF_YEAR = "All";
+    var yrSel = document.getElementById("ipcrfYearSelect");
+    var qEl = document.getElementById("ipcrfSearchInput");
+    if (yrSel) yrSel.value = "All";
+    if (qEl) qEl.value = "";
+    selectIpcrfCategory("All");
+  }
+
+  function filterIpcrfList() {
+    var qEl = document.getElementById("ipcrfSearchInput");
+    var clearBtn = document.getElementById("btnClearIpcrfSearch");
+    var q = qEl ? qEl.value.trim().toLowerCase() : "";
+    if (clearBtn) {
+      clearBtn.style.display = (q || ACTIVE_IPCRF_YEAR !== "All" || ACTIVE_IPCRF_CATEGORY !== "All") ? "inline-block" : "none";
+    }
+
+    FILTERED_IPCRF_ITEMS = ALL_IPCRF_ITEMS.filter(function(it) {
+      var matchCat = ACTIVE_IPCRF_CATEGORY === "All" || it.docType === ACTIVE_IPCRF_CATEGORY;
+      var matchYr = ACTIVE_IPCRF_YEAR === "All" || it.schoolYear === ACTIVE_IPCRF_YEAR;
+      var hay = ((it.title || "") + " " + (it.fileName || "") + " " + (it.schoolYear || "") + " " + (it.docType || "")).toLowerCase();
+      return matchCat && matchYr && (!q || hay.indexOf(q) !== -1);
+    });
+
+    var listEl = document.getElementById("ipcrfList");
+    if (!listEl) return;
+    if (!FILTERED_IPCRF_ITEMS.length) {
+      listEl.innerHTML = '<div class="empty-state">No IPCRF, IPCR, or IDP records match the selected filters.</div>';
+      return;
+    }
+
+    listEl.innerHTML = FILTERED_IPCRF_ITEMS.map(function(it, idx) {
+      var activeCls = idx === ACTIVE_IPCRF_INDEX ? " active" : "";
+      return '<div class="memo-item' + activeCls + '" onclick="openIpcrfPdf(' + idx + ')">' +
+        '<div style="font-size:10px;font-weight:800;color:var(--accent);">' + escapeHtmlClient_(it.category || it.schoolYear) + ' • ' + escapeHtmlClient_(it.sizeLabel || "") + '</div>' +
+        '<div style="font-size:12.5px;font-weight:700;margin-top:2px;">' + escapeHtmlClient_(it.title || it.fileName) + '</div>' +
+      '</div>';
+    }).join("");
+  }
+
+  function openIpcrfPdf(idx) {
+    var it = FILTERED_IPCRF_ITEMS[idx];
+    if (!it) return;
+    ACTIVE_IPCRF_INDEX = idx;
+    filterIpcrfList();
+
+    var metaEl = document.getElementById("ipcrfActiveMeta");
+    var titleEl = document.getElementById("ipcrfActiveTitle");
+    var dlBtn = document.getElementById("ipcrfDownloadBtn");
+    var tabBtn = document.getElementById("ipcrfOpenNewTab");
+    var bodyEl = document.getElementById("ipcrfViewerBody");
+
+    if (metaEl) metaEl.textContent = (it.category || "RPMS RECORD") + " • Updated " + (it.createdLabel || "");
+    if (titleEl) titleEl.textContent = it.title || it.fileName;
+    if (dlBtn) {
+      dlBtn.href = it.downloadUrl || it.viewUrl;
+      dlBtn.style.display = "inline-flex";
+    }
+    if (tabBtn) {
+      tabBtn.href = it.viewUrl || it.previewUrl;
+      tabBtn.style.display = "inline-flex";
+    }
+    if (bodyEl) {
+      bodyEl.innerHTML = '<iframe src="' + escapeHtmlClient_(it.previewUrl || it.viewUrl) + '" style="width:100%;height:620px;border:none;background:#fff;" sandbox="allow-scripts allow-same-origin"></iframe>';
+    }
+  }
+
+  function stepIpcrf(delta) {
+    if (!FILTERED_IPCRF_ITEMS.length) return;
+    var next = ACTIVE_IPCRF_INDEX + delta;
+    if (next < 0) next = FILTERED_IPCRF_ITEMS.length - 1;
+    if (next >= FILTERED_IPCRF_ITEMS.length) next = 0;
+    openIpcrfPdf(next);
+  }
+
+  function toggleIpcrfFullScreen() {
+    var pane = document.getElementById("ipcrfViewerPane");
+    if (pane) pane.classList.toggle("fullscreen-viewer");
+  }
+
+  // ==================== MONTHLY DTR (CS FORM 48) VIEW ====================
+  function openDtrView(btnEl) {
+    switchView("dtr", btnEl || document.getElementById("nav-dtr"));
+    var now = new Date();
+    var monthNames = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"
+    ];
+    var mSel = document.getElementById("dtr-month");
+    var ySel = document.getElementById("dtr-year");
+    if (mSel && !mSel.dataset.initialized) {
+      mSel.dataset.initialized = "1";
+      mSel.value = monthNames[now.getMonth()];
+    }
+    if (ySel && !ySel.dataset.initialized) {
+      ySel.dataset.initialized = "1";
+      var curYear = String(now.getFullYear());
+      var hasOption = Array.prototype.some.call(ySel.options, function(o) { return o.value === curYear; });
+      if (!hasOption) {
+        var opt = document.createElement("option");
+        opt.value = curYear;
+        opt.textContent = curYear;
+        ySel.appendChild(opt);
+      }
+      ySel.value = curYear;
+    }
+  }
+
+  function fetchMyDTR() {
+    if (!window.DATA || !window.DATA.employee) {
+      showToast("Please sign in to load your DTR.");
+      return;
+    }
+    var emp = window.DATA.employee;
+    var monthVal = document.getElementById("dtr-month").value;
+    var yearVal = document.getElementById("dtr-year").value;
+    var btn = document.getElementById("btn-load-dtr");
+    var statusEl = document.getElementById("dtr-status");
+    var actionsEl = document.getElementById("dtr-actions");
+    var emptyBox = document.getElementById("dtr-empty-box");
+    var previewBox = document.getElementById("dtr-preview-container");
+    var iframe = document.getElementById("dtr-iframe");
+    var dlBtn = document.getElementById("btn-download-dtr");
+    var viewBtn = document.getElementById("btn-view-dtr");
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Generating CS Form 48 PDF...";
+    }
+    if (statusEl) {
+      statusEl.textContent = "Generating Daily Time Record for " + monthVal + " " + yearVal + "...";
+    }
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = "&#128196; Load / Generate Monthly DTR";
+        }
+        if (!res || !res.ok) {
+          if (statusEl) statusEl.textContent = (res && res.message) || "No DTR records found for " + monthVal + " " + yearVal + ".";
+          showToast((res && res.message) || "DTR not available for the selected period.");
+          return;
+        }
+        var previewUrl = res.previewUrl || res.viewUrl || "";
+        var downloadUrl = res.downloadUrl || res.viewUrl || "";
+
+        if (statusEl) {
+          statusEl.textContent = "Loaded CS Form No. 48 DTR for " + monthVal + " " + yearVal + ".";
+        }
+        if (emptyBox) emptyBox.style.display = "none";
+        if (previewBox) previewBox.style.display = "block";
+        if (actionsEl) actionsEl.style.display = "flex";
+        if (iframe && previewUrl) {
+          iframe.src = previewUrl;
+        }
+        if (dlBtn && downloadUrl) {
+          dlBtn.href = downloadUrl;
+        }
+        if (viewBtn && previewUrl) {
+          viewBtn.onclick = function() {
+            if (iframe) iframe.src = previewUrl;
+          };
+        }
+        showToast("Monthly DTR (" + monthVal + " " + yearVal + ") ready.");
+      })
+      .withFailureHandler(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = "&#128196; Load / Generate Monthly DTR";
+        }
+        var errMsg = err && err.message ? err.message : String(err);
+        if (statusEl) statusEl.textContent = "Error: " + errMsg;
+        showToast("DTR Error: " + errMsg);
+      })
+      .getEmployeeMonthlyDtr({
+        empId: emp.empId,
+        empName: emp.empName,
+        month: monthVal,
+        year: yearVal
+      });
+  }
+
+  // ==================== HR DOCUMENT REQUESTS ====================
+  var HR_DOC_FILES = [];
+  var HR_DOC_APPT_STATUS_CACHE = {};
+
+  function onHrDocTypeChange() {
+    var docEl = document.getElementById("reqDocType");
+    var firstDayWrap = document.getElementById("hrDocFirstDayWrap");
+    var firstDayInput = document.getElementById("reqFirstDay");
+    var otherWrap = document.getElementById("hrDocOtherWrap");
+    var otherInput = document.getElementById("reqDocOther");
+    var uploadWrap = document.getElementById("hrDocUploadWrap");
+    var uploadLbl = document.getElementById("hrDocUploadLabel");
+    var hintEl = document.getElementById("hrDoc201Hint");
+    var val = docEl ? String(docEl.value || "") : "";
+
+    var isFirstDay = /first\s+day\s+of\s+service/i.test(val);
+    var isOthers = /^others?$/i.test(val);
+    var isAppt = /authenticated\s+appointment/i.test(val);
+    var isPayslip = /authenticated\s+payslip/i.test(val);
+
+    if (firstDayWrap) firstDayWrap.style.display = isFirstDay ? "block" : "none";
+    if (!isFirstDay && firstDayInput) firstDayInput.value = "";
+
+    if (otherWrap) otherWrap.style.display = isOthers ? "block" : "none";
+    if (otherInput) {
+      otherInput.required = isOthers;
+      if (!isOthers) otherInput.value = "";
+    }
+
+    if (uploadWrap) uploadWrap.style.display = (isAppt || isPayslip) ? "block" : "none";
+    if (!isAppt && !isPayslip) {
+      HR_DOC_FILES = [];
+      renderLvFileList_("hrDocFileList", HR_DOC_FILES, "removeHrDocFile");
+      if (hintEl) hintEl.style.display = "none";
+      return;
+    }
+
+    if (uploadLbl) {
+      uploadLbl.textContent = isAppt
+        ? "Upload Appointment Copy (especially if not yet uploaded in your 201 Folder)"
+        : "Upload Payslip Copy to Authenticate";
+    }
+
+    if (isPayslip && hintEl) {
+      hintEl.style.display = "block";
+      hintEl.style.background = "rgba(56,189,248,0.08)";
+      hintEl.style.border = "1px solid rgba(56,189,248,0.35)";
+      hintEl.style.color = "#bae6fd";
+      hintEl.textContent = "Attach a clear scan or PDF of the payslip you need authenticated. It will be routed directly to HRMO with your request.";
+    } else if (isAppt && hintEl) {
+      var emp = window.DATA && window.DATA.employee;
+      var empId = emp ? String(emp.empId || "") : "";
+      if (!empId) {
+        hintEl.style.display = "none";
+      } else if (HR_DOC_APPT_STATUS_CACHE[empId]) {
+        renderHrAppt201Hint_(HR_DOC_APPT_STATUS_CACHE[empId]);
+      } else {
+        hintEl.style.display = "block";
+        hintEl.style.background = "rgba(148,163,184,0.1)";
+        hintEl.style.border = "1px solid rgba(148,163,184,0.28)";
+        hintEl.style.color = "var(--text-sub)";
+        hintEl.textContent = "Checking your 201 Folder for an existing Appointment copy...";
+        google.script.run
+          .withSuccessHandler(function(res) {
+            HR_DOC_APPT_STATUS_CACHE[empId] = res || { found: false };
+            var cur = document.getElementById("reqDocType");
+            if (cur && /authenticated\s+appointment/i.test(cur.value || "")) {
+              renderHrAppt201Hint_(HR_DOC_APPT_STATUS_CACHE[empId]);
+            }
+          })
+          .withFailureHandler(function() {
+            var cur = document.getElementById("reqDocType");
+            if (cur && /authenticated\s+appointment/i.test(cur.value || "")) {
+              renderHrAppt201Hint_({ found: false, failed: true });
+            }
+          })
+          .checkEmployeeAppointmentIn201(empId);
+      }
+    }
+  }
+
+  function renderHrAppt201Hint_(res) {
+    var hintEl = document.getElementById("hrDoc201Hint");
+    if (!hintEl) return;
+    hintEl.style.display = "block";
+    if (res && res.found) {
+      hintEl.style.background = "rgba(74,222,128,0.1)";
+      hintEl.style.border = "1px solid rgba(74,222,128,0.38)";
+      hintEl.style.color = "#86efac";
+      var linkHtml = res.fileUrl
+        ? ' <button type="button" data-pdf-url="' + escapeHtmlClient_(res.fileUrl) + '" data-pdf-title="' + escapeHtmlClient_(res.fileName || "201 Appointment") + '" onclick="openPdfLightboxFromEl_(this)" style="background:none;border:none;color:#fde047;font-weight:700;text-decoration:underline;cursor:pointer;padding:0;font-size:11.5px;">Preview</button>'
+        : "";
+      hintEl.innerHTML = '<strong>Found in your 201 Folder:</strong> ' + escapeHtmlClient_(res.fileName || "Appointment file") + linkHtml + ' &mdash; uploading a newer copy below is optional.';
+    } else if (res && res.failed) {
+      hintEl.style.background = "rgba(250,204,21,0.09)";
+      hintEl.style.border = "1px solid rgba(250,204,21,0.38)";
+      hintEl.style.color = "#fde047";
+      hintEl.textContent = "Could not verify your 201 Folder right now. Please upload your Appointment copy below if it has not been uploaded yet.";
+    } else {
+      hintEl.style.background = "rgba(250,204,21,0.09)";
+      hintEl.style.border = "1px solid rgba(250,204,21,0.42)";
+      hintEl.style.color = "#fde047";
+      hintEl.innerHTML = '<strong>Not yet detected in your 201 Folder.</strong> Please upload your Appointment copy below so HRMO can authenticate it and archive it directly into your 201 Folder.';
+    }
+  }
+
+  function handleHrDocDragOver(e) {
+    e.preventDefault();
+    var dz = document.getElementById("hrDocDropzone");
+    if (dz) {
+      dz.style.borderColor = "#facc15";
+      dz.style.background = "rgba(250,204,21,0.14)";
+    }
+  }
+
+  function handleHrDocDragLeave(e) {
+    e.preventDefault();
+    var dz = document.getElementById("hrDocDropzone");
+    if (dz) {
+      dz.style.borderColor = "rgba(250,204,21,0.5)";
+      dz.style.background = "rgba(250,204,21,0.05)";
+    }
+  }
+
+  function handleHrDocDrop(e) {
+    e.preventDefault();
+    handleHrDocDragLeave(e);
+    if (e.dataTransfer && e.dataTransfer.files) {
+      handleHrDocFileSelect(e.dataTransfer.files);
+    }
+  }
+
+  function handleHrDocFileSelect(fileList) {
+    if (!fileList || !fileList.length) return;
+    Array.prototype.forEach.call(fileList, function(f) {
+      if (f.size > 8 * 1024 * 1024) {
+        showToast("Skipped '" + f.name + "' (exceeds 8 MB limit).");
+        return;
+      }
+      if (!HR_DOC_FILES.some(function(x) { return x.name === f.name && x.size === f.size; })) {
+        HR_DOC_FILES.push(f);
+      }
+    });
+    renderLvFileList_("hrDocFileList", HR_DOC_FILES, "removeHrDocFile");
+  }
+
+  function removeHrDocFile(idx) {
+    HR_DOC_FILES.splice(idx, 1);
+    renderLvFileList_("hrDocFileList", HR_DOC_FILES, "removeHrDocFile");
+  }
+
+  function readFilesAsBase64List_(files) {
+    var list = Array.prototype.slice.call(files || []);
+    if (!list.length) return Promise.resolve([]);
+    return Promise.all(list.map(function(file) {
+      return new Promise(function(resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function(ev) {
+          var dataUrl = String((ev && ev.target && ev.target.result) || "");
+          var commaIdx = dataUrl.indexOf(",");
+          resolve({
+            fileName: file.name,
+            mimeType: file.type || "application/pdf",
+            base64Data: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
+          });
+        };
+        reader.onerror = function() { reject(new Error("Could not read file: " + file.name)); };
+        reader.readAsDataURL(file);
+      });
+    }));
+  }
+
+  function submitHrDocRequest(e) {
+    e.preventDefault();
+    if (!window.DATA || !window.DATA.employee) return;
+
+    var docEl = document.getElementById("reqDocType") || document.getElementById("hrDocType");
+    var firstDayEl = document.getElementById("reqFirstDay");
+    var otherEl = document.getElementById("reqDocOther");
+    var purEl = document.getElementById("reqPurpose") || document.getElementById("hrDocPurpose");
+    var docVal = docEl ? String(docEl.value || "").trim() : "";
+    var firstDayVal = firstDayEl ? String(firstDayEl.value || "").trim() : "";
+    var otherVal = otherEl ? String(otherEl.value || "").trim() : "";
+    var purVal = purEl ? String(purEl.value || "").trim() : "";
+
+    if (/^others?$/i.test(docVal) && !otherVal) {
+      showToast("Please specify the HR document you are requesting.");
+      if (otherEl) otherEl.focus();
+      return;
+    }
+    if (!purVal) {
+      showToast("Please enter the specific purpose of your request.");
+      if (purEl) purEl.focus();
+      return;
+    }
+
+    var btn = document.getElementById("btnSubmitReq") || document.getElementById("btnSubmitHrReq");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = HR_DOC_FILES.length ? "Uploading & Submitting..." : "Processing Request...";
+    }
+
+    var empId = window.DATA.employee.empId;
+    var needsUpload = /authenticated\s+(appointment|payslip)/i.test(docVal);
+
+    (needsUpload ? readFilesAsBase64List_(HR_DOC_FILES) : Promise.resolve([]))
+      .then(function(attachments) {
+        google.script.run
+          .withSuccessHandler(function(res) {
+            if (btn) {
+              btn.disabled = false;
+              btn.textContent = "Submit Document Request";
+            }
+            var formEl = document.getElementById("hrDocForm");
+            if (formEl) formEl.reset();
+            HR_DOC_FILES = [];
+            var fi = document.getElementById("hrDocFileInput");
+            if (fi) fi.value = "";
+            renderLvFileList_("hrDocFileList", HR_DOC_FILES, "removeHrDocFile");
+            if (res && res.uploadedUrls && res.uploadedUrls.length && /appointment/i.test(docVal)) {
+              delete HR_DOC_APPT_STATUS_CACHE[empId];
+            }
+            onHrDocTypeChange();
+            showToast((res && res.message) || ("HR Document Request submitted (" + (res && res.trackingNo ? res.trackingNo : "") + ")."));
+            if (res && res.pdfUrl) {
+              openPdfLightbox(res.pdfUrl, (res.trackingNo ? res.trackingNo + " \u2014 " : "") + "HR Document Request");
+            }
+            refreshPortal();
+          })
+          .withFailureHandler(function(err) {
+            if (btn) {
+              btn.disabled = false;
+              btn.textContent = "Submit Document Request";
+            }
+            showToast("Error: " + (err && err.message ? err.message : String(err)));
+          })
+          .submitHrDocRequestFromPortal({
+            empId: empId,
+            docType: docVal,
+            firstDayOfService: firstDayVal,
+            otherDocType: otherVal,
+            purpose: purVal,
+            attachments: attachments
+          });
+      })
+      .catch(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Submit Document Request";
+        }
+        showToast("Error: " + (err && err.message ? err.message : String(err)));
+      });
+  }
+
+  function renderHrRequests(list) {
+    var hrItems = Array.isArray(list) ? list : [];
+    var hrPend = 0, hrProc = 0, hrReady = 0, hrDone = 0;
+    hrItems.forEach(function(r) {
+      var st = String(r.status || "Pending");
+      if (/ready/i.test(st)) hrReady++;
+      else if (/processing/i.test(st)) hrProc++;
+      else if (/pending/i.test(st)) hrPend++;
+      else if (/released|disapprov/i.test(st)) hrDone++;
+    });
+    var hrOpen = hrPend + hrProc + hrReady;
+    var hrNavBadge = document.getElementById("hrDocActiveBadge");
+    if (hrNavBadge) {
+      hrNavBadge.textContent = String(hrOpen);
+      hrNavBadge.style.display = "inline-flex";
+      if (hrReady > 0) {
+        hrNavBadge.style.background = "#16a34a";
+        hrNavBadge.style.color = "#ffffff";
+      } else if (hrPend + hrProc > 0) {
+        hrNavBadge.style.background = "#f59e0b";
+        hrNavBadge.style.color = "#0f172a";
+      } else {
+        hrNavBadge.style.background = "rgba(148,163,184,0.22)";
+        hrNavBadge.style.color = "#cbd5e1";
+      }
+      hrNavBadge.title = hrPend + " pending, " + hrProc + " processing, " + hrReady + " ready for release, " + hrDone + " completed";
+    }
+
+    var box = document.getElementById("hrRequestsList");
+    if (!box) return;
+    box.innerHTML = (!hrItems.length)
+      ? '<div class="empty-state">No HR document requests submitted yet.</div>'
+      : '<table class="data-table"><thead><tr><th>Tracking</th><th>Document</th><th>Purpose</th><th>Status</th><th>Files / PDF</th></tr></thead><tbody>' +
+        hrItems.map(function(r) {
+          var actions = [];
+          var remTxt = String(r.remarks || "").trim();
+          var isUrl = remTxt && /^https?:\/\//i.test(remTxt);
+          if (isUrl) {
+            var hrPdfTitle = [r.trackingNo, r.docType].filter(Boolean).join(" \u2014 ") || "HR Document PDF";
+            actions.push('<button type="button" class="btn-icon-sm" data-pdf-url="' + escapeHtmlClient_(remTxt) + '" data-pdf-title="' + escapeHtmlClient_(hrPdfTitle) + '" onclick="openPdfLightboxFromEl_(this)" style="padding:5px 10px;font-size:11px;white-space:nowrap;cursor:pointer;">View PDF</button>');
+          }
+          var docUrls = String(r.supportingDocs || "").split(/\r?\n/).map(function(u) { return u.trim(); }).filter(function(u) { return /^https?:\/\//i.test(u); });
+          docUrls.forEach(function(u, idx) {
+            var label = docUrls.length > 1 ? ("Upload " + (idx + 1)) : "View Upload";
+            var upTitle = [r.trackingNo, label].filter(Boolean).join(" \u2014 ");
+            actions.push('<button type="button" class="btn-icon-sm" data-pdf-url="' + escapeHtmlClient_(u) + '" data-pdf-title="' + escapeHtmlClient_(upTitle) + '" onclick="openPdfLightboxFromEl_(this)" style="padding:5px 9px;font-size:11px;white-space:nowrap;cursor:pointer;">' + label + '</button>');
+          });
+          var stVal = String(r.status || "Pending");
+          var stBg = "rgba(250,204,21,0.14)", stBr = "rgba(250,204,21,0.4)", stFg = "#fde047";
+          if (/processing/i.test(stVal)) { stBg = "rgba(56,189,248,0.14)"; stBr = "rgba(56,189,248,0.4)"; stFg = "#7dd3fc"; }
+          else if (/ready/i.test(stVal)) { stBg = "rgba(74,222,128,0.16)"; stBr = "rgba(74,222,128,0.45)"; stFg = "#86efac"; }
+          else if (/released/i.test(stVal)) { stBg = "rgba(34,197,94,0.14)"; stBr = "rgba(34,197,94,0.4)"; stFg = "#86efac"; }
+          else if (/disapprov/i.test(stVal)) { stBg = "rgba(248,113,113,0.14)"; stBr = "rgba(248,113,113,0.4)"; stFg = "#fca5a5"; }
+          var stBadge = '<span style="display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:' + stBg + ';border:1px solid ' + stBr + ';color:' + stFg + ';white-space:nowrap;">' + escapeHtmlClient_(stVal) + '</span>';
+          var noteHtml = (!isUrl && remTxt)
+            ? '<div style="margin-top:4px;font-size:11px;color:#94a3b8;line-height:1.35;">' + escapeHtmlClient_(remTxt) + '</div>'
+            : '';
+          var pdfCell = actions.length
+            ? '<div style="display:flex;flex-wrap:wrap;gap:4px;">' + actions.join("") + '</div>' + noteHtml
+            : (noteHtml || '—');
+          return '<tr><td><strong>' + escapeHtmlClient_(r.trackingNo) + '</strong></td><td>' + escapeHtmlClient_(r.docType) + '</td><td>' + escapeHtmlClient_(r.purpose) + '</td><td>' + stBadge + '</td><td>' + pdfCell + '</td></tr>';
+        }).join("") + '</tbody></table>';
+  }
+
+  // ==================== ADMIN PENDING APPROVALS ====================
+  function renderApprovalsQueue(list) {
+    var el = document.getElementById("approvalsQueueList");
+    if (!el) return;
+    var deduped = dedupeClientRows_(list, function(r) {
+      return [r.module, r.trackingNo].join("|").toLowerCase();
+    });
+    el.innerHTML = deduped.length === 0
+      ? '<div class="empty-state">No pending items in the approval queue.</div>'
+      : '<table class="data-table"><thead><tr><th>Date</th><th>Module</th><th>Employee</th><th>Details</th><th>Action</th></tr></thead><tbody>' +
+        deduped.map(function(r) {
+          var modAttr = escapeHtmlClient_(r.module);
+          var trkAttr = escapeHtmlClient_(r.trackingNo);
+          return '<tr><td>' + escapeHtmlClient_(r.date) + '</td><td>' + modAttr + '</td><td><strong>' + escapeHtmlClient_(r.empName) + '</strong></td><td>' + escapeHtmlClient_(r.details) + '</td>' +
+            '<td style="display:flex;gap:6px;">' +
+              '<button type="button" class="btn-gold" data-module="' + modAttr + '" data-trk="' + trkAttr + '" data-status="Approved" onclick="decideApprovalFromEl_(this)">Approve</button>' +
+              '<button type="button" class="btn-icon-sm" data-module="' + modAttr + '" data-trk="' + trkAttr + '" data-status="Disapproved" onclick="decideApprovalFromEl_(this)">Decline</button>' +
+            '</td></tr>';
+        }).join("") + '</tbody></table>';
+  }
+
+  function decideApprovalFromEl_(el) {
+    if (!el || !el.getAttribute) return;
+    decideApproval(
+      el.getAttribute("data-module") || "",
+      el.getAttribute("data-trk") || "",
+      el.getAttribute("data-status") || "Approved"
+    );
+  }
+
+  function openClientDisapproveModal_(trackingNo, onConfirm) {
+    var existing = document.getElementById("clientDisapproveModal");
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+
+    var isLight = document.body && document.body.classList && document.body.classList.contains("light-theme");
+    var bg = isLight ? "#f8fafc" : "#0e1726";
+    var text = isLight ? "#1e293b" : "#f1f5f9";
+    var muted = isLight ? "#475569" : "#94a3b8";
+    var border = isLight ? "#cbd5e1" : "#334155";
+    var inpBg = isLight ? "#ffffff" : "#152238";
+
+    var overlay = document.createElement("div");
+    overlay.id = "clientDisapproveModal";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.68);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;";
+
+    overlay.innerHTML =
+      '<div style="width:100%;max-width:440px;background:' + bg + ';color:' + text + ';border:1px solid ' + border + ';border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,0.45);overflow:hidden;">' +
+        '<div style="padding:18px 20px 14px;border-bottom:1px solid ' + border + ';display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">' +
+          '<div>' +
+            '<div style="font-size:15.5px;font-weight:800;">Disapprove Request</div>' +
+            '<div style="font-size:12px;color:' + muted + ';margin-top:2px;">Provide a reason for declining <strong>' + escapeHtmlClient_(trackingNo || "this request") + '</strong>.</div>' +
+          '</div>' +
+          '<button type="button" id="clientDisapproveCloseBtn" style="width:30px;height:30px;border-radius:999px;border:1px solid ' + border + ';background:transparent;color:' + muted + ';cursor:pointer;font-size:16px;line-height:1;">&times;</button>' +
+        '</div>' +
+        '<div style="padding:16px 20px;">' +
+          '<label for="clientDisapproveReason" style="display:block;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:' + muted + ';margin-bottom:6px;">Reason for Disapproval *</label>' +
+          '<textarea id="clientDisapproveReason" rows="3" placeholder="Enter reason for disapproval..." style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid ' + border + ';background:' + inpBg + ';color:' + text + ';font-size:13px;resize:vertical;font-family:inherit;"></textarea>' +
+          '<div id="clientDisapproveError" style="display:none;margin-top:8px;font-size:12px;color:#ef4444;font-weight:600;"></div>' +
+        '</div>' +
+        '<div style="padding:12px 20px 18px;border-top:1px solid ' + border + ';display:flex;justify-content:flex-end;gap:8px;">' +
+          '<button type="button" id="clientDisapproveCancelBtn" style="padding:8px 14px;border-radius:10px;border:1px solid ' + border + ';background:transparent;color:' + text + ';font-size:12.5px;font-weight:700;cursor:pointer;">Cancel</button>' +
+          '<button type="button" id="clientDisapproveConfirmBtn" style="padding:8px 14px;border-radius:10px;border:none;background:#dc2626;color:#ffffff;font-size:12.5px;font-weight:700;cursor:pointer;">Confirm Disapproval</button>' +
+        '</div>' +
+      '</div>';
+
+    document.body.appendChild(overlay);
+
+    var ta = document.getElementById("clientDisapproveReason");
+    var errEl = document.getElementById("clientDisapproveError");
+    var closeBtn = document.getElementById("clientDisapproveCloseBtn");
+    var cancelBtn = document.getElementById("clientDisapproveCancelBtn");
+    var confirmBtn = document.getElementById("clientDisapproveConfirmBtn");
+
+    function closeModal_() {
+      if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }
+
+    if (closeBtn) closeBtn.onclick = closeModal_;
+    if (cancelBtn) cancelBtn.onclick = closeModal_;
+    overlay.onclick = function(ev) {
+      if (ev.target === overlay) closeModal_();
+    };
+    if (confirmBtn) {
+      confirmBtn.onclick = function() {
+        var val = ta ? String(ta.value || "").trim() : "";
+        if (!val) {
+          if (errEl) {
+            errEl.textContent = "Please enter a reason for disapproval before confirming.";
+            errEl.style.display = "block";
+          }
+          if (ta) ta.focus();
+          return;
+        }
+        closeModal_();
+        if (typeof onConfirm === "function") onConfirm(val);
+      };
+    }
+    setTimeout(function() {
+      if (ta) ta.focus();
+    }, 30);
+  }
+
+  function submitApprovalDecision_(moduleName, trackingNo, status, remarks) {
+    google.script.run
+      .withSuccessHandler(function(res) {
+        showToast((res && res.message) || "Updated.");
+        refreshPortal();
+      })
+      .withFailureHandler(function(err) {
+        showToast("Error: " + (err && err.message ? err.message : String(err)));
+      })
+      .updateRequestStatusFromPortal({ module: moduleName, trackingNo: trackingNo, status: status, remarks: remarks || "" });
+  }
+
+  function decideApproval(moduleName, trackingNo, status) {
+    if (status === "Disapproved") {
+      openClientDisapproveModal_(trackingNo, function(reason) {
+        submitApprovalDecision_(moduleName, trackingNo, status, reason);
+      });
+      return;
+    }
+    submitApprovalDecision_(moduleName, trackingNo, status, "");
+  }
+
+  // ==================== CS FORM NO. 6 LEAVE MODAL & RULES ====================
+  var LEAVE_RULES_INFO = {
+    "Vacation Leave": {
+      title: "Vacation Leave — Sec. 51, Rule XVI, Omnibus Rules on Leave",
+      desc: "Applies to Non-Teaching Personnel (NTP) with accumulated VL credits. Must be filed at least five (5) working days in advance of the effective date. Teachers on Teachers' Leave basis earn Vacation Service Credits (VSC) and enjoy Proportional Vacation Pay (PVP) during school breaks instead of VL.",
+      req: "Requirement: Filed at least 5 working days prior; indicate whether within the Philippines or abroad (DepEd Travel Authority required if abroad)."
+    },
+    "Mandatory/Forced Leave": {
+      title: "Mandatory / Forced Leave — Sec. 25, Rule XVI, Omnibus Rules on Leave",
+      desc: "Applies to Non-Teaching Personnel with 10 days or more Vacation Leave credits (required 5 working days annually). Teachers on Teachers' Leave basis are exempt from Mandatory/Forced Leave under CSC MC No. 41, s. 1998.",
+      req: "Requirement: Deducted from accumulated VL credits (NTP only); forfeited if not taken within the calendar year."
+    },
+    "Sick Leave": {
+      title: "Sick Leave / Vacation Service Credit Offset — Sec. 43, Rule XVI & DO 53, s. 2003",
+      desc: "Granted on account of sickness/disability of the employee or immediate family member. For Teaching Personnel, approved Sick Leave / absences during school days are offset against Available Vacation Service Credits (VSC) (or charged to LWOP if VSC is insufficient).",
+      req: "Requirement: Filed immediately upon return to duty (or in advance for scheduled medical consultation); Medical Certificate required if exceeding 5 consecutive working days."
+    },
+    "Maternity Leave": {
+      title: "105-Day Expanded Maternity Leave — RA 11210 (Female Employees Only)",
+      desc: "105 calendar days with full pay regardless of delivery mode for female employees (plus 15 additional days if Solo Parent under RA 8972; 60 days for miscarriage or emergency termination of pregnancy). Not deducted from VSC/VL/SL.",
+      req: "Requirement: Female employees only; proof of pregnancy (ultrasound/medical certificate) and accomplished CS Form No. 6 filed at least 30 days prior to expected delivery."
+    },
+    "Paternity Leave": {
+      title: "Paternity Leave — RA 8187 (Married Male Employees Only)",
+      desc: "Seven (7) working days with full pay for married male employees for the first four (4) deliveries (childbirth or miscarriage) of their legitimate spouse with whom they are cohabiting.",
+      req: "Requirement: Married male employees only; copy of Marriage Contract and Birth Certificate / Medical Certificate of spouse's delivery."
+    },
+    "Special Privilege Leave": {
+      title: "Special Privilege Leave (SPL) — Sec. 21, Rule XVI (NTP Only)",
+      desc: "Applies to Non-Teaching Personnel (NTP) only. Maximum of three (3) working days per calendar year (non-cumulative, non-convertible to cash, not deducted from VL/SL). Classroom teachers under Teachers' Leave basis are excluded under CSC MC No. 41, s. 1998.",
+      req: "Requirement: NTP only; must be filed at least five (5) working days (1 week) prior to availment, except in sudden domestic emergencies."
+    },
+    "Solo Parent Leave": {
+      title: "Parental Leave for Solo Parents — RA 8972 / RA 11861",
+      desc: "Seven (7) working days with full pay every year for qualified solo parents who have rendered at least six (6) months of service, non-cumulative and not deducted from VSC.",
+      req: "Requirement: Valid/Updated Solo Parent Identification Card (SPIC) and Birth Certificate of child; file at least 5 working days in advance."
+    },
+    "Study Leave": {
+      title: "Study Leave — Sec. 68, Rule XVI, Omnibus Rules on Leave",
+      desc: "Up to six (6) months with pay for qualified officials/employees to prepare for BAR/Board examinations or complete their Master's Degree thesis/comprehensive exams.",
+      req: "Requirement: Approved Study Leave contract, proof of enrollment/exam application, and SDO/Regional endorsement."
+    },
+    "10-Day VAWC Leave": {
+      title: "10-Day Leave under RA 9262 (Anti-VAWC Act — Female Employees Only)",
+      desc: "Up to ten (10) working days with full pay for female employees who are victims of violence against women and their children to attend to medical and legal concerns.",
+      req: "Requirement: Female employees only; Barangay Protection Order (BPO), TPO/PPO from court, or certification from Prosecutor/Clerk of Court/DSWD."
+    },
+    "Rehabilitation Privilege": {
+      title: "Rehabilitation Privilege — Sec. 55, Rule XVI",
+      desc: "Up to six (6) months with full pay for wounds or injuries sustained while in the performance of official duties.",
+      req: "Requirement: Police/incident report, medical certificate from attending physician, and recommendation of head of office."
+    },
+    "Special Leave Benefits for Women": {
+      title: "Special Leave Benefits for Women — RA 9710 (Magna Carta of Women — Female Employees Only)",
+      desc: "Up to two (2) months with full pay following surgery caused by gynecological disorders for female employees who have rendered at least six (6) months aggregate service in the last 12 months.",
+      req: "Requirement: Female employees only; clinical abstract, histopathological report, and surgical/medical certificate."
+    },
+    "Special Emergency (Calamity) Leave": {
+      title: "Special Emergency (Calamity) Leave — CSC MC No. 2, s. 2012",
+      desc: "Up to five (5) working days with full pay (straight or staggered within 30 days from calamity occurrence) for employees directly affected by natural calamity/disaster declared under State of Calamity.",
+      req: "Requirement: Declaration of State of Calamity and proof of residence/affected status; non-cumulative and not deducted from VSC."
+    },
+    "Adoption Leave": {
+      title: "Adoption Leave — RA 8552 / RA 11210",
+      desc: "60 calendar days with full pay for qualified adoptive parents upon grant of Pre-Adoptive Placement Authority by DSWD.",
+      req: "Requirement: Authenticated copy of Pre-Adoptive Placement Authority issued by DSWD."
+    },
+    "Wellness Leave": {
+      title: "Wellness Leave — CSC MC No. 01, s. 2026",
+      desc: "Up to five (5) working days per calendar year for mental health, physical wellness, and preventive health care. Non-cumulative, non-convertible to cash, and not deducted from VSC/VL/SL.",
+      req: "Requirement: Filed in advance (or upon return for urgent mental/wellness need); subject to 5-day annual quota."
+    },
+    "Others": {
+      title: "Other Leave / Special Statutory Privilege",
+      desc: "Specify exact legal basis or purpose (e.g., Monetization of Leave Credits, Terminal Leave, or Special Statutory Leave).",
+      req: "Requirement: Attach supporting documents or approving authority endorsement."
+    }
+  };
+
+  function encodeFilesToBase64_(files) {
+    return Promise.all((files || []).map(function(file) {
+      return new Promise(function(resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function() {
+          var res = String(reader.result || "");
+          var comma = res.indexOf(",");
+          resolve({
+            fileName: file.name,
+            mimeType: file.type || "application/octet-stream",
+            base64Data: comma !== -1 ? res.substring(comma + 1) : res
+          });
+        };
+        reader.onerror = function() {
+          reject(new Error("Failed to read file: " + file.name));
+        };
+        reader.readAsDataURL(file);
+      });
+    }));
+  }
+
+  function getLeaveOptionEligibility_(leaveVal, emp) {
+    var isTeacher = isTeachingPersonnel_(emp);
+    var sex = normalizeEmployeeSex_(emp);
+    var unmarried = isUnmarriedStatus_(emp);
+
+    if (isTeacher && (leaveVal === "Vacation Leave" || leaveVal === "Mandatory/Forced Leave" || leaveVal === "Special Privilege Leave")) {
+      return { allowed: false, reason: "NTP Only" };
+    }
+    if (sex === "male" && (leaveVal === "Maternity Leave" || leaveVal === "10-Day VAWC Leave" || leaveVal === "Special Leave Benefits for Women")) {
+      return { allowed: false, reason: "Female Only" };
+    }
+    if (sex === "female" && leaveVal === "Paternity Leave") {
+      return { allowed: false, reason: "Married Male Only" };
+    }
+    if (leaveVal === "Paternity Leave" && unmarried) {
+      return { allowed: false, reason: "Married Male Only" };
+    }
+    return { allowed: true, reason: "" };
+  }
+
+  function applyLeaveDropdownEligibility_(emp) {
+    var typeEl = document.getElementById("lvType");
+    if (!typeEl) return;
+
+    var firstAllowedVal = "";
+    Array.prototype.forEach.call(typeEl.options, function(opt) {
+      if (!opt.dataset.baseLabel) {
+        opt.dataset.baseLabel = opt.textContent;
+      }
+      var check = getLeaveOptionEligibility_(opt.value, emp);
+      opt.disabled = !check.allowed;
+      opt.hidden = !check.allowed;
+      opt.textContent = check.allowed
+        ? opt.dataset.baseLabel
+        : opt.dataset.baseLabel + " — [Not Eligible: " + check.reason + "]";
+
+      if (check.allowed && !firstAllowedVal) {
+        firstAllowedVal = opt.value;
+      }
+    });
+
+    var curCheck = getLeaveOptionEligibility_(typeEl.value, emp);
+    if (!curCheck.allowed && firstAllowedVal) {
+      typeEl.value = firstAllowedVal;
+    }
+  }
+
+  function openLeaveModal() {
+    var modal = document.getElementById("leaveModal");
+    if (!modal) return;
+    populateLeaveTypeOptions_();
+    var emp = (window.DATA && window.DATA.employee) || {};
+    var isTeacher = isTeachingPersonnel_(emp);
+    var sex = normalizeEmployeeSex_(emp);
+    var cs = String(emp.civilStatus || "").trim();
+
+    var basisTag = document.getElementById("lvModalBasisTag");
+    if (basisTag) {
+      basisTag.textContent = "CIVIL SERVICE FORM NO. 6 (REVISED 2020) • " +
+        (isTeacher ? "TEACHERS' LEAVE BASIS (VSC)" : "NON-TEACHING LEAVE BASIS (VL / SL)") +
+        (sex ? " • " + sex.toUpperCase() : "") +
+        (cs ? " • " + cs.toUpperCase() : "");
+    }
+
+    var lvEmail = document.getElementById("lvEmail");
+    if (lvEmail && !lvEmail.value && emp.email) {
+      lvEmail.value = emp.email;
+    }
+
+    applyMinTodayToDateInputs_();
+    applyLeaveDropdownEligibility_(emp);
+    onLeaveTypeChange();
+    validateLeaveRulesClient_(false);
+    modal.classList.add("open");
+  }
+
+  function closeLeaveModal() {
+    var modal = document.getElementById("leaveModal");
+    if (modal) modal.classList.remove("open");
+  }
+
+  function onLeaveTypeChange() {
+    var typeEl = document.getElementById("lvType");
+    if (!typeEl) return;
+    var val = typeEl.value;
+
+    var info = LEAVE_RULES_INFO[val] || LEAVE_RULES_INFO["Others"];
+    var rTitle = document.getElementById("lvRuleTitle");
+    var rDesc = document.getElementById("lvRuleDesc");
+    var rReq = document.getElementById("lvRuleReq");
+    if (rTitle) rTitle.textContent = info.title;
+    if (rDesc) rDesc.textContent = info.desc;
+    if (rReq) rReq.textContent = info.req;
+
+    var isVacOrSpl = (val === "Vacation Leave" || val === "Special Privilege Leave" || val === "Mandatory/Forced Leave");
+    var isSick = (val === "Sick Leave");
+    var isWomen = (val === "Special Leave Benefits for Women");
+    var isStudy = (val === "Study Leave");
+    var isOther = (val === "Others");
+    var needsMedDocs = (val === "Sick Leave" || val === "Maternity Leave" || val === "Rehabilitation Privilege" || val === "Special Leave Benefits for Women");
+
+    var subVac = document.getElementById("lvSubVac");
+    var subVacDocs = document.getElementById("lvSubVacDocs");
+    var subSick = document.getElementById("lvSubSick");
+    var subWomen = document.getElementById("lvSubWomen");
+    var subMedDocs = document.getElementById("lvSubMedicalDocs");
+    var subStudy = document.getElementById("lvSubStudy");
+    var subOther = document.getElementById("lvSubOther");
+
+    if (subVac) subVac.style.display = isVacOrSpl ? "grid" : "none";
+    if (subVacDocs) subVacDocs.style.display = isVacOrSpl ? "block" : "none";
+    if (subSick) subSick.style.display = isSick ? "grid" : "none";
+    if (subWomen) subWomen.style.display = isWomen ? "block" : "none";
+    if (subMedDocs) subMedDocs.style.display = needsMedDocs ? "block" : "none";
+    if (subStudy) subStudy.style.display = isStudy ? "block" : "none";
+    if (subOther) subOther.style.display = isOther ? "block" : "none";
+
+    var vacSpec = document.getElementById("lvVacSpecify");
+    if (vacSpec) vacSpec.required = isVacOrSpl;
+
+    validateLeaveRulesClient_();
+  }
+
+  function getUsedSplDaysForYear_(yearStr) {
+    var recent = (window.DATA && Array.isArray(window.DATA.recentLeaves)) ? window.DATA.recentLeaves : [];
+    var total = 0;
+    recent.forEach(function(r) {
+      if (!/special\s*privilege\s*leave/i.test(String(r.leaveType || ""))) return;
+      if (/disapprov|declin|reject/i.test(String(r.status || ""))) return;
+      var dateText = String(r.startDate || r.timestamp || "");
+      if (yearStr && dateText.indexOf(yearStr) === -1) return;
+      total += (parseFloat(r.days) || 0);
+    });
+    return total;
+  }
+
+  function parseIsoDateKey_(val) {
+    if (!val) return "";
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      var y = val.getFullYear();
+      var m = String(val.getMonth() + 1).padStart(2, "0");
+      var d = String(val.getDate()).padStart(2, "0");
+      return y + "-" + m + "-" + d;
+    }
+    var s = String(val).trim();
+    var iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (iso) {
+      return iso[1] + "-" + iso[2].padStart(2, "0") + "-" + iso[3].padStart(2, "0");
+    }
+    var parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) {
+      return parsed.getFullYear() + "-" +
+        String(parsed.getMonth() + 1).padStart(2, "0") + "-" +
+        String(parsed.getDate()).padStart(2, "0");
+    }
+    return "";
+  }
+
+  var PENDING_SUPERSEDE_SUBMIT_FN_ = null;
+
+  function getTodayIsoLocal_() {
+    var d = new Date();
+    return d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0");
+  }
+
+  function applyMinTodayToDateInputs_() {
+    var today = getTodayIsoLocal_();
+    var lvS = document.getElementById("lvStart");
+    var lvE = document.getElementById("lvEnd");
+    var trvS = document.getElementById("trvStart");
+    var trvE = document.getElementById("trvEnd");
+    if (lvS) lvS.min = today;
+    if (lvE) lvE.min = (lvS && lvS.value && lvS.value > today) ? lvS.value : today;
+    if (trvS) trvS.min = today;
+    if (trvE) trvE.min = (trvS && trvS.value && trvS.value > today) ? trvS.value : today;
+  }
+
+  function findDateOverlapConflicts_(startStr, endStr) {
+    var reqStart = parseIsoDateKey_(startStr);
+    var reqEnd = parseIsoDateKey_(endStr || startStr);
+    if (!reqStart) return [];
+    if (!reqEnd || reqEnd < reqStart) reqEnd = reqStart;
+
+    var matches = [];
+
+    var leaves = (window.DATA && Array.isArray(window.DATA.recentLeaves)) ? window.DATA.recentLeaves : [];
+    for (var i = 0; i < leaves.length; i++) {
+      var lv = leaves[i];
+      var st = String(lv.status || "Pending");
+      if (/disapprov|declin|reject|cancel/i.test(st)) continue;
+
+      var sKey = parseIsoDateKey_(lv.startDate);
+      var eKey = parseIsoDateKey_(lv.endDate || lv.startDate);
+      if (sKey && eKey && reqStart <= eKey && sKey <= reqEnd) {
+        matches.push({
+          module: "Leave",
+          trackingNo: lv.trackingNo || "Leave Filing",
+          label: lv.leaveType || "Leave",
+          dateRange: sKey === eKey ? sKey : (sKey + " to " + eKey),
+          status: st
+        });
+      }
+    }
+
+    var travels = (window.DATA && Array.isArray(window.DATA.travelLogs)) ? window.DATA.travelLogs : [];
+    for (var j = 0; j < travels.length; j++) {
+      var tr = travels[j];
+      var trSt = String(tr.status || "Pending");
+      if (/disapprov|declin|reject|cancel/i.test(trSt)) continue;
+
+      var rawDates = String(tr.dates || tr.date || "");
+      var parts = rawDates.split(/\s+to\s+/i);
+      var tsKey = parseIsoDateKey_(tr.startDate || parts[0]);
+      var teKey = parseIsoDateKey_(tr.endDate || parts[1] || tr.startDate || parts[0]);
+      if (tsKey && teKey && reqStart <= teKey && tsKey <= reqEnd) {
+        matches.push({
+          module: "Travel",
+          trackingNo: tr.trackingNo || "Travel Filing",
+          label: tr.type || tr.travelType || "Travel / Locator",
+          dateRange: tsKey === teKey ? tsKey : (tsKey + " to " + teKey),
+          status: trSt
+        });
+      }
+    }
+
+    return matches;
+  }
+
+  function findDateOverlapConflict_(startStr, endStr) {
+    var list = findDateOverlapConflicts_(startStr, endStr);
+    return list.length ? list[0] : null;
+  }
+
+  function renderOverlapNoticeBox_(elId, conflicts) {
+    var el = document.getElementById(elId);
+    if (!el) return;
+    if (!conflicts || !conflicts.length) {
+      el.style.display = "none";
+      el.innerHTML = "";
+      return;
+    }
+    var items = conflicts.map(function(c) {
+      return "<strong>" + escapeHtmlClient_(c.trackingNo) + "</strong> — " +
+        escapeHtmlClient_(c.label) + " (" + escapeHtmlClient_(c.status) + ", " +
+        escapeHtmlClient_(c.dateRange) + ")";
+    }).join("<br>");
+    el.innerHTML =
+      "<div style='font-weight:700;margin-bottom:4px;'>&#9888; Existing Application Detected on Selected Date(s)</div>" +
+      "<div style='margin-bottom:4px;'>" + items + "</div>" +
+      "<div>If you proceed, the existing application(s) above will be <strong>automatically disapproved</strong> and <strong>superseded</strong> by this most recent application.</div>";
+    el.style.display = "block";
+  }
+
+  function openSupersedeConfirmModal_(conflicts, onConfirmFn) {
+    var modal = document.getElementById("supersedeConfirmModal");
+    var listEl = document.getElementById("supersedeConflictList");
+    PENDING_SUPERSEDE_SUBMIT_FN_ = typeof onConfirmFn === "function" ? onConfirmFn : null;
+    if (listEl) {
+      listEl.innerHTML = (conflicts || []).map(function(c) {
+        return '<div style="padding:8px 12px;border-radius:8px;background:rgba(250,204,21,0.1);border:1px solid rgba(250,204,21,0.38);">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">' +
+            '<strong style="color:#fde047;">' + escapeHtmlClient_(c.trackingNo) + '</strong>' +
+            '<span style="font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,0.7);color:#f8fafc;">' + escapeHtmlClient_(c.status.toUpperCase()) + '</span>' +
+          '</div>' +
+          '<div style="font-size:12px;color:#e2e8f0;margin-top:2px;">' + escapeHtmlClient_(c.label) + ' &bull; ' + escapeHtmlClient_(c.dateRange) + '</div>' +
+        '</div>';
+      }).join("");
+    }
+    if (modal) modal.classList.add("open");
+  }
+
+  function closeSupersedeConfirmModal() {
+    var modal = document.getElementById("supersedeConfirmModal");
+    if (modal) modal.classList.remove("open");
+    PENDING_SUPERSEDE_SUBMIT_FN_ = null;
+  }
+
+  function confirmSupersedeAndSubmit() {
+    var fn = PENDING_SUPERSEDE_SUBMIT_FN_;
+    closeSupersedeConfirmModal();
+    if (typeof fn === "function") fn();
+  }
+
+  function promptOverlapBlocked_(conflict) {
+    if (!conflict) return;
+    openSupersedeConfirmModal_([conflict], null);
+  }
+
+  function validateLeaveRulesClient_(isOnSubmit) {
+    var alertEl = document.getElementById("lvValidationAlert");
+    var typeEl = document.getElementById("lvType");
+    if (!typeEl) return true;
+
+    var val = typeEl.value;
+    var emp = (window.DATA && window.DATA.employee) || {};
+    var bal = (window.DATA && window.DATA.balances) || {};
+    var isTeacher = isTeachingPersonnel_(emp);
+    var sex = normalizeEmployeeSex_(emp);
+    var errors = [];
+
+    if (isTeacher && (val === "Vacation Leave" || val === "Mandatory/Forced Leave" || val === "Special Privilege Leave")) {
+      errors.push(val + " is restricted to Non-Teaching Personnel (NTP) under CSC MC No. 41, s. 1998. Teaching personnel use Sick Leave / VSC Offset or Wellness Leave.");
+    }
+    if (sex === "male" && (val === "Maternity Leave" || val === "10-Day VAWC Leave" || val === "Special Leave Benefits for Women")) {
+      errors.push(val + " is exclusively for female employees.");
+    }
+    if (sex === "female" && val === "Paternity Leave") {
+      errors.push("Paternity Leave (RA 8187) is exclusively for married male employees.");
+    }
+    if (val === "Paternity Leave" && isUnmarriedStatus_(emp)) {
+      errors.push("Paternity Leave requires married civil status.");
+    }
+
+    var daysVal = parseFloat((document.getElementById("lvDays") || {}).value) || 0;
+
+    if (val === "Special Privilege Leave") {
+      var startStr = String((document.getElementById("lvStart") || {}).value || "");
+      var targetYear = startStr.length >= 4 ? startStr.substring(0, 4) : String(new Date().getFullYear());
+      var usedSpl = getUsedSplDaysForYear_(targetYear);
+      var remSpl = Math.max(0, 3 - usedSpl);
+
+      if (daysVal > 3) {
+        errors.push("Not Allowed: Special Privilege Leave (SPL) cannot exceed a maximum of 3 working days per calendar year under Sec. 21, Rule XVI (you entered " + daysVal + " days).");
+      } else if (usedSpl + daysVal > 3) {
+        errors.push("Not Allowed: You have already used/filed " + usedSpl + " SPL day(s) in CY " + targetYear + ". Only " + remSpl + " SPL day(s) remaining.");
+      }
+    }
+
+    if (val === "Wellness Leave") {
+      var wLeft = bal.wellnessLeft != null ? Number(bal.wellnessLeft) : 5;
+      if (daysVal > wLeft) {
+        errors.push("Requested Wellness Leave (" + daysVal + "d) exceeds your remaining annual quota (" + wLeft + " day/s left).");
+      }
+    }
+
+    var lvStartVal = (document.getElementById("lvStart") || {}).value || "";
+    var lvEndVal = (document.getElementById("lvEnd") || {}).value || lvStartVal;
+    var todayStr = getTodayIsoLocal_();
+    if (lvStartVal && lvStartVal < todayStr) {
+      errors.push("Backdating is not allowed. Inclusive Start Date cannot be earlier than today (" + todayStr + ").");
+    }
+    var lvConflicts = findDateOverlapConflicts_(lvStartVal, lvEndVal);
+    renderOverlapNoticeBox_("lvOverlapNotice", lvConflicts);
+
+    if (alertEl) {
+      if (errors.length) {
+        alertEl.innerHTML = errors.map(escapeHtmlClient_).join("<br>");
+        alertEl.style.display = "block";
+        if (isOnSubmit) {
+          alertEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          showToast(errors[0]);
+        }
+      } else {
+        alertEl.innerHTML = "";
+        alertEl.style.display = "none";
+      }
+    }
+    return errors.length === 0;
+  }
+
+  function executeLeaveSubmit_(confirmSupersedeFlag) {
+    var btn = document.getElementById("btnSubmitLeave");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Submitting Leave Application...";
+    }
+
+    var allAttachments = LV_VAC_FILES.concat(LV_MEDICAL_FILES);
+    encodeFilesToBase64_(allAttachments)
+      .then(function(encodedFiles) {
+        google.script.run
+          .withSuccessHandler(function(res) {
+            if (btn) {
+              btn.disabled = false;
+              btn.textContent = "Submit Leave Application";
+            }
+            document.getElementById("leaveAppForm").reset();
+            LV_VAC_FILES = [];
+            LV_MEDICAL_FILES = [];
+            renderLvFileList_("lvVacFileList", LV_VAC_FILES, "removeLvVacFile");
+            renderLvFileList_("lvMedicalFileList", LV_MEDICAL_FILES, "removeLvMedicalFile");
+            renderOverlapNoticeBox_("lvOverlapNotice", []);
+            closeLeaveModal();
+            showToast((res && res.message) || "Leave application submitted for Admin approval.");
+            refreshPortal();
+          })
+          .withFailureHandler(function(err) {
+            if (btn) {
+              btn.disabled = false;
+              btn.textContent = "Submit Leave Application";
+            }
+            showToast("Submission error: " + (err && err.message ? err.message : String(err)));
+          })
+          .submitLeaveApplicationFromPortal({
+            empId: window.DATA.employee.empId,
+            empName: window.DATA.employee.empName,
+            leaveType: document.getElementById("lvType").value,
+            vacLocType: (document.getElementById("lvVacLocType") || {}).value || "",
+            vacLocSpecify: (document.getElementById("lvVacSpecify") || {}).value || "",
+            sickLocType: (document.getElementById("lvSickLocType") || {}).value || "",
+            sickIllness: (document.getElementById("lvSickIllness") || {}).value || "",
+            womenIllness: (document.getElementById("lvWomenIllness") || {}).value || "",
+            studyPurpose: (document.getElementById("lvStudyPurpose") || {}).value || "",
+            otherDetail: (document.getElementById("lvOtherDetail") || {}).value || "",
+            startDate: document.getElementById("lvStart").value,
+            endDate: document.getElementById("lvEnd").value,
+            workingDays: parseFloat(document.getElementById("lvDays").value) || 1,
+            commutation: (document.getElementById("lvCommutation") || {}).value || "Not Requested",
+            confirmSupersede: Boolean(confirmSupersedeFlag),
+            email: (document.getElementById("lvEmail") || {}).value || "",
+            attachments: encodedFiles
+          });
+      })
+      .catch(function(readErr) {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Submit Leave Application";
+        }
+        showToast("Attachment error: " + readErr.message);
+      });
+  }
+
+  function submitLeaveApplication(e) {
+    e.preventDefault();
+    if (!window.DATA || !window.DATA.employee) return;
+
+    if (!validateLeaveRulesClient_(true)) return;
+
+    var lvStartVal = (document.getElementById("lvStart") || {}).value || "";
+    var lvEndVal = (document.getElementById("lvEnd") || {}).value || lvStartVal;
+    var lvConflicts = findDateOverlapConflicts_(lvStartVal, lvEndVal);
+    if (lvConflicts.length) {
+      openSupersedeConfirmModal_(lvConflicts, function() {
+        executeLeaveSubmit_(true);
+      });
+      return;
+    }
+
+    executeLeaveSubmit_(false);
+  }
+
+  function handleLvVacFileSelect(fileList) {
+    if (!fileList || !fileList.length) return;
+    Array.prototype.forEach.call(fileList, function(f) {
+      if (f.size > 10 * 1024 * 1024) {
+        showToast("Skipped '" + f.name + "' (exceeds 10 MB limit).");
+        return;
+      }
+      if (!LV_VAC_FILES.some(function(x) { return x.name === f.name && x.size === f.size; })) {
+        LV_VAC_FILES.push(f);
+      }
+    });
+    renderLvFileList_("lvVacFileList", LV_VAC_FILES, "removeLvVacFile");
+  }
+
+  function removeLvVacFile(idx) {
+    LV_VAC_FILES.splice(idx, 1);
+    renderLvFileList_("lvVacFileList", LV_VAC_FILES, "removeLvVacFile");
+  }
+
+  function handleLvMedicalFileSelect(fileList) {
+    if (!fileList || !fileList.length) return;
+    Array.prototype.forEach.call(fileList, function(f) {
+      if (f.size > 10 * 1024 * 1024) {
+        showToast("Skipped '" + f.name + "' (exceeds 10 MB limit).");
+        return;
+      }
+      if (!LV_MEDICAL_FILES.some(function(x) { return x.name === f.name && x.size === f.size; })) {
+        LV_MEDICAL_FILES.push(f);
+      }
+    });
+    renderLvFileList_("lvMedicalFileList", LV_MEDICAL_FILES, "removeLvMedicalFile");
+  }
+
+  function removeLvMedicalFile(idx) {
+    LV_MEDICAL_FILES.splice(idx, 1);
+    renderLvFileList_("lvMedicalFileList", LV_MEDICAL_FILES, "removeLvMedicalFile");
+  }
+
+  function renderLvFileList_(containerId, arr, removeFnName) {
+    var box = document.getElementById(containerId);
+    if (!box) return;
+    if (!arr || !arr.length) {
+      box.innerHTML = "";
+      return;
+    }
+    box.innerHTML = arr.map(function(f, idx) {
+      var kb = f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + " MB" : Math.max(1, Math.round(f.size / 1024)) + " KB";
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(74,222,128,0.28);font-size:12px;">' +
+        '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>&#128196; ' + escapeHtmlClient_(f.name) + '</strong> (' + kb + ')</span>' +
+        '<button type="button" onclick="' + removeFnName + '(' + idx + ')" style="background:none;border:none;color:#f87171;font-weight:800;cursor:pointer;padding:2px 6px;">&times;</button>' +
+      '</div>';
+    }).join("");
+  }
+
+  // ==================== MONTHLY SCHOOL CALENDAR (BASE64 DATA URI + FALLBACK) ====================
+  function loadSchoolCalendar(forceRefresh) {
+    var placeholder = document.getElementById("calPlaceholder");
+    var img = document.getElementById("calImgPreview");
+    var frame = document.getElementById("calFramePreview");
+    var sel = document.getElementById("calMonthSelect");
+    var tag = document.getElementById("calUpdatedTag");
+    var driveLink = document.getElementById("btnOpenCalFolder");
+
+    if (!forceRefresh && SCHOOL_CALENDARS.length > 0) {
+      selectSchoolCalendar(ACTIVE_CAL_INDEX || 0);
+      return;
+    }
+
+    if (placeholder) {
+      placeholder.style.display = "block";
+      placeholder.textContent = "Loading Monthly School Calendar from Drive...";
+    }
+    if (img) img.style.display = "none";
+    if (frame) { frame.style.display = "none"; frame.src = ""; }
+    if (tag) tag.textContent = "Syncing calendar...";
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (driveLink && res && res.folderUrl) driveLink.href = res.folderUrl;
+        var items = (res && Array.isArray(res.items)) ? res.items : [];
+        SCHOOL_CALENDARS = items;
+        if (!items.length) {
+          if (sel) { sel.style.display = "none"; sel.innerHTML = ""; }
+          if (placeholder) {
+            placeholder.style.display = "block";
+            placeholder.textContent = (res && res.message)
+              ? ("Calendar note: " + res.message)
+              : "No school calendar files found in the Drive folder yet.";
+          }
+          if (tag) tag.textContent = "No calendar uploaded";
+          return;
+        }
+
+        if (sel) {
+          sel.innerHTML = items.map(function(item, idx) {
+            var cleanTitle = String(item.title || item.fileName || ("Calendar " + (idx + 1))).replace(/\.[^/.]+$/, "");
+            return '<option value="' + idx + '">' + escapeHtmlClient_(cleanTitle) + '</option>';
+          }).join("");
+          sel.style.display = "inline-block";
+          sel.value = "0";
+        }
+        ACTIVE_CAL_INDEX = 0;
+        selectSchoolCalendar(0);
+        if (forceRefresh) showToast("Monthly School Calendar synced (" + items.length + " file" + (items.length === 1 ? "" : "s") + ").");
+      })
+      .withFailureHandler(function(err) {
+        if (placeholder) {
+          placeholder.style.display = "block";
+          placeholder.textContent = "Unable to load calendar: " + (err && err.message ? err.message : String(err));
+        }
+        if (tag) tag.textContent = "Sync failed";
+      })
+      .getMonthlySchoolCalendars(!!forceRefresh);
+  }
+
+  function selectSchoolCalendar(idxOrId) {
+    if (!SCHOOL_CALENDARS.length) return;
+    var idx = Number(idxOrId);
+    if (isNaN(idx) || idx < 0 || idx >= SCHOOL_CALENDARS.length) {
+      idx = SCHOOL_CALENDARS.findIndex(function(x) { return x.id === String(idxOrId); });
+      if (idx < 0) idx = 0;
+    }
+    ACTIVE_CAL_INDEX = idx;
+    var item = SCHOOL_CALENDARS[idx];
+    var placeholder = document.getElementById("calPlaceholder");
+    var img = document.getElementById("calImgPreview");
+    var frame = document.getElementById("calFramePreview");
+    var sel = document.getElementById("calMonthSelect");
+    var tag = document.getElementById("calUpdatedTag");
+    var sub = document.getElementById("calSubtitle");
+
+    if (sel) sel.value = String(idx);
+    var cleanTitle = String(item.title || item.fileName || "School Calendar").replace(/\.[^/.]+$/, "");
+    if (sub) sub.textContent = cleanTitle + (item.updatedLabel ? (" • Updated " + item.updatedLabel) : "");
+    if (tag) tag.textContent = item.updatedLabel ? ("Updated " + item.updatedLabel + " • Tap to enlarge") : "Tap calendar to enlarge";
+
+    var showFrameFallback = function() {
+      if (placeholder) placeholder.style.display = "none";
+      if (img) img.style.display = "none";
+      if (frame) {
+        frame.src = item.previewUrl || ("https://drive.google.com/file/d/" + item.id + "/preview");
+        frame.style.display = "block";
+      }
+    };
+
+    if (!item.isImage) {
+      showFrameFallback();
+      return;
+    }
+
+    if (item._dataUri) {
+      if (placeholder) placeholder.style.display = "none";
+      if (frame) { frame.style.display = "none"; frame.src = ""; }
+      if (img) { img.src = item._dataUri; img.style.display = "block"; }
+      return;
+    }
+
+    if (placeholder) {
+      placeholder.style.display = "block";
+      placeholder.textContent = "Rendering " + cleanTitle + "...";
+    }
+    if (img) img.style.display = "none";
+    if (frame) { frame.style.display = "none"; frame.src = ""; }
+
+    google.script.run
+      .withSuccessHandler(function(uriRes) {
+        if (ACTIVE_CAL_INDEX !== idx) return;
+        if (uriRes && uriRes.ok && uriRes.dataUri) {
+          item._dataUri = uriRes.dataUri;
+          if (placeholder) placeholder.style.display = "none";
+          if (frame) { frame.style.display = "none"; frame.src = ""; }
+          if (img) {
+            img.src = uriRes.dataUri;
+            img.style.display = "block";
+          }
+        } else {
+          showFrameFallback();
+        }
+      })
+      .withFailureHandler(function() {
+        if (ACTIVE_CAL_INDEX === idx) showFrameFallback();
+      })
+      .getCalendarImageDataUri(item.id);
+  }
+
+  function toggleSchoolCalendarBody() {
+    CAL_BODY_HIDDEN = !CAL_BODY_HIDDEN;
+    var stage = document.getElementById("calStage");
+    var btn = document.getElementById("btnCalToggle");
+    if (stage) stage.style.display = CAL_BODY_HIDDEN ? "none" : "block";
+    if (btn) btn.textContent = CAL_BODY_HIDDEN ? "Show" : "Hide";
+  }
+
+  function openPdfLightbox(rawUrl, title) {
+    var cleanUrl = String(rawUrl || "").trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      showToast("No valid PDF link available.");
+      return;
+    }
+    var fileId = extractDriveFileIdFromUrl_(cleanUrl);
+    var previewUrl = fileId ? ("https://drive.google.com/file/d/" + encodeURIComponent(fileId) + "/preview") : cleanUrl;
+    var viewUrl = fileId ? ("https://drive.google.com/file/d/" + encodeURIComponent(fileId) + "/view") : cleanUrl;
+    var downloadUrl = fileId ? ("https://drive.google.com/uc?export=download&id=" + encodeURIComponent(fileId)) : "";
+
+    var lb = document.getElementById("calLightbox");
+    var titleEl = document.getElementById("calLightboxTitle");
+    var dlEl = document.getElementById("calLightboxDownload");
+    var openDrive = document.getElementById("calLightboxOpenDrive");
+    var body = document.getElementById("calLightboxBody");
+
+    if (titleEl) titleEl.textContent = String(title || "Document Preview");
+    if (dlEl) {
+      if (downloadUrl) {
+        dlEl.href = downloadUrl;
+        dlEl.style.display = "inline-flex";
+      } else {
+        dlEl.href = "#";
+        dlEl.style.display = "none";
+      }
+    }
+    if (openDrive) openDrive.href = viewUrl;
+    if (body) {
+      body.innerHTML = '<iframe class="cal-lightbox-frame" src="' + escapeHtmlClient_(previewUrl) + '" allow="autoplay"></iframe>';
+    }
+    if (lb) lb.classList.add("open");
+  }
+
+  function openPdfLightboxFromEl_(el) {
+    if (!el) return;
+    openPdfLightbox(el.getAttribute("data-pdf-url") || "", el.getAttribute("data-pdf-title") || "Document Preview");
+  }
+
+  function openCalLightbox() {
+    var item = SCHOOL_CALENDARS[ACTIVE_CAL_INDEX];
+    if (!item) {
+      showToast("No school calendar loaded yet.");
+      return;
+    }
+    var lb = document.getElementById("calLightbox");
+    var titleEl = document.getElementById("calLightboxTitle");
+    var dlEl = document.getElementById("calLightboxDownload");
+    var openDrive = document.getElementById("calLightboxOpenDrive");
+    var body = document.getElementById("calLightboxBody");
+    var cleanTitle = String(item.title || item.fileName || "Monthly School Calendar").replace(/\.[^/.]+$/, "");
+    if (titleEl) titleEl.textContent = cleanTitle;
+    if (dlEl) {
+      if (item.id) {
+        dlEl.href = "https://drive.google.com/uc?export=download&id=" + encodeURIComponent(item.id);
+        dlEl.style.display = "inline-flex";
+      } else {
+        dlEl.href = "#";
+        dlEl.style.display = "none";
+      }
+    }
+    if (openDrive) openDrive.href = item.viewUrl || ("https://drive.google.com/file/d/" + item.id + "/view");
+    if (body) {
+      if (item.isImage && item._dataUri) {
+        body.innerHTML = '<img src="' + item._dataUri + '" alt="' + escapeHtmlClient_(cleanTitle) + '" style="width:100%;height:auto;border-radius:10px;display:block;">';
+      } else {
+        var pUrl = item.previewUrl || ("https://drive.google.com/file/d/" + item.id + "/preview");
+        body.innerHTML = '<iframe class="cal-lightbox-frame" src="' + escapeHtmlClient_(pUrl) + '" allow="autoplay"></iframe>';
+      }
+    }
+    if (lb) lb.classList.add("open");
+  }
+
+  document.addEventListener("keydown", function(e) {
+    if (e.key === "Escape") {
+      var lb = document.getElementById("calLightbox");
+      if (lb && lb.classList.contains("open") && typeof closeCalLightbox === "function") {
+        closeCalLightbox();
+      }
+    }
+  });
+
+  // ==================== LEAVE DROPZONE HANDLERS ====================
+  function handleLvVacDropzoneDragOver(e) {
+    e.preventDefault();
+    var dz = document.getElementById("lvVacDropzone");
+    if (dz) {
+      dz.style.borderColor = "#38bdf8";
+      dz.style.background = "rgba(56,189,248,0.14)";
+    }
+  }
+  function handleLvVacDropzoneDragLeave(e) {
+    e.preventDefault();
+    var dz = document.getElementById("lvVacDropzone");
+    if (dz) {
+      dz.style.borderColor = "rgba(56,189,248,0.45)";
+      dz.style.background = "rgba(56,189,248,0.05)";
+    }
+  }
+  function handleLvVacDropzoneDrop(e) {
+    e.preventDefault();
+    handleLvVacDropzoneDragLeave(e);
+    if (e.dataTransfer && e.dataTransfer.files) {
+      handleLvVacFileSelect(e.dataTransfer.files);
+    }
+  }
+
+  function handleLvDropzoneDragOver(e) {
+    e.preventDefault();
+    var dz = document.getElementById("lvMedDropzone");
+    if (dz) {
+      dz.style.borderColor = "#4ade80";
+      dz.style.background = "rgba(74,222,128,0.14)";
+    }
+  }
+  function handleLvDropzoneDragLeave(e) {
+    e.preventDefault();
+    var dz = document.getElementById("lvMedDropzone");
+    if (dz) {
+      dz.style.borderColor = "rgba(74,222,128,0.45)";
+      dz.style.background = "rgba(74,222,128,0.05)";
+    }
+  }
+  function handleLvDropzoneDrop(e) {
+    e.preventDefault();
+    handleLvDropzoneDragLeave(e);
+    if (e.dataTransfer && e.dataTransfer.files) {
+      handleLvMedicalFileSelect(e.dataTransfer.files);
+    }
+  }
+
+  // ==================== TRAVEL START DATE CHANGE ====================
+  function onTravelStartChange() {
+    applyMinTodayToDateInputs_();
+    var typeEl = document.getElementById("trvType");
+    var startEl = document.getElementById("trvStart");
+    var endEl = document.getElementById("trvEnd");
+    var daysEl = document.getElementById("trvDays");
+    if (!startEl) return;
+    if (!typeEl || typeEl.value === "Locator Slip") {
+      if (endEl) endEl.value = startEl.value || "";
+      if (daysEl) daysEl.value = 1;
+      previewTravelDateConflict_();
+      return;
+    }
+    if (endEl && startEl.value) endEl.min = startEl.value;
+    if (endEl && (!endEl.value || endEl.value < startEl.value)) {
+      recalcTravelEndDateFromDays();
+    } else {
+      recalcTravelDaysFromDates();
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initGate);
+  } else {
+    initGate();
+  }
+</script>

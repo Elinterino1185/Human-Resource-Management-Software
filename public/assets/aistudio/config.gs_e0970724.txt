@@ -1,0 +1,40 @@
+// ============================================================================
+// TNHS EMPLOYEE SELF-SERVICE PORTAL - GLOBAL CONFIGURATION (Config.gs)
+// ============================================================================
+
+const PORTAL_CFG = {
+  MASTER_SPREADSHEET_ID: "1HdqQaaOCLQFJi_WCbp-ZlLctf6NNe5OjxmSSGWkVM5M",
+  LEAVE_FORM_SPREADSHEET_ID: "1jsayOlW3DfqgaE_RzOElmgwRii4MrxypIq41PbEzo24",
+  DIRECTORY_SPREADSHEET_ID: "1lVWfddz1seyN4BGmLYZ7DZIpNJVHgaI-Zztk2v6u5Kk",
+  CS_FORM_6_TEMPLATE_ID: "1yNx-bAqHctycN_gDg95aZVIwwHrpvzBOlO7D5vamSxo",
+  TARGET_GOOGLE_FORM_ID: "",
+  ROOT_DRIVE_FOLDER_ID: "1ygoQq54ta29ioWRB3q0L3bsuzgRpBmu7",
+  EMPLOYEE_201_ROOT_FOLDER_ID: "1pYz5QYtkEE80wz953Usrdr0dI3-jsuBo",
+  ROOT_DTR_FOLDER_ID: "1WR0B-1Y5HJL3CcTnpnheMPcY_tkqMB_A",
+  EMPLOYEE_PHOTO_FOLDER_ID: "1XKLdEbUH_ybnQ-F6B3bOMiftmpAkq-3p",
+  SCHOOL_LOGO_FILE_ID: "1DsZ0L2vMXnCeBxafcU8cbww_fe7onJtK",
+  SCHOOL_MEMOS_FOLDER_ID: "1dybgy9sU6D0pV2mgy3UMLywZmKpyqBUe",
+  SCHOOL_CALENDARS_FOLDER_ID: "19P_GQff8Js3Quj-fSIvxWSN5_oAbWKUP",
+  LOCATOR_SLIP_TEMPLATE_ID: "1lMWVI7dufAgon1T8zwp8w0BH5wFofM-q7Rylce0rp9o",
+  TRAVEL_PDF_FOLDER_ID: "1ygoQq54ta29ioWRB3q0L3bsuzgRpBmu7",
+  ROOT_LEAVE_FOLDER_ID: "1ygoQq54ta29ioWRB3q0L3bsuzgRpBmu7",
+  VACATION_LEAVE_DOCS_FOLDER_ID: "",
+  SICK_LEAVE_DOCS_FOLDER_ID: "1nRP8ddrU_6AJET_wNVjEgk-bu-RC3CVy3b9LGoMTvBZGfLVa4iI5TSDKvJZgg3xMTQa7gsPT",
+  LOCATOR_DOCS_FOLDER_ID: "1xyhAbTA8TC2hCF71rTXid8wnqwoHk04zS7ppge1x2yQ-pe9LRAbKvuhLgGT8N9OaM0YuoQml",
+  TRAVEL_DOCS_FOLDER_ID: "15QgvWTYRBqrchefFHbHGPuzNigSPMgHeOBOUnCqV1sor8vCZ7RaCHkZsVd0GqaK9L50Eas9B",
+  WEB_APP_EXEC_URL: "https://script.google.com/a/macros/deped.gov.ph/s/AKfycbwP-yfbhysmX0dqKM3Saicbk2ULPFq8wXO8Q69OJzTRZk35pVBsjtaLLzpwCRk3VUCy/exec",
+  LINKS_TAB: "Portal_Links",
+  SUMMARY_TAB: "SUMMARY",
+  TRAVEL_LOGS_TAB: "Travel_Logs",
+  HR_REQUESTS_TAB: "HR_Requests",
+  PROFILE_UPDATES_TAB: "Profile_Updates",
+  ANNOUNCEMENTS_TAB: "Announcements",
+  WELLNESS_ALLOWANCE: 5,
+  PRINCIPAL_EMAIL: "nerwin.ibarrientos@deped.gov.ph",
+  ADMIN_EMP_IDS: [],
+  CREATED_BY_LINE: "Created and Developed by: El Interino",
+  CREATED_DATE_LINE: "November 20, 2026"
+};
+
+const ROOT_DTR_FOLDER_ID = PORTAL_CFG.ROOT_DTR_FOLDER_ID;
+const ROOT_LEAVE_FOLDER_ID = PORTAL_CFG.ROOT_LEAVE_FOLDER_ID;

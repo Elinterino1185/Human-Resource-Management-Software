@@ -3,8 +3,10 @@ import type { Database } from 'sql.js';
 import { commitSqliteChanges, getSqliteDbHandle } from '../../serverSqlite.ts';
 import {
   compute201Completeness,
+  findOverlappingActiveFilings,
   formatControlNumber,
   hasOfficialTrackingNumber,
+  HR_DOC_REQUEST_TYPES,
   isValidIsoDate,
   nextTrackingSequence,
   sanitizeUploadFileName,
@@ -12,13 +14,22 @@ import {
 } from '../utils/hrRules.ts';
 import { buildDocumentSyncKey } from '../utils/hrSyncRules.ts';
 import type {
+  FilingConflictItem,
   Hr201Document,
+  HrDocRequestStatus,
+  HrDocRequestType,
+  HrDocumentRequest,
   HrEmployeeAccount,
   HrLeaveApplication,
   HrLocatorSlip,
   HrLocatorType,
   HrPersonnelRecord,
+  HrProfileUpdateFieldKey,
+  HrProfileUpdateRequest,
+  HrProfileUpdateStatus,
   HrRequestStatus,
+  HrSchoolMemoItem,
+  HrSchoolMemoKind,
   HrSummaryPayload,
   HrTravelAccompanyingPerson,
   HrTravelAuthority,
@@ -392,6 +403,9 @@ export async function getHrSummarySqlite(): Promise<HrSummaryPayload> {
   );
   const leaves = allRows(db, 'SELECT status FROM hr_leave_applications');
   const travels = allRows(db, 'SELECT status FROM hr_travel_authorities');
+  const docRequests = allRows(db, 'SELECT status FROM hr_doc_requests');
+  const profileUpdates = allRows(db, 'SELECT status FROM hr_profile_update_requests');
+  const memoCountRow = oneRow(db, 'SELECT COUNT(*) AS cnt FROM hr_school_memos');
 
   const docsByEmp = new Map<string, { category: Hr201Document['category'] }[]>();
   let verifiedDocuments = 0;
@@ -431,6 +445,12 @@ export async function getHrSummarySqlite(): Promise<HrSummaryPayload> {
       const st = str(t['status']);
       return st === 'Approved' || st === 'Completed';
     }).length,
+    pendingDocRequests: docRequests.filter((r) => {
+      const st = str(r['status']);
+      return st === 'Pending' || st === 'Processing';
+    }).length,
+    pendingProfileUpdates: profileUpdates.filter((p) => str(p['status']) === 'Pending').length,
+    schoolMemosCount: Number(memoCountRow?.['cnt'] || 0),
   };
 }
 
@@ -1771,4 +1791,652 @@ export async function deleteHrLocatorSlipSqlite(id: number): Promise<boolean> {
   commitSqliteChanges();
   return true;
 }
+
+// ---- HR Document & Certificate Requests ----
+
+const VALID_DOC_REQ_TYPES = new Set<string>(HR_DOC_REQUEST_TYPES);
+const VALID_DOC_REQ_STATUSES = new Set<string>([
+  'Pending',
+  'Processing',
+  'Ready',
+  'Released',
+  'Disapproved',
+  'Cancelled',
+]);
+
+function mapDocRequest(row: SqlRow): HrDocumentRequest {
+  const rawType = str(row['doc_type']);
+  const docType: HrDocRequestType = VALID_DOC_REQ_TYPES.has(rawType)
+    ? (rawType as HrDocRequestType)
+    : 'Others';
+  const rawStatus = str(row['status']);
+  const status: HrDocRequestStatus = VALID_DOC_REQ_STATUSES.has(rawStatus)
+    ? (rawStatus as HrDocRequestStatus)
+    : 'Pending';
+  const hasAttCol = row['has_attachment'];
+  const attUrl = str(row['attachment_data_url']);
+  return {
+    id: Number(row['id']),
+    controlNo: str(row['control_no']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    empNo: str(row['emp_no']),
+    department: str(row['department']) || 'JHS',
+    positionTitle: str(row['position_title']),
+    docType,
+    otherDocType: str(row['other_doc_type']),
+    purpose: str(row['purpose']),
+    firstDayOfService: str(row['first_day_of_service']),
+    hasAttachment:
+      hasAttCol !== undefined ? Boolean(Number(hasAttCol)) : attUrl.length > 0,
+    attachmentFileName: str(row['attachment_file_name']),
+    attachmentMimeType: str(row['attachment_mime_type']),
+    attachmentSizeBytes: Number(row['attachment_size_bytes'] || 0),
+    status,
+    hrRemarks: str(row['hr_remarks']),
+    processedBy: str(row['processed_by']),
+    processedAt: str(row['processed_at']),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+    updatedAt: str(row['updated_at']) || new Date().toISOString(),
+  };
+}
+
+const DOC_REQ_META_COLS = `
+  id, control_no, employee_key, employee_name, emp_no, department, position_title,
+  doc_type, other_doc_type, purpose, first_day_of_service,
+  attachment_file_name, attachment_mime_type, attachment_size_bytes,
+  (length(attachment_data_url) > 0) AS has_attachment,
+  status, hr_remarks, processed_by, processed_at, created_at, updated_at
+`;
+
+export async function listHrDocRequestsSqlite(employeeKey?: string): Promise<HrDocumentRequest[]> {
+  const db = await getSqliteDbHandle();
+  const rows = employeeKey
+    ? allRows(
+        db,
+        `SELECT ${DOC_REQ_META_COLS} FROM hr_doc_requests WHERE employee_key = ? ORDER BY created_at DESC, id DESC`,
+        [employeeKey]
+      )
+    : allRows(
+        db,
+        `SELECT ${DOC_REQ_META_COLS} FROM hr_doc_requests ORDER BY created_at DESC, id DESC`
+      );
+  return rows.map(mapDocRequest);
+}
+
+export async function getHrDocRequestByIdSqlite(id: number): Promise<HrDocumentRequest | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(
+    db,
+    `SELECT ${DOC_REQ_META_COLS} FROM hr_doc_requests WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  return row ? mapDocRequest(row) : null;
+}
+
+export async function getHrDocRequestAttachmentSqlite(id: number): Promise<{
+  employeeKey: string;
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+} | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(
+    db,
+    `SELECT employee_key, attachment_file_name, attachment_mime_type, attachment_data_url
+     FROM hr_doc_requests WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  if (!row) return null;
+  return {
+    employeeKey: str(row['employee_key']),
+    fileName: str(row['attachment_file_name']) || 'attachment',
+    mimeType: str(row['attachment_mime_type']) || 'application/octet-stream',
+    fileDataUrl: str(row['attachment_data_url']),
+  };
+}
+
+export async function createHrDocRequestSqlite(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  docType: HrDocRequestType;
+  otherDocType: string;
+  purpose: string;
+  firstDayOfService: string;
+  attachmentFileName: string;
+  attachmentMimeType: string;
+  attachmentSizeBytes: number;
+  attachmentDataUrl: string;
+}): Promise<HrDocumentRequest> {
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+  const year = Number(nowIso.slice(0, 4)) || new Date().getFullYear();
+  let insertedId = 0;
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    runStmt(
+      db,
+      `INSERT INTO hr_doc_requests (
+         control_no, employee_key, employee_name, emp_no, department, position_title,
+         doc_type, other_doc_type, purpose, first_day_of_service,
+         attachment_file_name, attachment_mime_type, attachment_size_bytes, attachment_data_url,
+         status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-HR-${randomUUID()}`,
+        s(input.employeeKey, 160),
+        s(input.employeeName, 180),
+        s(input.empNo, 80),
+        s(input.department, 40) || 'JHS',
+        s(input.positionTitle, 140),
+        input.docType,
+        s(input.otherDocType, 200),
+        s(input.purpose, 800),
+        isValidIsoDate(input.firstDayOfService) ? input.firstDayOfService : '',
+        input.attachmentDataUrl ? sanitizeUploadFileName(input.attachmentFileName) : '',
+        s(input.attachmentMimeType, 80),
+        Math.max(0, Number(input.attachmentSizeBytes) || 0),
+        input.attachmentDataUrl || '',
+        nowIso,
+        nowIso,
+      ]
+    );
+    insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+    const controlNo = formatControlNumber('HR', year, insertedId);
+    runStmt(db, 'UPDATE hr_doc_requests SET control_no = ? WHERE id = ?', [controlNo, insertedId]);
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(
+    db,
+    `SELECT ${DOC_REQ_META_COLS} FROM hr_doc_requests WHERE id = ?`,
+    [insertedId]
+  );
+  if (!saved) throw new Error('Failed to load created document request.');
+  return mapDocRequest(saved);
+}
+
+export async function updateHrDocRequestStatusSqlite(
+  id: number,
+  params: {
+    status?: HrDocRequestStatus;
+    hrRemarks?: string;
+    processedBy?: string;
+  }
+): Promise<HrDocumentRequest | null> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_doc_requests WHERE id = ?', [id]);
+  if (!existing) return null;
+
+  const nowIso = new Date().toISOString();
+  const sets: string[] = ['updated_at = ?'];
+  const vals: (string | number | null)[] = [nowIso];
+
+  if (params.status) {
+    sets.push('status = ?');
+    vals.push(params.status);
+    if (params.status !== 'Pending') {
+      sets.push('processed_at = ?');
+      vals.push(nowIso);
+    }
+  }
+  if (params.hrRemarks !== undefined) {
+    sets.push('hr_remarks = ?');
+    vals.push(s(params.hrRemarks, 600));
+  }
+  if (params.processedBy !== undefined) {
+    sets.push('processed_by = ?');
+    vals.push(s(params.processedBy, 140));
+  }
+
+  vals.push(id);
+  runStmt(db, `UPDATE hr_doc_requests SET ${sets.join(', ')} WHERE id = ?`, vals);
+  commitSqliteChanges();
+  const updated = oneRow(
+    db,
+    `SELECT ${DOC_REQ_META_COLS} FROM hr_doc_requests WHERE id = ?`,
+    [id]
+  );
+  return updated ? mapDocRequest(updated) : null;
+}
+
+export async function deleteHrDocRequestSqlite(id: number): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_doc_requests WHERE id = ?', [id]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_doc_requests WHERE id = ?', [id]);
+  commitSqliteChanges();
+  return true;
+}
+
+// ---- Employee Profile Correction Requests ----
+
+const PROFILE_FIELD_TO_SQL_COL: Record<HrProfileUpdateFieldKey, string | null> = {
+  email: 'email',
+  mobileNumber: 'mobile_number',
+  residentialAddress: 'residential_address',
+  positionTitle: 'position_title',
+  plantillaItemNo: 'plantilla_item_no',
+  dateOfOriginalAppointment: 'date_of_original_appointment',
+  dateOfLastPromotion: 'date_of_last_promotion',
+  tin: 'tin',
+  gsisNo: 'gsis_no',
+  philhealthNo: 'philhealth_no',
+  pagibigNo: 'pagibig_no',
+  prcLicenseNo: 'prc_license_no',
+  eligibility: 'eligibility',
+  highestEducation: 'highest_education',
+  other: null,
+};
+
+function mapProfileUpdate(row: SqlRow): HrProfileUpdateRequest {
+  const rawKey = str(row['field_key']);
+  const fieldKey: HrProfileUpdateFieldKey = Object.prototype.hasOwnProperty.call(
+    PROFILE_FIELD_TO_SQL_COL,
+    rawKey
+  )
+    ? (rawKey as HrProfileUpdateFieldKey)
+    : 'other';
+  const rawStatus = str(row['status']);
+  const status: HrProfileUpdateStatus =
+    rawStatus === 'Approved' || rawStatus === 'Disapproved' ? rawStatus : 'Pending';
+  return {
+    id: Number(row['id']),
+    controlNo: str(row['control_no']),
+    employeeKey: str(row['employee_key']),
+    employeeName: str(row['employee_name']),
+    empNo: str(row['emp_no']),
+    fieldKey,
+    fieldLabel: str(row['field_label']),
+    currentValue: str(row['current_value']),
+    newValue: str(row['new_value']),
+    remarks: str(row['remarks']),
+    status,
+    reviewedBy: str(row['reviewed_by']),
+    reviewerRemarks: str(row['reviewer_remarks']),
+    reviewedAt: str(row['reviewed_at']),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+    updatedAt: str(row['updated_at']) || new Date().toISOString(),
+  };
+}
+
+export async function listHrProfileUpdatesSqlite(
+  employeeKey?: string
+): Promise<HrProfileUpdateRequest[]> {
+  const db = await getSqliteDbHandle();
+  const rows = employeeKey
+    ? allRows(
+        db,
+        'SELECT * FROM hr_profile_update_requests WHERE employee_key = ? ORDER BY created_at DESC, id DESC',
+        [employeeKey]
+      )
+    : allRows(db, 'SELECT * FROM hr_profile_update_requests ORDER BY created_at DESC, id DESC');
+  return rows.map(mapProfileUpdate);
+}
+
+export async function createHrProfileUpdateSqlite(input: {
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  fieldKey: HrProfileUpdateFieldKey;
+  fieldLabel: string;
+  currentValue: string;
+  newValue: string;
+  remarks: string;
+}): Promise<HrProfileUpdateRequest> {
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+  const year = Number(nowIso.slice(0, 4)) || new Date().getFullYear();
+  let insertedId = 0;
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    runStmt(
+      db,
+      `INSERT INTO hr_profile_update_requests (
+         control_no, employee_key, employee_name, emp_no, field_key, field_label,
+         current_value, new_value, remarks, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-PU-${randomUUID()}`,
+        s(input.employeeKey, 160),
+        s(input.employeeName, 180),
+        s(input.empNo, 80),
+        input.fieldKey,
+        s(input.fieldLabel, 140),
+        s(input.currentValue, 300),
+        s(input.newValue, 300),
+        s(input.remarks, 600),
+        nowIso,
+        nowIso,
+      ]
+    );
+    insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+    const controlNo = formatControlNumber('PU', year, insertedId);
+    runStmt(db, 'UPDATE hr_profile_update_requests SET control_no = ? WHERE id = ?', [
+      controlNo,
+      insertedId,
+    ]);
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db, 'SELECT * FROM hr_profile_update_requests WHERE id = ?', [insertedId]);
+  if (!saved) throw new Error('Failed to load created profile update request.');
+  return mapProfileUpdate(saved);
+}
+
+export async function updateHrProfileUpdateStatusSqlite(
+  id: number,
+  params: {
+    status: HrProfileUpdateStatus;
+    reviewedBy?: string;
+    reviewerRemarks?: string;
+    applyToProfile?: boolean;
+  }
+): Promise<HrProfileUpdateRequest | null> {
+  const db = await getSqliteDbHandle();
+  const existingRow = oneRow(db, 'SELECT * FROM hr_profile_update_requests WHERE id = ?', [id]);
+  if (!existingRow) return null;
+
+  const existing = mapProfileUpdate(existingRow);
+  const nowIso = new Date().toISOString();
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    runStmt(
+      db,
+      `UPDATE hr_profile_update_requests
+       SET status = ?, reviewed_by = ?, reviewer_remarks = ?, reviewed_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        params.status,
+        params.reviewedBy !== undefined ? s(params.reviewedBy, 140) : existing.reviewedBy,
+        params.reviewerRemarks !== undefined
+          ? s(params.reviewerRemarks, 600)
+          : existing.reviewerRemarks,
+        params.status === 'Pending' ? '' : nowIso,
+        nowIso,
+        id,
+      ]
+    );
+
+    if (params.status === 'Approved' && params.applyToProfile !== false) {
+      const targetCol = PROFILE_FIELD_TO_SQL_COL[existing.fieldKey];
+      if (targetCol) {
+        const cleanVal = s(existing.newValue, 300);
+        const isDateCol =
+          targetCol === 'date_of_original_appointment' || targetCol === 'date_of_last_promotion';
+        if (!isDateCol || !cleanVal || isValidIsoDate(cleanVal)) {
+          const personnelExists = oneRow(
+            db,
+            'SELECT id FROM hr_personnel_records WHERE employee_key = ?',
+            [existing.employeeKey]
+          );
+          if (personnelExists) {
+            runStmt(
+              db,
+              `UPDATE hr_personnel_records SET ${targetCol} = ?, updated_at = ? WHERE employee_key = ?`,
+              [cleanVal, nowIso, existing.employeeKey]
+            );
+          } else {
+            runStmt(
+              db,
+              `INSERT INTO hr_personnel_records (
+                 employee_key, emp_no, full_name, department, position_title, ${targetCol}, updated_at
+               ) VALUES (?, ?, ?, 'JHS', '', ?, ?)`,
+              [existing.employeeKey, existing.empNo, existing.employeeName, cleanVal, nowIso]
+            );
+          }
+          if (targetCol === 'position_title') {
+            runStmt(
+              db,
+              'UPDATE hr_employee_accounts SET position_title = ?, updated_at = ? WHERE employee_key = ?',
+              [cleanVal, nowIso, existing.employeeKey]
+            );
+          }
+        }
+      }
+    }
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+
+  commitSqliteChanges();
+  const updated = oneRow(db, 'SELECT * FROM hr_profile_update_requests WHERE id = ?', [id]);
+  return updated ? mapProfileUpdate(updated) : null;
+}
+
+export async function deleteHrProfileUpdateSqlite(id: number): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_profile_update_requests WHERE id = ?', [id]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_profile_update_requests WHERE id = ?', [id]);
+  commitSqliteChanges();
+  return true;
+}
+
+// ---- School Memoranda & Monthly Calendars ----
+
+const MEMO_META_COLS = `
+  id, title, memo_number, series, kind, calendar_month, issued_date, description,
+  file_name, mime_type, file_size_bytes,
+  (length(file_data_url) > 0) AS has_file,
+  uploaded_by, created_at, updated_at
+`;
+
+function mapSchoolMemo(row: SqlRow): HrSchoolMemoItem {
+  const rawKind = str(row['kind']);
+  const kind: HrSchoolMemoKind = rawKind === 'calendar' ? 'calendar' : 'memo';
+  const hasFileCol = row['has_file'];
+  const fileUrl = str(row['file_data_url']);
+  return {
+    id: Number(row['id']),
+    title: str(row['title']),
+    memoNumber: str(row['memo_number']),
+    series: str(row['series']),
+    kind,
+    calendarMonth: str(row['calendar_month']),
+    issuedDate: str(row['issued_date']),
+    description: str(row['description']),
+    fileName: str(row['file_name']),
+    mimeType: str(row['mime_type']),
+    fileSizeBytes: Number(row['file_size_bytes'] || 0),
+    hasFile: hasFileCol !== undefined ? Boolean(Number(hasFileCol)) : fileUrl.length > 0,
+    uploadedBy: str(row['uploaded_by']),
+    createdAt: str(row['created_at']) || new Date().toISOString(),
+    updatedAt: str(row['updated_at']) || new Date().toISOString(),
+  };
+}
+
+export async function listHrSchoolMemosSqlite(kind?: HrSchoolMemoKind): Promise<HrSchoolMemoItem[]> {
+  const db = await getSqliteDbHandle();
+  const rows = kind
+    ? allRows(
+        db,
+        `SELECT ${MEMO_META_COLS} FROM hr_school_memos WHERE kind = ? ORDER BY issued_date DESC, created_at DESC, id DESC`,
+        [kind]
+      )
+    : allRows(
+        db,
+        `SELECT ${MEMO_META_COLS} FROM hr_school_memos ORDER BY issued_date DESC, created_at DESC, id DESC`
+      );
+  return rows.map(mapSchoolMemo);
+}
+
+export async function getHrSchoolMemoFileSqlite(id: number): Promise<{
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+} | null> {
+  const db = await getSqliteDbHandle();
+  const row = oneRow(
+    db,
+    'SELECT file_name, mime_type, file_data_url FROM hr_school_memos WHERE id = ? LIMIT 1',
+    [id]
+  );
+  if (!row) return null;
+  return {
+    fileName: str(row['file_name']) || 'memorandum',
+    mimeType: str(row['mime_type']) || 'application/pdf',
+    fileDataUrl: str(row['file_data_url']),
+  };
+}
+
+export async function createHrSchoolMemoSqlite(input: {
+  title: string;
+  memoNumber: string;
+  series: string;
+  kind: HrSchoolMemoKind;
+  calendarMonth: string;
+  issuedDate: string;
+  description: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  fileDataUrl: string;
+  uploadedBy: string;
+}): Promise<HrSchoolMemoItem> {
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+  runStmt(
+    db,
+    `INSERT INTO hr_school_memos (
+       title, memo_number, series, kind, calendar_month, issued_date, description,
+       file_name, mime_type, file_size_bytes, file_data_url, uploaded_by, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      s(input.title, 220),
+      s(input.memoNumber, 80),
+      s(input.series, 20),
+      input.kind === 'calendar' ? 'calendar' : 'memo',
+      s(input.calendarMonth, 40),
+      isValidIsoDate(input.issuedDate) ? input.issuedDate : nowIso.slice(0, 10),
+      s(input.description, 1000),
+      input.fileDataUrl ? sanitizeUploadFileName(input.fileName) : '',
+      s(input.mimeType, 80),
+      Math.max(0, Number(input.fileSizeBytes) || 0),
+      input.fileDataUrl || '',
+      s(input.uploadedBy, 140) || 'HR Administrator',
+      nowIso,
+      nowIso,
+    ]
+  );
+  const insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+  commitSqliteChanges();
+  const saved = oneRow(db, `SELECT ${MEMO_META_COLS} FROM hr_school_memos WHERE id = ?`, [
+    insertedId,
+  ]);
+  if (!saved) throw new Error('Failed to load created school memo.');
+  return mapSchoolMemo(saved);
+}
+
+export async function deleteHrSchoolMemoSqlite(id: number): Promise<boolean> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_school_memos WHERE id = ?', [id]);
+  if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_school_memos WHERE id = ?', [id]);
+  commitSqliteChanges();
+  return true;
+}
+
+// ---- Filing Overlap Detection & Supersede Helpers ----
+
+export async function findOverlappingFilingsSqlite(params: {
+  employeeKey: string;
+  startDate: string;
+  endDate: string;
+  excludeKind?: 'leave' | 'travel' | 'locator';
+  excludeId?: number;
+}): Promise<FilingConflictItem[]> {
+  const db = await getSqliteDbHandle();
+  const leaves = allRows(db, 'SELECT * FROM hr_leave_applications WHERE employee_key = ?', [
+    params.employeeKey,
+  ]).map(mapLeave);
+  const travels = allRows(db, 'SELECT * FROM hr_travel_authorities WHERE employee_key = ?', [
+    params.employeeKey,
+  ]).map(mapTravel);
+  const locators = allRows(db, 'SELECT * FROM hr_locator_slips WHERE employee_key = ?', [
+    params.employeeKey,
+  ]).map(mapLocator);
+
+  return findOverlappingActiveFilings({
+    employeeKey: params.employeeKey,
+    startDate: params.startDate,
+    endDate: params.endDate,
+    excludeKind: params.excludeKind,
+    excludeId: params.excludeId,
+    leaves,
+    travels,
+    locators,
+  });
+}
+
+export async function supersedeOverlappingFilingsSqlite(params: {
+  employeeKey: string;
+  startDate: string;
+  endDate: string;
+  supersededByControlNo: string;
+  supersededByLabel: string;
+  excludeKind?: 'leave' | 'travel' | 'locator';
+  excludeId?: number;
+}): Promise<FilingConflictItem[]> {
+  const conflicts = await findOverlappingFilingsSqlite(params);
+  if (conflicts.length === 0) return [];
+
+  const db = await getSqliteDbHandle();
+  const nowIso = new Date().toISOString();
+  const note = `Superseded by ${params.supersededByControlNo}${
+    params.supersededByLabel ? ` (${params.supersededByLabel})` : ''
+  }`;
+
+  db.run('BEGIN TRANSACTION');
+  try {
+    for (const c of conflicts) {
+      if (c.kind === 'leave') {
+        runStmt(
+          db,
+          `UPDATE hr_leave_applications
+           SET status = 'Disapproved', approver_remarks = ?, decided_at = ?, updated_at = ?
+           WHERE id = ?`,
+          [note, nowIso, nowIso, c.id]
+        );
+      } else if (c.kind === 'travel') {
+        runStmt(
+          db,
+          `UPDATE hr_travel_authorities
+           SET status = 'Disapproved', approver_remarks = ?, decided_at = ?, updated_at = ?
+           WHERE id = ?`,
+          [note, nowIso, nowIso, c.id]
+        );
+      } else if (c.kind === 'locator') {
+        runStmt(
+          db,
+          `UPDATE hr_locator_slips
+           SET status = 'Disapproved', approver_remarks = ?, decided_at = ?, updated_at = ?
+           WHERE id = ?`,
+          [note, nowIso, nowIso, c.id]
+        );
+      }
+    }
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
+  }
+  commitSqliteChanges();
+  return conflicts;
+}
+
 

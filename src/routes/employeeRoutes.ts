@@ -1,24 +1,35 @@
 import express, { NextFunction, Request, Response } from 'express';
 import {
   createHr201Document,
+  createHrDocRequest,
   createHrLeaveApplication,
   createHrLocatorSlip,
+  createHrProfileUpdate,
   createHrTravelAuthority,
   deleteHr201Document,
   findHrPersonnelByEmail,
+  findOverlappingFilings,
   getHr201DocumentById,
+  getHrDocRequestAttachment,
+  getHrDocRequestById,
   getHrEmployeeAccountByGoogleEmail,
   getHrEmployeeAccountByKey,
   getHrEmployeeAccountByLogin,
   getHrLeaveById,
   getHrLocatorById,
   getHrPersonnelByKey,
+  getHrSchoolMemoFile,
   getHrTravelById,
   listHr201Documents,
+  listHrDocRequests,
   listHrLeaveApplicationsForEmployee,
   listHrLocatorSlipsForEmployee,
+  listHrProfileUpdates,
+  listHrSchoolMemos,
   listHrTravelAuthoritiesForEmployee,
+  supersedeOverlappingFilings,
   touchHrEmployeeLastLogin,
+  updateHrDocRequestStatus,
   updateHrEmployeePassword,
   updateHrLeaveStatus,
   updateHrLocatorStatus,
@@ -26,6 +37,11 @@ import {
   updateHrTravelStatus,
 } from '../db/hrService.ts';
 import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
+import {
+  computeEmployeePortalBalancesAndMeta,
+  getEmployeeDtrSummaryForPeriod,
+} from '../utils/employeeDtrServer.ts';
+import { validateLeaveFilingRules } from '../utils/cscLeaveRules.ts';
 import {
   generateOpaqueSessionToken,
   hashEmployeePassword,
@@ -41,17 +57,22 @@ import {
   calculateCalendarDaysInclusive,
   calculateWorkingDaysInclusive,
   HR_201_CHECKLIST,
+  HR_DOC_REQUEST_TYPES,
   HR_LOCATOR_TYPES,
+  HR_PROFILE_UPDATE_FIELDS,
   HR_TRAVEL_FUND_SOURCES,
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
   isValidIsoDate,
   sanitizeUploadFileName,
   validate201FileDataUrl,
+  validateMemoFileDataUrl,
 } from '../utils/hrRules.ts';
 import type {
   EmployeeSessionInfo,
+  HrDocRequestType,
   HrLocatorType,
+  HrProfileUpdateFieldKey,
   HrTravelFundSource,
   HrTravelScope,
   HrTravelType,
@@ -143,6 +164,9 @@ export interface SchoolHeaderProvider {
     hrmoName: string;
     hrmoTitle: string;
     certifiedByName: string;
+    certifiedByTitle?: string;
+    preparedByName?: string;
+    preparedByTitle?: string;
     approvedByName: string;
     approvedByTitle: string;
   }>;
@@ -356,15 +380,40 @@ export function createEmployeeRouter(
   router.get('/me', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
     try {
       const s = req.employeeSession!;
-      const [profile, documents, leaveApplications, travelAuthorities, locatorSlips, schoolHeader] =
-        await Promise.all([
-          getHrPersonnelByKey(s.employeeKey),
-          listHr201Documents(s.employeeKey),
-          listHrLeaveApplicationsForEmployee(s.employeeKey),
-          listHrTravelAuthoritiesForEmployee(s.employeeKey),
-          listHrLocatorSlipsForEmployee(s.employeeKey),
-          getSchoolHeader(),
-        ]);
+      const [
+        profile,
+        documents,
+        leaveApplications,
+        travelAuthorities,
+        locatorSlips,
+        hrRequests,
+        profileUpdateRequests,
+        schoolMemos,
+        schoolHeader,
+      ] = await Promise.all([
+        getHrPersonnelByKey(s.employeeKey),
+        listHr201Documents(s.employeeKey),
+        listHrLeaveApplicationsForEmployee(s.employeeKey),
+        listHrTravelAuthoritiesForEmployee(s.employeeKey),
+        listHrLocatorSlipsForEmployee(s.employeeKey),
+        listHrDocRequests(s.employeeKey),
+        listHrProfileUpdates(s.employeeKey),
+        listHrSchoolMemos(),
+        getSchoolHeader(),
+      ]);
+
+      const { balances, employeeCompensation } = await computeEmployeePortalBalancesAndMeta({
+        employeeKey: s.employeeKey,
+        empNo: profile?.empNo || s.empNo,
+        fullName: profile?.fullName || s.employeeName,
+        department: profile?.department || s.department,
+        positionTitle: profile?.positionTitle || s.positionTitle,
+        leaveApplications,
+      });
+
+      const hasAppointment201 = documents.some(
+        (d) => d.category === 'appointment' && d.hasFile
+      );
 
       const { token: _t, expiresAt: _e, ...publicSession } = s;
       res.json({
@@ -380,11 +429,81 @@ export function createEmployeeRouter(
         leaveApplications,
         travelAuthorities,
         locatorSlips,
+        hrRequests,
+        profileUpdateRequests,
+        schoolMemos,
+        balances,
+        hasAppointment201,
+        employeeCompensation,
         schoolHeader,
       });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to load your employee portal.',
+      });
+    }
+  });
+
+  // ---- Monthly CS Form 48 DTR View ----
+  router.get('/dtr', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
+    try {
+      const s = req.employeeSession!;
+      const now = new Date();
+      const rawMonth = Number(req.query.month || now.getMonth() + 1);
+      const rawYear = Number(req.query.year || now.getFullYear());
+      const month = Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12
+        ? rawMonth
+        : now.getMonth() + 1;
+      const year = Number.isInteger(rawYear) && rawYear >= 2000 && rawYear <= 2100
+        ? rawYear
+        : now.getFullYear();
+
+      const profile = await getHrPersonnelByKey(s.employeeKey);
+      const payload = await getEmployeeDtrSummaryForPeriod({
+        employeeKey: s.employeeKey,
+        empNo: profile?.empNo || s.empNo,
+        fullName: profile?.fullName || s.employeeName,
+        month,
+        year,
+      });
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load your monthly DTR.',
+      });
+    }
+  });
+
+  // ---- Pre-Submit Filing Overlap Check ----
+  router.post('/check-overlap', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
+    try {
+      const s = req.employeeSession!;
+      const b = (req.body || {}) as Record<string, unknown>;
+      const startDate = str(b.startDate, 20);
+      const endDate = str(b.endDate || b.startDate, 20);
+      if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || endDate < startDate) {
+        res.status(400).json({ error: 'Enter valid start and end dates.' });
+        return;
+      }
+      const excludeKind =
+        b.excludeKind === 'leave' || b.excludeKind === 'travel' || b.excludeKind === 'locator'
+          ? b.excludeKind
+          : undefined;
+      const excludeId =
+        typeof b.excludeId === 'number' && Number.isSafeInteger(b.excludeId)
+          ? b.excludeId
+          : undefined;
+      const conflicts = await findOverlappingFilings({
+        employeeKey: s.employeeKey,
+        startDate,
+        endDate,
+        excludeKind,
+        excludeId,
+      });
+      res.json({ conflicts });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to check filing schedule.',
       });
     }
   });
@@ -547,6 +666,7 @@ export function createEmployeeRouter(
       const leaveTypeLabel = str(b.leaveTypeLabel, 140);
       const startDate = str(b.startDate, 20);
       const endDate = str(b.endDate, 20);
+      const todayIso = new Date().toISOString().slice(0, 10);
 
       if (!leaveTypeId || !leaveTypeLabel) {
         res.status(400).json({ error: 'Select a leave type.' });
@@ -558,33 +678,106 @@ export function createEmployeeRouter(
       }
 
       const workingDays = calculateWorkingDaysInclusive(startDate, endDate);
-      if (workingDays <= 0 || workingDays > 365) {
-        res.status(400).json({
-          error: 'Selected dates must include at least one working weekday (Mon–Fri).',
+      const [profile, existingLeaves] = await Promise.all([
+        getHrPersonnelByKey(s.employeeKey),
+        listHrLeaveApplicationsForEmployee(s.employeeKey),
+      ]);
+      const { balances, matchedEmployee, employeeCompensation } =
+        await computeEmployeePortalBalancesAndMeta({
+          employeeKey: s.employeeKey,
+          empNo: profile?.empNo || s.empNo,
+          fullName: profile?.fullName || s.employeeName,
+          department: profile?.department || s.department,
+          positionTitle: profile?.positionTitle || s.positionTitle,
+          leaveApplications: existingLeaves,
+          year: Number(startDate.slice(0, 4)) || undefined,
+        });
+
+      const ruleCheck = validateLeaveFilingRules({
+        leaveTypeId,
+        startDate,
+        endDate,
+        workingDays,
+        todayIso,
+        allowBackdated: false,
+        employee: matchedEmployee || {
+          department: ((profile?.department || s.department || 'JHS') as 'JHS' | 'SHS' | 'NTP'),
+          positionTitle: profile?.positionTitle || s.positionTitle,
+        },
+        existingLeaves,
+        availableCredits: {
+          vlRemaining: balances.vlAvailable,
+          wellnessRemaining: balances.wellnessRemaining,
+          splRemaining: balances.splRemaining,
+        },
+      });
+      if (!ruleCheck.ok) {
+        res.status(400).json({ error: ruleCheck.error });
+        return;
+      }
+
+      const conflicts = await findOverlappingFilings({
+        employeeKey: s.employeeKey,
+        startDate,
+        endDate,
+      });
+      if (conflicts.length > 0 && b.confirmSupersede !== true) {
+        res.status(409).json({
+          code: 'SUPERSEDE_CONFIRM_REQUIRED',
+          error:
+            'You already have an active leave, travel, or locator filing covering these dates.',
+          conflicts,
         });
         return;
       }
 
-      const profile = await getHrPersonnelByKey(s.employeeKey);
+      const balanceAtFiling =
+        leaveTypeId === 'wellness'
+          ? balances.wellnessRemaining
+          : leaveTypeId === 'spl'
+          ? balances.splRemaining
+          : leaveTypeId === 'vl_paid' || leaveTypeId === 'fl'
+          ? balances.vlAvailable
+          : leaveTypeId === 'sl_paid'
+          ? balances.category === 'teaching'
+            ? balances.vscAvailable
+            : balances.slAvailable
+          : leaveTypeId === 'solo_parent'
+          ? balances.soloParentRemaining
+          : 0;
+
       const created = await createHrLeaveApplication({
         employeeKey: s.employeeKey,
         employeeName: profile?.fullName || s.employeeName,
         empNo: profile?.empNo || s.empNo,
         department: profile?.department || s.department || 'JHS',
         positionTitle: profile?.positionTitle || s.positionTitle,
-        monthlySalary: 0,
+        monthlySalary: employeeCompensation.basicMonthlySalary,
         leaveTypeId,
         leaveTypeLabel,
-        withPay: Boolean(b.withPay),
-        dateFiled: new Date().toISOString().slice(0, 10),
+        withPay: ruleCheck.paidDays === 0 ? false : Boolean(b.withPay),
+        dateFiled: todayIso,
         startDate,
         endDate,
         workingDays,
         commutation: b.commutation === 'Requested' ? 'Requested' : 'Not Requested',
         locationDetail: str(b.locationDetail, 240),
         reason: str(b.reason, 800),
-        creditBalanceAtFiling: 0,
+        creditBalanceAtFiling: balanceAtFiling,
       });
+
+      let superseded: Awaited<ReturnType<typeof supersedeOverlappingFilings>> = [];
+      if (conflicts.length > 0 && b.confirmSupersede === true) {
+        superseded = await supersedeOverlappingFilings({
+          employeeKey: s.employeeKey,
+          startDate,
+          endDate,
+          supersededByControlNo: created.controlNo,
+          supersededByLabel: created.leaveTypeLabel,
+          excludeKind: 'leave',
+          excludeId: created.id,
+        });
+      }
 
       emitSchoolHeadFilingEvent({
         type: 'filing_created',
@@ -595,7 +788,11 @@ export function createEmployeeRouter(
         status: created.status,
       });
 
-      res.status(201).json({ item: created });
+      res.status(201).json({
+        item: created,
+        warning: ruleCheck.warning,
+        superseded,
+      });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to submit leave application.',
@@ -644,6 +841,7 @@ export function createEmployeeRouter(
       const purpose = str(b.purpose, 800);
       const startDate = str(b.startDate, 20);
       const endDate = str(b.endDate, 20);
+      const todayIso = new Date().toISOString().slice(0, 10);
 
       if (!destination || !purpose) {
         res.status(400).json({ error: 'Destination and purpose of travel are required.' });
@@ -653,9 +851,30 @@ export function createEmployeeRouter(
         res.status(400).json({ error: 'Enter valid inclusive departure and return dates.' });
         return;
       }
+      if (startDate < todayIso) {
+        res.status(400).json({
+          error: `Backdated Authority to Travel filing is not allowed (${startDate} is earlier than ${todayIso}).`,
+        });
+        return;
+      }
       const estimatedDays = calculateCalendarDaysInclusive(startDate, endDate);
       if (estimatedDays <= 0 || estimatedDays > 365) {
         res.status(400).json({ error: 'Travel duration must be between 1 and 365 days.' });
+        return;
+      }
+
+      const conflicts = await findOverlappingFilings({
+        employeeKey: s.employeeKey,
+        startDate,
+        endDate,
+      });
+      if (conflicts.length > 0 && b.confirmSupersede !== true) {
+        res.status(409).json({
+          code: 'SUPERSEDE_CONFIRM_REQUIRED',
+          error:
+            'You already have an active leave, travel, or locator filing covering these dates.',
+          conflicts,
+        });
         return;
       }
 
@@ -684,7 +903,7 @@ export function createEmployeeRouter(
         department: profile?.department || s.department || 'JHS',
         positionTitle: profile?.positionTitle || s.positionTitle,
         accompanyingPersonnel: [],
-        dateFiled: new Date().toISOString().slice(0, 10),
+        dateFiled: todayIso,
         travelScope,
         travelType,
         destination,
@@ -699,6 +918,19 @@ export function createEmployeeRouter(
         itineraryNotes: str(b.itineraryNotes, 1000),
       });
 
+      let superseded: Awaited<ReturnType<typeof supersedeOverlappingFilings>> = [];
+      if (conflicts.length > 0 && b.confirmSupersede === true) {
+        superseded = await supersedeOverlappingFilings({
+          employeeKey: s.employeeKey,
+          startDate,
+          endDate,
+          supersededByControlNo: created.controlNo,
+          supersededByLabel: `Travel to ${created.destination}`,
+          excludeKind: 'travel',
+          excludeId: created.id,
+        });
+      }
+
       emitSchoolHeadFilingEvent({
         type: 'filing_created',
         kind: 'travel',
@@ -708,7 +940,7 @@ export function createEmployeeRouter(
         status: created.status,
       });
 
-      res.status(201).json({ item: created });
+      res.status(201).json({ item: created, superseded });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to submit travel request.',
@@ -755,10 +987,34 @@ export function createEmployeeRouter(
       const locatorDate = str(b.locatorDate, 20);
       const destination = str(b.destination, 240);
       const purpose = str(b.purpose, 600);
+      const todayIso = new Date().toISOString().slice(0, 10);
+
       if (!isValidIsoDate(locatorDate) || !destination || !purpose) {
         res.status(400).json({ error: 'Valid date, destination, and purpose are required.' });
         return;
       }
+      if (locatorDate < todayIso) {
+        res.status(400).json({
+          error: `Backdated Locator Slip filing is not allowed (${locatorDate} is earlier than ${todayIso}).`,
+        });
+        return;
+      }
+
+      const conflicts = await findOverlappingFilings({
+        employeeKey: s.employeeKey,
+        startDate: locatorDate,
+        endDate: locatorDate,
+      });
+      if (conflicts.length > 0 && b.confirmSupersede !== true) {
+        res.status(409).json({
+          code: 'SUPERSEDE_CONFIRM_REQUIRED',
+          error:
+            'You already have an active leave, travel, or locator filing covering this date.',
+          conflicts,
+        });
+        return;
+      }
+
       const rawType = str(b.locatorType, 40);
       const locatorType = (HR_LOCATOR_TYPES as readonly string[]).includes(rawType)
         ? (rawType as HrLocatorType)
@@ -772,13 +1028,26 @@ export function createEmployeeRouter(
         department: profile?.department || s.department || 'JHS',
         positionTitle: profile?.positionTitle || s.positionTitle,
         permanentStation: str(b.permanentStation, 180),
-        dateFiled: new Date().toISOString().slice(0, 10),
+        dateFiled: todayIso,
         locatorDate,
         timeRange: str(b.timeRange, 100),
         locatorType,
         destination,
         purpose,
       });
+
+      let superseded: Awaited<ReturnType<typeof supersedeOverlappingFilings>> = [];
+      if (conflicts.length > 0 && b.confirmSupersede === true) {
+        superseded = await supersedeOverlappingFilings({
+          employeeKey: s.employeeKey,
+          startDate: locatorDate,
+          endDate: locatorDate,
+          supersededByControlNo: created.controlNo,
+          supersededByLabel: `Locator: ${created.destination}`,
+          excludeKind: 'locator',
+          excludeId: created.id,
+        });
+      }
 
       emitSchoolHeadFilingEvent({
         type: 'filing_created',
@@ -789,7 +1058,7 @@ export function createEmployeeRouter(
         status: created.status,
       });
 
-      res.status(201).json({ item: created });
+      res.status(201).json({ item: created, superseded });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to submit locator slip.',
@@ -828,6 +1097,216 @@ export function createEmployeeRouter(
       }
     }
   );
+
+  // ---- Employee HR Document / Certificate Requests ----
+  router.post(
+    '/doc-requests',
+    requireEmployeeAuth,
+    largeJsonParser,
+    async (req: EmployeeRequest, res: Response) => {
+      try {
+        const s = req.employeeSession!;
+        const b = (req.body || {}) as Record<string, unknown>;
+        const rawType = str(b.docType, 100);
+        if (!(HR_DOC_REQUEST_TYPES as readonly string[]).includes(rawType)) {
+          res.status(400).json({ error: 'Select a valid document request type.' });
+          return;
+        }
+        const docType = rawType as HrDocRequestType;
+        const otherDocType = str(b.otherDocType, 200);
+        if (docType === 'Others' && !otherDocType) {
+          res.status(400).json({ error: 'Specify the requested document name.' });
+          return;
+        }
+        const purpose = str(b.purpose, 800);
+        if (!purpose) {
+          res.status(400).json({ error: 'State the purpose of your request.' });
+          return;
+        }
+        const firstDayRaw = str(b.firstDayOfService, 20);
+        const firstDayOfService = isValidIsoDate(firstDayRaw) ? firstDayRaw : '';
+
+        const rawAtt = typeof b.attachmentDataUrl === 'string' ? b.attachmentDataUrl.trim() : '';
+        const attCheck = validateMemoFileDataUrl(rawAtt);
+        if (!attCheck.ok) {
+          res.status(400).json({ error: attCheck.error || 'Invalid attachment.' });
+          return;
+        }
+
+        const profile = await getHrPersonnelByKey(s.employeeKey);
+        const created = await createHrDocRequest({
+          employeeKey: s.employeeKey,
+          employeeName: profile?.fullName || s.employeeName,
+          empNo: profile?.empNo || s.empNo,
+          department: profile?.department || s.department || 'JHS',
+          positionTitle: profile?.positionTitle || s.positionTitle,
+          docType,
+          otherDocType,
+          purpose,
+          firstDayOfService,
+          attachmentFileName: rawAtt ? sanitizeUploadFileName(str(b.attachmentFileName, 140)) : '',
+          attachmentMimeType: attCheck.mimeType,
+          attachmentSizeBytes: attCheck.approxBytes,
+          attachmentDataUrl: rawAtt,
+        });
+        res.status(201).json({ item: created });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to submit document request.',
+        });
+      }
+    }
+  );
+
+  router.get(
+    '/doc-requests/:id/attachment',
+    requireEmployeeAuth,
+    async (req: EmployeeRequest, res: Response) => {
+      try {
+        const s = req.employeeSession!;
+        const id = parsePositiveInt(String(req.params.id || ''));
+        if (!id) {
+          res.status(400).json({ error: 'Invalid request ID.' });
+          return;
+        }
+        const att = await getHrDocRequestAttachment(id);
+        if (!att || att.employeeKey !== s.employeeKey || !att.fileDataUrl) {
+          res.status(404).json({ error: 'Attachment not found.' });
+          return;
+        }
+        const check = validateMemoFileDataUrl(att.fileDataUrl);
+        if (!check.ok) {
+          res.status(422).json({ error: 'Stored attachment format is invalid.' });
+          return;
+        }
+        const commaIdx = att.fileDataUrl.indexOf(',');
+        const buffer = Buffer.from(commaIdx >= 0 ? att.fileDataUrl.slice(commaIdx + 1) : '', 'base64');
+        const safeName = sanitizeUploadFileName(att.fileName || 'attachment');
+        res.setHeader('Content-Type', check.mimeType || 'application/octet-stream');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.send(buffer);
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to download attachment.',
+        });
+      }
+    }
+  );
+
+  router.post(
+    '/doc-requests/:id/cancel',
+    requireEmployeeAuth,
+    async (req: EmployeeRequest, res: Response) => {
+      try {
+        const s = req.employeeSession!;
+        const id = parsePositiveInt(String(req.params.id || ''));
+        if (!id) {
+          res.status(400).json({ error: 'Invalid request ID.' });
+          return;
+        }
+        const existing = await getHrDocRequestById(id);
+        if (!existing || existing.employeeKey !== s.employeeKey) {
+          res.status(404).json({ error: 'Document request not found.' });
+          return;
+        }
+        if (existing.status !== 'Pending') {
+          res.status(403).json({
+            error: 'Only pending document requests can be cancelled.',
+          });
+          return;
+        }
+        const updated = await updateHrDocRequestStatus(id, { status: 'Cancelled' });
+        res.json({ item: updated });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to cancel document request.',
+        });
+      }
+    }
+  );
+
+  // ---- Employee 201 Profile Correction Requests ----
+  router.post(
+    '/profile-updates',
+    requireEmployeeAuth,
+    async (req: EmployeeRequest, res: Response) => {
+      try {
+        const s = req.employeeSession!;
+        const b = (req.body || {}) as Record<string, unknown>;
+        const rawKey = str(b.fieldKey, 60);
+        const fieldDef = HR_PROFILE_UPDATE_FIELDS.find((f) => f.key === rawKey);
+        if (!fieldDef) {
+          res.status(400).json({ error: 'Select a valid profile field to update.' });
+          return;
+        }
+        const newValue = str(b.newValue, 300);
+        if (!newValue) {
+          res.status(400).json({ error: 'Enter the requested new value.' });
+          return;
+        }
+        const profile = await getHrPersonnelByKey(s.employeeKey);
+        const currentFromProfile =
+          profile && fieldDef.key !== 'other'
+            ? String(
+                (profile as unknown as Record<string, unknown>)[fieldDef.key] ?? ''
+              )
+            : '';
+
+        const created = await createHrProfileUpdate({
+          employeeKey: s.employeeKey,
+          employeeName: profile?.fullName || s.employeeName,
+          empNo: profile?.empNo || s.empNo,
+          fieldKey: fieldDef.key as HrProfileUpdateFieldKey,
+          fieldLabel: fieldDef.label,
+          currentValue: currentFromProfile || str(b.currentValue, 300),
+          newValue,
+          remarks: str(b.remarks, 600),
+        });
+        res.status(201).json({ item: created });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to submit profile correction.',
+        });
+      }
+    }
+  );
+
+  // ---- School Memoranda & Monthly Calendar Files (Read-Only for Signed-In Employees) ----
+  router.get('/memos/:id/file', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
+    try {
+      const id = parsePositiveInt(String(req.params.id || ''));
+      if (!id) {
+        res.status(400).json({ error: 'Invalid memo ID.' });
+        return;
+      }
+      const memo = await getHrSchoolMemoFile(id);
+      if (!memo || !memo.fileDataUrl) {
+        res.status(404).json({ error: 'Memorandum file not found.' });
+        return;
+      }
+      const check = validateMemoFileDataUrl(memo.fileDataUrl);
+      if (!check.ok) {
+        res.status(422).json({ error: 'Stored file format is invalid.' });
+        return;
+      }
+      const commaIdx = memo.fileDataUrl.indexOf(',');
+      const buffer = Buffer.from(commaIdx >= 0 ? memo.fileDataUrl.slice(commaIdx + 1) : '', 'base64');
+      const safeName = sanitizeUploadFileName(memo.fileName || 'memorandum');
+      const isDownload = req.query.download === '1';
+      res.setHeader('Content-Type', check.mimeType || 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="${safeName}"`
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load school memorandum.',
+      });
+    }
+  });
 
   return router;
 }

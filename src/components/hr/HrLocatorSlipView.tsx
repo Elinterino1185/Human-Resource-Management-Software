@@ -13,13 +13,15 @@ import {
 } from 'lucide-react';
 import type { SchoolEmployee, SchoolSettings } from '../../types/dtr';
 import type {
+  FilingConflictItem,
   HrLocatorSlip,
   HrLocatorType,
   HrPersonnelRecord,
   HrRequestStatus,
-  SchoolHeaderInfo,
 } from '../../types/hr';
 import {
+  buildSchoolHeaderFromSettings,
+  formatShortDateRange,
   getStatusLabelClass,
   hasOfficialTrackingNumber,
   HR_LOCATOR_TYPES,
@@ -27,8 +29,10 @@ import {
   validateDecisionPayload,
 } from '../../utils/hrRules';
 import {
+  checkHrFilingOverlap,
   createHrLocatorSlip,
   deleteHrLocatorSlip,
+  HrSupersedeConflictError,
   updateHrLocatorStatus,
 } from '../../utils/hrClient';
 import { OfficialHrFormsModal } from './OfficialHrFormsModal';
@@ -55,26 +59,6 @@ const STATUS_TABS: ('All' | HrRequestStatus)[] = [
   'Cancelled',
 ];
 
-function buildSchoolHeaderFromSettings(s: SchoolSettings): SchoolHeaderInfo {
-  return {
-    schoolName: s.schoolName,
-    regionDivision: s.regionDivision,
-    divisionHeaderLine: s.divisionHeaderLine,
-    districtName: s.districtName,
-    schoolAddress: s.schoolAddress,
-    schoolMotto: s.schoolMotto,
-    schoolEmail: s.schoolEmail,
-    schoolPhone: s.schoolPhone,
-    schoolFacebook: s.schoolFacebook,
-    schoolLogoDataUrl: s.schoolLogoDataUrl,
-    hrmoName: s.hrmoName || '',
-    hrmoTitle: s.hrmoTitle || '',
-    certifiedByName: s.certifiedByName,
-    approvedByName: s.approvedByName,
-    approvedByTitle: s.approvedByTitle,
-  };
-}
-
 export function HrLocatorSlipView({
   employees,
   personnelRecords,
@@ -100,6 +84,9 @@ export function HrLocatorSlipView({
   const [decisionRemarks, setDecisionRemarks] = useState('');
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [decisionBusy, setDecisionBusy] = useState(false);
+  const [conflictPrompt, setConflictPrompt] = useState<{
+    conflicts: FilingConflictItem[];
+  } | null>(null);
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -167,6 +154,7 @@ export function HrLocatorSlipView({
 
   const openNewModal = () => {
     setFormError(null);
+    setConflictPrompt(null);
     setForm({
       employeeKey: staffOptions[0]?.key || '__manual__',
       manualName: '',
@@ -182,8 +170,7 @@ export function HrLocatorSlipView({
     setModalOpen(true);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitLocatorPayload = async (confirmSupersede: boolean) => {
     setFormError(null);
     const isManual = form.employeeKey === '__manual__' || staffOptions.length === 0;
     const employeeName = isManual ? form.manualName.trim() : selectedStaff?.name || '';
@@ -205,6 +192,18 @@ export function HrLocatorSlipView({
 
     setSubmitting(true);
     try {
+      if (!confirmSupersede) {
+        const conflicts = await checkHrFilingOverlap({
+          employeeKey,
+          startDate: form.locatorDate,
+          endDate: form.locatorDate,
+        }).catch(() => [] as FilingConflictItem[]);
+        if (conflicts.length > 0) {
+          setConflictPrompt({ conflicts });
+          return;
+        }
+      }
+
       const created = await createHrLocatorSlip({
         employeeKey,
         employeeName,
@@ -218,15 +217,26 @@ export function HrLocatorSlipView({
         locatorType: form.locatorType,
         destination: form.destination.trim(),
         purpose: form.purpose.trim(),
+        confirmSupersede,
       });
       onLocatorCreated(created);
+      setConflictPrompt(null);
       setModalOpen(false);
       onToast(`Submitted Locator Slip ${created.controlNo} for School Head approval.`);
     } catch (err) {
+      if (err instanceof HrSupersedeConflictError) {
+        setConflictPrompt({ conflicts: err.conflicts });
+        return;
+      }
       setFormError(err instanceof Error ? err.message : 'Unable to submit locator slip.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitLocatorPayload(false);
   };
 
   const handleConfirmDecision = async (e: React.FormEvent) => {
@@ -772,6 +782,62 @@ export function HrLocatorSlipView({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Supersede Conflict Confirmation Modal */}
+      {conflictPrompt && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="text-sm font-bold text-[var(--app-ink)]">
+                Conflicting Filing Detected
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConflictPrompt(null)}
+                aria-label="Close modal"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <p className="text-[var(--app-ink-secondary)]">
+                An existing active filing overlaps with this locator slip date. Submitting now will supersede the existing filing(s) below:
+              </p>
+              <div className="space-y-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 p-3">
+                {conflictPrompt.conflicts.map((c) => (
+                  <div key={`${c.kind}-${c.id}`} className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-semibold text-[var(--app-ink)]">{c.controlNo}</span>
+                      <span className="ml-2 text-[var(--app-ink-secondary)]">{c.label}</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                      {formatShortDateRange(c.startDate, c.endDate)} · {c.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setConflictPrompt(null)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)]"
+              >
+                Go Back
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitLocatorPayload(true)}
+                className="rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+              >
+                {submitting ? 'Submitting...' : 'Supersede & Submit'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

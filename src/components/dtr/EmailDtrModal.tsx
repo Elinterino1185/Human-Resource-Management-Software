@@ -91,6 +91,7 @@ export function EmailDtrModal({
   const [overrideAttachments, setOverrideAttachments] = useState<
     Record<string, { fileName: string; dataUrl: string }>
   >({});
+  const [dragEmployeeId, setDragEmployeeId] = useState<string | null>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const attachTargetIdRef = useRef<string | null>(null);
 
@@ -115,11 +116,7 @@ export function EmailDtrModal({
     attachInputRef.current?.click();
   };
 
-  const handleAttachFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    const empId = attachTargetIdRef.current;
-    attachTargetIdRef.current = null;
+  const processAttachedDtrFile = (empId: string, file: File | undefined) => {
     if (!file || !empId) return;
     const allowedTypes = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
     const lowerName = file.name.toLowerCase();
@@ -153,6 +150,15 @@ export function EmailDtrModal({
       onAttachDtrFile?.(empId, safeName, dataUrl);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleAttachFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const empId = attachTargetIdRef.current;
+    attachTargetIdRef.current = null;
+    if (!file || !empId) return;
+    processAttachedDtrFile(empId, file);
   };
 
   const updateTemplate = (patch: Partial<DtrEmailTemplate>) => {
@@ -568,10 +574,32 @@ export function EmailDtrModal({
                       const override = overrideAttachments[s.employee.id];
                       const hasActualFile = Boolean(override?.dataUrl || s.sourceFileDataUrl);
                       const fileLabel = override?.fileName || s.sourceFileName || 'Actual DTR.pdf';
+                      const isRowDragging = dragEmployeeId === s.employee.id;
                       return (
                         <li
                           key={s.employee.id}
-                          className="flex items-center justify-between gap-3 px-3.5 py-2"
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            if (!isRowDragging) setDragEmployeeId(s.employee.id);
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                              setDragEmployeeId((prev) =>
+                                prev === s.employee.id ? null : prev
+                              );
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setDragEmployeeId(null);
+                            const file = e.dataTransfer?.files?.[0];
+                            if (file) processAttachedDtrFile(s.employee.id, file);
+                          }}
+                          className={`flex items-center justify-between gap-3 px-3.5 py-2 transition-colors ${
+                            isRowDragging
+                              ? 'bg-teal-50/90 ring-2 ring-inset ring-dashed ring-teal-600 dark:bg-teal-950/50 dark:ring-teal-400'
+                              : ''
+                          }`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-semibold text-[var(--app-ink)]">
@@ -597,9 +625,13 @@ export function EmailDtrModal({
                               <button
                                 type="button"
                                 onClick={() => handlePickActualDtr(s.employee.id)}
-                                className="rounded border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/50 hover:text-[var(--app-ink)] whitespace-nowrap"
+                                className="rounded border border-dashed border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2 py-0.5 text-[10px] font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/60 hover:text-[var(--app-ink)] whitespace-nowrap"
                               >
-                                {hasActualFile ? 'Replace PDF' : 'Attach PDF'}
+                                {isRowDragging
+                                  ? 'Drop PDF here'
+                                  : hasActualFile
+                                  ? 'Drop or Replace PDF'
+                                  : 'Drop or Attach PDF'}
                               </button>
                             </div>
                           </div>

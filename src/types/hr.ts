@@ -1,3 +1,5 @@
+import type { ComputedEmployeeSummary } from './dtr';
+
 export interface HrPersonnelRecord {
   id?: number;
   employeeKey: string;
@@ -207,6 +209,9 @@ export interface HrSummaryPayload {
   approvedTravels: number;
   pendingLocators?: number;
   approvedLocators?: number;
+  pendingDocRequests?: number;
+  pendingProfileUpdates?: number;
+  schoolMemosCount?: number;
 }
 
 export interface HrEmployeeAccount {
@@ -302,8 +307,153 @@ export interface SchoolHeaderInfo {
   hrmoName: string;
   hrmoTitle: string;
   certifiedByName: string;
+  certifiedByTitle?: string;
+  preparedByName?: string;
+  preparedByTitle?: string;
   approvedByName: string;
   approvedByTitle: string;
+}
+
+export type HrDocRequestType =
+  | 'Certificate of First Day of Service'
+  | 'Certificate of Employment'
+  | 'Certificate of Employment With Compensation'
+  | 'Certificate of Authenticated Appointment'
+  | 'Certificate of Authenticated Payslip'
+  | 'Others';
+
+export type HrDocRequestStatus =
+  | 'Pending'
+  | 'Processing'
+  | 'Ready'
+  | 'Released'
+  | 'Disapproved'
+  | 'Cancelled';
+
+export interface HrDocumentRequest {
+  id: number;
+  controlNo: string;
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  department: string;
+  positionTitle: string;
+  docType: HrDocRequestType;
+  otherDocType: string;
+  purpose: string;
+  firstDayOfService: string;
+  hasAttachment: boolean;
+  attachmentFileName: string;
+  attachmentMimeType: string;
+  attachmentSizeBytes: number;
+  status: HrDocRequestStatus;
+  hrRemarks: string;
+  processedBy: string;
+  processedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type HrProfileUpdateStatus = 'Pending' | 'Approved' | 'Disapproved';
+
+export type HrProfileUpdateFieldKey =
+  | 'email'
+  | 'mobileNumber'
+  | 'residentialAddress'
+  | 'positionTitle'
+  | 'plantillaItemNo'
+  | 'dateOfOriginalAppointment'
+  | 'dateOfLastPromotion'
+  | 'tin'
+  | 'gsisNo'
+  | 'philhealthNo'
+  | 'pagibigNo'
+  | 'prcLicenseNo'
+  | 'eligibility'
+  | 'highestEducation'
+  | 'other';
+
+export interface HrProfileUpdateRequest {
+  id: number;
+  controlNo: string;
+  employeeKey: string;
+  employeeName: string;
+  empNo: string;
+  fieldKey: HrProfileUpdateFieldKey;
+  fieldLabel: string;
+  currentValue: string;
+  newValue: string;
+  remarks: string;
+  status: HrProfileUpdateStatus;
+  reviewedBy: string;
+  reviewerRemarks: string;
+  reviewedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type HrSchoolMemoKind = 'memo' | 'calendar';
+
+export interface HrSchoolMemoItem {
+  id: number;
+  title: string;
+  memoNumber: string;
+  series: string;
+  kind: HrSchoolMemoKind;
+  calendarMonth: string;
+  issuedDate: string;
+  description: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  hasFile: boolean;
+  uploadedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmployeeWellnessSlot {
+  slotIndex: number;
+  label: string;
+  dateRange: string;
+  days: number;
+  purpose: string;
+  status: string;
+  controlNo: string;
+}
+
+export interface EmployeePortalBalances {
+  category: 'teaching' | 'non_teaching';
+  vscAvailable: number;
+  vlAvailable: number;
+  slAvailable: number;
+  wellnessUsed: number;
+  wellnessRemaining: number;
+  splUsed: number;
+  splRemaining: number;
+  soloParentRemaining: number;
+  creditsAsOf: string;
+  wellnessSlots: EmployeeWellnessSlot[];
+}
+
+export interface EmployeeDtrSummaryPayload {
+  month: number;
+  year: number;
+  matched: boolean;
+  matchedEmployeeName?: string;
+  scheduleSummary?: string;
+  summary: ComputedEmployeeSummary | null;
+}
+
+export interface FilingConflictItem {
+  kind: 'leave' | 'travel' | 'locator';
+  id: number;
+  controlNo: string;
+  label: string;
+  status: HrRequestStatus;
+  startDate: string;
+  endDate: string;
+  dateRange: string;
 }
 
 export interface EmployeeSelfServicePayload {
@@ -314,7 +464,14 @@ export interface EmployeeSelfServicePayload {
   travelAuthorities: HrTravelAuthority[];
   locatorSlips: HrLocatorSlip[];
   schoolHeader: SchoolHeaderInfo;
+  hrRequests?: HrDocumentRequest[];
+  profileUpdateRequests?: HrProfileUpdateRequest[];
+  schoolMemos?: HrSchoolMemoItem[];
+  balances?: EmployeePortalBalances;
+  hasAppointment201?: boolean;
+  employeeCompensation?: {
+    basicMonthlySalary: number;
+    peraAca: number;
+  };
 }
-
-
 

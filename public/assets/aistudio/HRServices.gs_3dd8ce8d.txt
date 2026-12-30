@@ -1,0 +1,3613 @@
+/**
+ * ============================================================================
+ * HRServices.gs — Production Backend for TNHS HRIS Portal
+ * ============================================================================
+ */
+
+const CS_FORM_6_TEMPLATE_DOC_ID = "1yNx-bAqHctycN_gDg95aZVIwwHrpvzBOlO7D5vamSxo";
+const LOCATOR_SLIP_TEMPLATE_DOC_ID = "1lMWVI7dufAgon1T8zwp8w0BH5wFofM-q7Rylce0rp9o";
+
+function normalizeEmpIdKey_(val) {
+  return String(val == null ? "" : val)
+    .trim()
+    .replace(/\.0$/, "")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+}
+
+function getPortalLogoDataUri_() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get("TNHS_PORTAL_LOGO_B64_V4");
+  if (cached && cached.indexOf("data:image/") === 0) return cached;
+
+  const raw = String(
+    (typeof PORTAL_CFG !== "undefined" && (PORTAL_CFG.SCHOOL_LOGO_FILE_ID || PORTAL_CFG.LOGO_FILE_ID)) ||
+    "1DsZ0L2vMXnCeBxafcU8cbww_fe7onJtK"
+  ).trim();
+  const idMatch = raw.match(/[-\w]{25,}/);
+  if (!idMatch) return raw.indexOf("data:image/") === 0 ? raw : "";
+  const fileId = idMatch[0];
+
+  try {
+    const file = DriveApp.getFileById(fileId);
+    const blob = file.getBlob();
+    const mime = blob.getContentType() || "image/png";
+    let dataUri = mime.indexOf("image/") === 0
+      ? ("data:" + mime + ";base64," + Utilities.base64Encode(blob.getBytes()))
+      : "";
+
+    if (!dataUri || dataUri.length >= 95000) {
+      try {
+        const thumbResp = UrlFetchApp.fetch("https://drive.google.com/thumbnail?id=" + fileId + "&sz=w220", {
+          headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+          muteHttpExceptions: true
+        });
+        if (thumbResp.getResponseCode() === 200) {
+          const tBlob = thumbResp.getBlob();
+          const tMime = String(tBlob.getContentType() || "").toLowerCase();
+          if (tMime.indexOf("image/") === 0) {
+            const thumbUri = "data:" + tMime + ";base64," + Utilities.base64Encode(tBlob.getBytes());
+            if (thumbUri.length < 95000 || !dataUri) {
+              dataUri = thumbUri;
+            }
+          }
+        }
+      } catch (thumbErr) {}
+    }
+
+    if (dataUri.indexOf("data:image/") === 0 && dataUri.length < 95000) {
+      cache.put("TNHS_PORTAL_LOGO_B64_V4", dataUri, 21600);
+    }
+    return dataUri.indexOf("data:image/") === 0 ? dataUri : "";
+  } catch (err) {
+    Logger.log("getPortalLogoDataUri_ error: " + err);
+    return "";
+  }
+}
+
+function getSingleEmployeePhotoDataUri_(empId, empName) {
+  const folderId = String((typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.EMPLOYEE_PHOTO_FOLDER_ID) || "").trim();
+  const idClean = normalizeEmpIdKey_(empId);
+  const nameClean = String(empName || "").trim().toLowerCase();
+  if (!folderId || (!idClean && !nameClean)) return "";
+
+  const cache = CacheService.getScriptCache();
+  const cacheKey = "TNHS_EMP_PHOTO_V2_" + (idClean || nameClean.replace(/\W+/g, "_")).slice(0, 40);
+  const cached = cache.get(cacheKey);
+  if (cached && cached.indexOf("data:image/") === 0) return cached;
+
+  try {
+    const folder = DriveApp.getFolderById(folderId);
+    const files = folder.getFiles();
+
+    let coreTokens = [];
+    if (nameClean.indexOf(",") !== -1) {
+      const parts = nameClean.split(",");
+      const last = parts[0].trim();
+      const first = parts[1].trim().split(/\s+/)[0];
+      coreTokens = [last, first].filter(function(t) { return t.length >= 2; });
+    } else {
+      coreTokens = nameClean.split(/[^a-z0-9]+/).filter(function(t) {
+        return t.length >= 3 && t !== "iii" && t !== "jr" && t !== "sr";
+      });
+    }
+
+    let matchedFile = null;
+    while (files.hasNext()) {
+      const f = files.next();
+      const mime = String(f.getMimeType() || "").toLowerCase();
+      if (!mime.startsWith("image/")) continue;
+      const fname = String(f.getName() || "").toLowerCase();
+
+      if (idClean && fname.indexOf(idClean) !== -1) {
+        matchedFile = f;
+        break;
+      }
+      if (!matchedFile && coreTokens.length >= 2 && coreTokens.every(function(tok) { return fname.indexOf(tok) !== -1; })) {
+        matchedFile = f;
+      }
+    }
+
+    if (!matchedFile) return "";
+    const fileId = matchedFile.getId();
+    const blob = matchedFile.getBlob();
+    let dataUri = "data:" + (blob.getContentType() || "image/jpeg") + ";base64," + Utilities.base64Encode(blob.getBytes());
+
+    if (dataUri.length >= 90000) {
+      const thumbResp = UrlFetchApp.fetch("https://drive.google.com/thumbnail?id=" + fileId + "&sz=w200", {
+        headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+        muteHttpExceptions: true
+      });
+      if (thumbResp.getResponseCode() === 200) {
+        const tBlob = thumbResp.getBlob();
+        dataUri = "data:" + (tBlob.getContentType() || "image/jpeg") + ";base64," + Utilities.base64Encode(tBlob.getBytes());
+      }
+    }
+
+    if (dataUri.indexOf("data:image/") === 0 && dataUri.length < 95000) {
+      cache.put(cacheKey, dataUri, 21600);
+    }
+    return dataUri.indexOf("data:image/") === 0 ? dataUri : "";
+  } catch (err) {
+    return "";
+  }
+}
+
+function getCachedEmployeePhotoDataUri_(empId, empName) {
+  const idClean = normalizeEmpIdKey_(empId);
+  const nameClean = String(empName || "").trim().toLowerCase();
+  if (!idClean && !nameClean) return "";
+  try {
+    const cache = CacheService.getScriptCache();
+    const cacheKey = "TNHS_EMP_PHOTO_V2_" + (idClean || nameClean.replace(/\W+/g, "_")).slice(0, 40);
+    const cached = cache.get(cacheKey);
+    return (cached && cached.indexOf("data:image/") === 0) ? cached : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function getEmployeePhotoDataUri(empId, empName) {
+  try {
+    return { ok: true, photoUrl: getSingleEmployeePhotoDataUri_(empId, empName) || "" };
+  } catch (e) {
+    return { ok: false, photoUrl: "" };
+  }
+}
+
+function getCachedSchoolMemos_() {
+  const folderId = String((typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.SCHOOL_MEMOS_FOLDER_ID) || "").trim();
+  if (!folderId) return { hit: true, memos: [] };
+  try {
+    const cached = CacheService.getScriptCache().get("TNHS_SCHOOL_MEMOS_V1_" + folderId);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return { hit: true, memos: parsed };
+    }
+  } catch (e) {}
+  return { hit: false, memos: [] };
+}
+
+function escapeHtml_(val) {
+  return String(val == null ? "" : val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function escapeRegex_(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function formatShortMonthDate_(rawDate, tz) {
+  if (!rawDate) return "";
+  const timeZone = tz || Session.getScriptTimeZone();
+  let d = null;
+  if (rawDate instanceof Date && !isNaN(rawDate.getTime())) {
+    d = rawDate;
+  } else {
+    const s = String(rawDate).trim();
+    const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) {
+      d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+    } else {
+      const parsed = new Date(s);
+      if (!isNaN(parsed.getTime())) d = parsed;
+    }
+  }
+  if (!d) return String(rawDate).trim();
+  const mon = Utilities.formatDate(d, timeZone, "MMM");
+  const day = Utilities.formatDate(d, timeZone, "d");
+  const yr = Utilities.formatDate(d, timeZone, "yyyy");
+  const monWithDot = /^May$/i.test(mon) ? mon : (mon + ".");
+  return monWithDot + " " + day + ", " + yr;
+}
+
+var __cachedMasterSs_ = null;
+var __cachedLeaveFormSs_ = null;
+var __cachedDirectorySs_ = null;
+var __hrisTabsEnsured_ = false;
+var __deletedTombstonesCache_ = null;
+var __sheetIndexCache_ = null;
+
+function getSheetIndexMap_(ss) {
+  if (!ss) return { byExact: {}, byLower: {}, list: [] };
+  const ssId = String(ss.getId ? ss.getId() : "default");
+  if (__sheetIndexCache_ && __sheetIndexCache_.ssId === ssId) {
+    return __sheetIndexCache_;
+  }
+  const byExact = {};
+  const byLower = {};
+  const list = ss.getSheets();
+  for (let i = 0; i < list.length; i++) {
+    const sh = list[i];
+    const nm = sh.getName();
+    byExact[nm] = sh;
+    byLower[nm.trim().toLowerCase()] = sh;
+  }
+  __sheetIndexCache_ = { ssId: ssId, byExact: byExact, byLower: byLower, list: list };
+  return __sheetIndexCache_;
+}
+
+function getDeletedLeaveTombstones_(ssOpt, lfSsOpt) {
+  if (__deletedTombstonesCache_) return __deletedTombstonesCache_;
+  const trackingNos = {};
+  const fileIds = {};
+  const empDates = [];
+
+  const targets = [];
+  try { targets.push(ssOpt || getPortalSpreadsheet_()); } catch (e) {}
+  try { targets.push(lfSsOpt || getLeaveFormSpreadsheet_()); } catch (e) {}
+
+  targets.forEach(function(wb) {
+    if (!wb) return;
+    try {
+      const sh = wb.getSheetByName("Deleted_Leaves");
+      if (!sh || sh.getLastRow() < 2) return;
+      const vals = sh.getDataRange().getValues();
+      for (let r = 1; r < vals.length; r++) {
+        const row = vals[r];
+        const trk = String(row[1] || "").trim().toUpperCase();
+        const empName = String(row[2] || "").trim().toLowerCase().replace(/\s+/g, " ");
+        const incDates = String(row[3] || "").trim().toLowerCase().replace(/\s+/g, " ");
+        const rawIds = String(row[5] || "").trim();
+
+        if (trk && /^TNHS-/i.test(trk)) {
+          trackingNos[trk] = true;
+        }
+        if (rawIds) {
+          rawIds.split(/[\s,;]+/).forEach(function(tok) {
+            const m = tok.match(/[-\w]{25,}/);
+            if (m) fileIds[m[0]] = true;
+          });
+        }
+        if (empName && incDates) {
+          empDates.push({ empName: empName, incDates: incDates });
+        }
+      }
+    } catch (e2) {
+      Logger.log("getDeletedLeaveTombstones_ warning: " + e2.message);
+    }
+  });
+
+  __deletedTombstonesCache_ = {
+    trackingNos: trackingNos,
+    fileIds: fileIds,
+    empDates: empDates
+  };
+  return __deletedTombstonesCache_;
+}
+
+function isLeaveDeletedByTombstone_(tomb, trk, empName, dateText, pdfUrlOrId) {
+  if (!tomb) return false;
+  const cleanTrk = String(trk || "").trim().toUpperCase();
+  if (cleanTrk && /^TNHS-/i.test(cleanTrk) && tomb.trackingNos[cleanTrk]) return true;
+
+  if (pdfUrlOrId) {
+    const m = String(pdfUrlOrId).match(/[-\w]{25,}/);
+    if (m && tomb.fileIds[m[0]]) return true;
+  }
+
+  const nm = String(empName || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const dt = String(dateText || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (nm && dt && tomb.empDates.length > 0) {
+    const dtNorm = dt.replace(/\./g, "");
+    for (let i = 0; i < tomb.empDates.length; i++) {
+      const td = tomb.empDates[i];
+      const tdNorm = td.incDates.replace(/\./g, "");
+      if (td.empName === nm && (dtNorm === tdNorm || dtNorm.indexOf(tdNorm) !== -1 || tdNorm.indexOf(dtNorm) !== -1)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getPortalSpreadsheet_() {
+  if (!__cachedMasterSs_) {
+    __cachedMasterSs_ = SpreadsheetApp.openById(PORTAL_CFG.MASTER_SPREADSHEET_ID);
+  }
+  return __cachedMasterSs_;
+}
+
+function getLeaveFormSpreadsheet_() {
+  if (!__cachedLeaveFormSs_) {
+    __cachedLeaveFormSs_ = SpreadsheetApp.openById(PORTAL_CFG.LEAVE_FORM_SPREADSHEET_ID);
+  }
+  return __cachedLeaveFormSs_;
+}
+
+function ensureAllHrisTabs_(ss) {
+  if (__hrisTabsEnsured_) return;
+  try {
+    if (CacheService.getScriptCache().get("TNHS_HRIS_TABS_OK_V1") === "1") {
+      __hrisTabsEnsured_ = true;
+      return;
+    }
+  } catch (ce) {}
+
+  const specs = [
+    {
+      name: PORTAL_CFG.TRAVEL_LOGS_TAB,
+      headers: ["Timestamp", "Tracking_No", "Emp_ID", "Emp_Name", "Travel_Type", "Destination", "Purpose", "Start_Date", "End_Date", "Status", "Document_Link", "Admin_Remarks"]
+    },
+    {
+      name: PORTAL_CFG.HR_REQUESTS_TAB,
+      headers: ["Timestamp", "Tracking_No", "Emp_ID", "Emp_Name", "Document_Type", "Purpose", "Status", "Remarks", "Supporting_Docs", "First_Day_Date"]
+    },
+    {
+      name: PORTAL_CFG.PROFILE_UPDATES_TAB,
+      headers: ["Timestamp", "Tracking_No", "Emp_ID", "Emp_Name", "Field_Name", "New_Value", "Remarks", "Status"]
+    }
+  ];
+
+  specs.forEach(function(sp) {
+    let sh = ss.getSheetByName(sp.name);
+    if (!sh) {
+      sh = ss.insertSheet(sp.name);
+      sh.getRange(1, 1, 1, sp.headers.length).setValues([sp.headers]).setFontWeight("bold");
+      sh.setFrozenRows(1);
+    }
+  });
+  __hrisTabsEnsured_ = true;
+  try {
+    CacheService.getScriptCache().put("TNHS_HRIS_TABS_OK_V1", "1", 21600);
+  } catch (ce2) {}
+}
+
+const PORTAL_SYNC_TAB_NAME_ = "_Portal_Sync";
+
+function readPortalSyncState_(ss) {
+  try {
+    if (!ss) return { syncMs: 0, syncEvent: "" };
+    const sh = findSheetCaseInsensitive_(ss, PORTAL_SYNC_TAB_NAME_);
+    if (!sh) return { syncMs: 0, syncEvent: "" };
+    const vals = sh.getRange(2, 2, 1, 2).getValues()[0];
+    const ms = Number(vals[0] || 0);
+    const ev = String(vals[1] || "").trim();
+    return {
+      syncMs: isNaN(ms) ? 0 : ms,
+      syncEvent: ev
+    };
+  } catch (e) {
+    return { syncMs: 0, syncEvent: "" };
+  }
+}
+
+function syncEmployeeCachesIfStale_(syncMs, optEmpId, optEvent) {
+  try {
+    const ms = Number(syncMs || 0);
+    if (!ms || isNaN(ms)) return false;
+    const cache = CacheService.getScriptCache();
+    const lastSeenRaw = cache.get("TNHS_LAST_SEEN_SYNC_MS");
+    const lastSeen = lastSeenRaw ? Number(lastSeenRaw) : 0;
+    if (lastSeen && ms <= lastSeen) return false;
+
+    const calFolderId = (typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.SCHOOL_CALENDARS_FOLDER_ID)
+      ? String(PORTAL_CFG.SCHOOL_CALENDARS_FOLDER_ID).trim()
+      : "19P_GQff8Js3Quj-fSIvxWSN5_oAbWKUP";
+    const keys = [
+      "TNHS_ACCESS_CODES_V2",
+      "TNHS_ACCESS_CODES_V1",
+      "TNHS_DIR_EMPLOYEES_V1",
+      "TNHS_HR_REQ_QUEUE_V1",
+      "TNHS_CAL_LIST_V1_" + calFolderId
+    ];
+    const cleanId = normalizeEmpIdKey_(String(optEmpId || "").trim().replace(/\.0$/, ""));
+    if (cleanId) {
+      keys.push(("TNHS_LEDGER_PREFIX_V1_" + cleanId).slice(0, 60));
+      keys.push(("TNHS_DIR_EMAIL_V1_" + cleanId).slice(0, 60));
+      keys.push("TNHS_IPCRF_V3_" + cleanId);
+      keys.push(("TNHS_EMP_PHOTO_V2_" + cleanId).slice(0, 60));
+    }
+    cache.removeAll(keys);
+    cache.put("TNHS_LAST_SEEN_SYNC_MS", String(ms), 21600);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function bumpPortalSyncStamp_(optSs, optReason) {
+  try {
+    const ss = optSs || getPortalSpreadsheet_();
+    if (!ss) return 0;
+    const reason = String(optReason || "EMPLOYEE").trim().toUpperCase();
+    let sh = ss.getSheetByName(PORTAL_SYNC_TAB_NAME_);
+    let prevMs = 0;
+    if (!sh) {
+      sh = ss.insertSheet(PORTAL_SYNC_TAB_NAME_);
+      const initMs = Date.now();
+      sh.getRange(1, 1, 2, 3).setValues([
+        ["Key", "Updated_Ms", "Last_Event"],
+        ["portal_sync", initMs, reason]
+      ]);
+      try { sh.hideSheet(); } catch (he) {}
+      try { CacheService.getScriptCache().remove("TNHS_HR_REQ_QUEUE_V1"); } catch (ce) {}
+      return initMs;
+    }
+    try {
+      prevMs = Number(sh.getRange(2, 2).getValue() || 0);
+      if (isNaN(prevMs)) prevMs = 0;
+    } catch (pe) {
+      prevMs = 0;
+    }
+    const nextMs = Math.max(Date.now(), prevMs + 1);
+    sh.getRange(1, 3).setValue("Last_Event");
+    sh.getRange(2, 1, 1, 3).setValues([["portal_sync", nextMs, reason]]);
+    try { CacheService.getScriptCache().remove("TNHS_HR_REQ_QUEUE_V1"); } catch (ce) {}
+    return nextMs;
+  } catch (e) {
+    Logger.log("bumpPortalSyncStamp_ warning: " + e.message);
+    return 0;
+  }
+}
+
+function getPortalSyncStamp(empId) {
+  try {
+    const cleanEmp = String(empId || "").trim();
+    if (!cleanEmp) return { ok: true, syncMs: 0, syncEvent: "" };
+    const ss = getPortalSpreadsheet_();
+    const st = readPortalSyncState_(ss);
+    if (st.syncMs > 0) {
+      syncEmployeeCachesIfStale_(st.syncMs, cleanEmp, st.syncEvent);
+    }
+    return { ok: true, syncMs: st.syncMs, syncEvent: st.syncEvent };
+  } catch (e) {
+    return { ok: false, syncMs: 0, syncEvent: "" };
+  }
+}
+
+function generateNextTrackingNumber_(codePrefix, sheetToScan, trackingColIndex) {
+  const tz = Session.getScriptTimeZone();
+  const year = Utilities.formatDate(new Date(), tz, "yyyy");
+  const fullPrefix = "TNHS-" + codePrefix + "-" + year + "-";
+  const rx = new RegExp("^TNHS-" + codePrefix + "-" + year + "-(\\d+)$", "i");
+
+  let maxSeq = 0;
+
+  if (sheetToScan && sheetToScan.getLastRow() >= 2) {
+    const col = trackingColIndex || 2;
+    const vals = sheetToScan.getRange(2, col, sheetToScan.getLastRow() - 1, 1).getValues();
+    vals.forEach(function(r) {
+      const m = String(r[0] || "").trim().match(rx);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!isNaN(n) && n > maxSeq) maxSeq = n;
+      }
+    });
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const propKey = "SEQ_" + fullPrefix;
+  const storedSeq = parseInt(props.getProperty(propKey) || "0", 10);
+  if (!isNaN(storedSeq) && storedSeq > maxSeq) {
+    maxSeq = storedSeq;
+  }
+
+  const nextSeq = maxSeq + 1;
+  props.setProperty(propKey, String(nextSeq));
+
+  return fullPrefix + String(nextSeq).padStart(3, "0");
+}
+
+function getAllEmployees_() {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = "TNHS_DIR_EMPLOYEES_V1";
+  try {
+    const raw = cache.get(cacheKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (ce) {}
+  const dirSs = __cachedDirectorySs_ || (__cachedDirectorySs_ = SpreadsheetApp.openById(PORTAL_CFG.DIRECTORY_SPREADSHEET_ID));
+  const sheets = dirSs.getSheets();
+  const rxNtp = /non[\s-]*teaching|\bntp\b|administrative|admin\b|registrar|librarian|nurse|guidance|utility|security|bookkeeper|disbursing|clerk|watchman|driver|aide|principal/i;
+  const tz = Session.getScriptTimeZone();
+  const out = [];
+  const seenEmpKeys = {};
+
+  sheets.forEach(function(sheet) {
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 2) return;
+
+    const maxHeaderScan = Math.min(5, lastRow);
+    const topRows = sheet.getRange(1, 1, maxHeaderScan, lastCol).getValues();
+    let headerRowIdx = -1;
+    let headers = [];
+
+    for (let r = 0; r < topRows.length; r++) {
+      const candidate = topRows[r].map(function(h) { return String(h || "").trim(); });
+      if (candidate.some(function(h) { return /emp.*(id|num|no)|deped\s*id|last\s*name|full\s*name/i.test(h); })) {
+        headerRowIdx = r;
+        headers = candidate;
+        break;
+      }
+    }
+    if (headerRowIdx === -1) return;
+
+    const dataStartRow = headerRowIdx + 2;
+    if (dataStartRow > lastRow) return;
+    const data = sheet.getRange(dataStartRow, 1, lastRow - dataStartRow + 1, lastCol).getValues();
+
+    const findCol = function(patterns) {
+      return headers.findIndex(function(h) {
+        return patterns.some(function(rx) { return rx.test(h); });
+      });
+    };
+    const idxId = findCol([/^emp.*id$/i, /^employee\s*id$/i, /^employee\s*number$/i, /^emp.*no\.?$/i, /^deped\s*id$/i, /^id$/i]);
+    const idxName = findCol([/^emp.*name$/i, /^employee\s*name$/i, /^full\s*name$/i, /^name$/i]);
+    const idxFirst = findCol([/^first\s*name$/i, /^given\s*name$/i]);
+    const idxMiddle = findCol([/^middle\s*name$/i, /^m\.?i\.?$/i]);
+    const idxLast = findCol([/^last\s*name$/i, /^surname$/i]);
+    const idxEmail = findCol([/^email/i, /^deped\s*email/i]);
+    const idxPos = findCol([/^position/i, /^designation/i, /^item/i, /^rank/i]);
+    const idxType = findCol([/personnel\s*type/i, /^classification/i, /^category/i, /^teaching/i]);
+    const idxDept = findCol([/^dept/i, /^department/i, /^track/i, /^grade/i, /^unit/i]);
+    const idxSalary = findCol([/^salary/i, /^monthly\s*salary/i, /^basic\s*salary/i]);
+    const idxSex = findCol([/^sex$/i, /^gender/i]);
+    const idxCivil = findCol([/^civil\s*status$/i, /^marital/i]);
+    const idxDob = findCol([/^date\s*of\s*birth$/i, /^birth\s*date/i, /^dob$/i, /^birthday$/i]);
+    const idxCode = findCol([/access\s*code/i, /^portal\s*code/i, /^code$/i]);
+    const idxFolder = findCol([/folder\s*url/i, /drive\s*url/i, /201\s*folder/i]);
+
+    if (idxId === -1 && idxName === -1 && idxLast === -1) return;
+
+    data.forEach(function(row) {
+      const rawId = idxId >= 0 ? String(row[idxId] == null ? "" : row[idxId]).trim().replace(/\.0$/, "") : "";
+      let empName = idxName >= 0 ? String(row[idxName] || "").trim() : "";
+      const ln = idxLast >= 0 ? String(row[idxLast] || "").trim() : "";
+      const fn = idxFirst >= 0 ? String(row[idxFirst] || "").trim() : "";
+      const mn = idxMiddle >= 0 ? String(row[idxMiddle] || "").trim() : "";
+      if (!empName && (ln || fn)) {
+        empName = ln ? (ln + ", " + fn + " " + mn).trim() : (fn + " " + mn).trim();
+      }
+      if (!rawId && !empName) return;
+
+      const dedupeKey = normalizeEmpIdKey_(rawId) || empName.toLowerCase();
+      if (seenEmpKeys[dedupeKey]) return;
+      seenEmpKeys[dedupeKey] = true;
+
+      const position = idxPos >= 0 ? String(row[idxPos] || "").trim() : "";
+      const rawType = idxType >= 0 ? String(row[idxType] || "").trim() : "";
+      const isTeacher = !rxNtp.test((rawType + " " + position).toLowerCase());
+      const personnelType = rawType || (isTeacher ? "Teaching" : "Non-Teaching");
+
+      let dobStr = "";
+      if (idxDob >= 0 && row[idxDob]) {
+        dobStr = row[idxDob] instanceof Date
+          ? Utilities.formatDate(row[idxDob], tz, "MMM dd, yyyy")
+          : String(row[idxDob]).trim();
+      }
+
+      let salaryStr = "";
+      if (idxSalary >= 0 && row[idxSalary] !== "" && row[idxSalary] != null) {
+        const numSal = Number(String(row[idxSalary]).replace(/[^0-9.-]/g, ""));
+        salaryStr = !isNaN(numSal) && numSal > 0
+          ? "PHP " + numSal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+          : String(row[idxSalary]).trim();
+      }
+
+      const emailVal = (idxEmail >= 0 && row[idxEmail])
+        ? String(row[idxEmail]).trim()
+        : String(row[11] || "").trim();
+
+      out.push({
+        empId: rawId,
+        empName: empName,
+        lastName: ln,
+        firstName: fn,
+        middleName: mn,
+        email: emailVal,
+        position: position,
+        personnelType: personnelType,
+        isTeacher: isTeacher,
+        dept: idxDept >= 0 ? String(row[idxDept] || "").trim() : "",
+        salary: salaryStr,
+        gender: idxSex >= 0 ? String(row[idxSex] || "").trim() : "",
+        civilStatus: idxCivil >= 0 ? String(row[idxCivil] || "").trim() : "",
+        dob: dobStr,
+        accessCode: idxCode >= 0 ? String(row[idxCode] || "").trim() : "",
+        driveFolderUrl: idxFolder >= 0 ? String(row[idxFolder] || "").trim() : ""
+      });
+    });
+  });
+
+  try {
+    const json = JSON.stringify(out);
+    if (out.length > 0 && json.length < 95000) {
+      cache.put(cacheKey, json, 300);
+    }
+  } catch (cErr) {}
+
+  return out;
+}
+
+function lookupDirectoryEmail_(empId, empName) {
+  const dirId = (typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.DIRECTORY_SPREADSHEET_ID)
+    ? PORTAL_CFG.DIRECTORY_SPREADSHEET_ID
+    : "1lVWfddz1seyN4BGmLYZ7DZIpNJVHgaI-Zztk2v6u5Kk";
+  const idKey = normalizeEmpIdKey_(empId);
+  const nameKey = String(empName || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+  const cacheKey = "TNHS_DIR_EMAIL_V1_" + (idKey || nameKey.replace(/\W+/g, "_")).slice(0, 40);
+  const cache = CacheService.getScriptCache();
+  if (idKey || nameKey) {
+    try {
+      const cached = cache.get(cacheKey);
+      if (cached === "__NONE__") return "";
+      if (cached) return cached;
+    } catch (ce) {}
+  }
+
+  let foundEmail = "";
+  try {
+    const dirSs = __cachedDirectorySs_ || (__cachedDirectorySs_ = SpreadsheetApp.openById(dirId));
+    const sh = dirSs.getSheetByName("Sheet1") || dirSs.getSheets()[0];
+    if (sh && sh.getLastRow() >= 2) {
+      const lastCol = Math.max(12, sh.getLastColumn());
+      const rows = sh.getRange(2, 1, sh.getLastRow() - 1, lastCol).getValues();
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const rId = normalizeEmpIdKey_(r[5]); // Col F: Employee Number
+        const rLastFirst = String(r[0] + ", " + r[1] + " " + r[2]).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+        const rEmail = String(r[11] || "").trim(); // Col L: Email Address
+        if (rEmail && ((idKey && rId === idKey) || (nameKey && rLastFirst === nameKey))) {
+          foundEmail = rEmail;
+          break;
+        }
+      }
+    }
+  } catch (e) {
+    Logger.log("Directory email lookup error: " + e.message);
+  }
+  if (idKey || nameKey) {
+    try { cache.put(cacheKey, foundEmail || "__NONE__", 600); } catch (ce) {}
+  }
+  return foundEmail;
+}
+
+function normalizeAccessCode_(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  if (/^\d+\.0+$/.test(s)) return s.replace(/\.0+$/, "");
+  return s;
+}
+
+function getAccessCodeMap_(ss, forceRefresh) {
+  const cacheKey = "TNHS_ACCESS_CODES_V2";
+  const cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    try {
+      const cached = cache.get(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
+          return parsed;
+        }
+      }
+    } catch (ce) {}
+  }
+
+  const map = {};
+  const rxIgnore = /^(active|inactive|pending|approved|generated|sent|yes|no|true|false|access\s*code|total)$/i;
+  const rxNtp = /non[\s-]*teaching|\bntp\b|administrative|admin\b|registrar|librarian|nurse|guidance|utility|security|bookkeeper|disbursing|clerk|watchman|driver|aide|principal/i;
+
+  function putEntry_(idKey, idNoZero, entry, allowOverwrite) {
+    if (!idKey || !entry || !entry.code) return;
+    if (allowOverwrite || !map[idKey]) {
+      map[idKey] = entry;
+    }
+    if (idNoZero && idNoZero !== idKey && (allowOverwrite || !map[idNoZero])) {
+      map[idNoZero] = entry;
+    }
+  }
+
+  // 1. PRIMARY SOURCE OF TRUTH: Master SUMMARY sheet
+  const sumSh = findSheetCaseInsensitive_(ss, PORTAL_CFG.SUMMARY_TAB || "SUMMARY");
+  if (sumSh && sumSh.getLastRow() >= 2) {
+    const allSumVals = sumSh.getDataRange().getValues();
+    let headerIdx = -1;
+    for (let r = 0; r < Math.min(40, allSumVals.length); r++) {
+      const rowStrs = allSumVals[r].map(function(h) { return String(h || "").trim(); });
+      const hasEmpId = rowStrs.some(function(h) { return /^employee\s*number$|^emp.*(id|num|no)$/i.test(h); });
+      const hasEmpName = rowStrs.some(function(h) { return /^employee\s*name$|^emp.*name$|^full\s*name$/i.test(h); });
+      const hasCodeOrUrl = rowStrs.some(function(h) { return /access\s*code|portal\s*(url|link)/i.test(h); });
+      if (hasEmpId && hasEmpName && hasCodeOrUrl) {
+        headerIdx = r;
+        break;
+      }
+    }
+    if (headerIdx < 0) {
+      for (let r = 0; r < Math.min(40, allSumVals.length); r++) {
+        const rowStrs = allSumVals[r].map(function(h) { return String(h || "").trim(); });
+        if (rowStrs.some(function(h) { return /^employee\s*number$/i.test(h); }) &&
+            rowStrs.some(function(h) { return /^employee\s*name$/i.test(h); })) {
+          headerIdx = r;
+          break;
+        }
+      }
+    }
+
+    if (headerIdx >= 0) {
+      const headers = allSumVals[headerIdx].map(function(h) { return String(h || "").trim(); });
+      const colOf = function(rx) { return headers.findIndex(function(h) { return rx.test(h); }); };
+      const idxId = colOf(/^employee\s*number$|^emp.*(id|num|no)$/i);
+      const idxName = colOf(/^employee\s*name$|^emp.*name$|^full\s*name$/i);
+      const idxPos = colOf(/^position$|^designation$/i);
+      const idxType = colOf(/personnel\s*type|^classification$/i);
+      const idxDept = colOf(/^department$|^dept$/i);
+      const idxCode = colOf(/access\s*code|portal\s*code|^code$|^key$|^token$|^k$/i);
+      const idxUrl = colOf(/portal\s*(url|link)|web\s*app|exec/i);
+      const idxPhoto = colOf(/photo\s*url|^photo$|avatar/i);
+
+      for (let r = headerIdx + 1; r < allSumVals.length; r++) {
+        const row = allSumVals[r];
+        const rawId = normalizeAccessCode_(idxId >= 0 ? row[idxId] : row[0]);
+        if (!rawId || /^total\b/i.test(rawId) || /^employee\s*number$/i.test(rawId)) continue;
+        const empName = idxName >= 0 ? String(row[idxName] || "").trim() : "";
+        if (!empName || /^\d+\s+employees?$/i.test(empName)) continue;
+
+        const idKey = normalizeEmpIdKey_(rawId);
+        const idNoZero = idKey.replace(/^0+/, "");
+        if (!idKey) continue;
+
+        let code = "";
+        if (idxCode >= 0 && row[idxCode] != null) {
+          const cVal = normalizeAccessCode_(row[idxCode]);
+          if (cVal && !rxIgnore.test(cVal) && cVal.indexOf("http") === -1) {
+            code = cVal;
+          }
+        }
+        if (!code && idxUrl >= 0 && row[idxUrl]) {
+          const m = String(row[idxUrl]).match(/[?&](?:k|code|key|token)=([^&\s]+)/i);
+          if (m) code = normalizeAccessCode_(decodeURIComponent(m[1]));
+        }
+        if (!code) continue;
+
+        const position = idxPos >= 0 ? String(row[idxPos] || "").trim() : "";
+        const rawType = idxType >= 0 ? String(row[idxType] || "").trim() : "";
+        const isTeacher = !rxNtp.test((rawType + " " + position).toLowerCase());
+        const dept = idxDept >= 0 ? String(row[idxDept] || "").trim() : "";
+        const rawPhoto = idxPhoto >= 0 ? String(row[idxPhoto] || "").trim() : "";
+        const photoUrl = /^https?:\/\//i.test(rawPhoto) ? rawPhoto : "";
+
+        putEntry_(idKey, idNoZero, {
+          code: code,
+          empId: rawId,
+          empName: empName,
+          position: position,
+          personnelType: rawType || (isTeacher ? "Teaching" : "Non-Teaching"),
+          isTeacher: isTeacher,
+          dept: dept,
+          photoUrl: photoUrl,
+          source: "SUMMARY"
+        }, true);
+      }
+    }
+  }
+
+  // 2. FALLBACK ONLY: Portal_Links tab (never overrides SUMMARY entries)
+  const sh = findSheetCaseInsensitive_(ss, PORTAL_CFG.LINKS_TAB);
+  if (sh && sh.getLastRow() >= 2) {
+    const allVals = sh.getDataRange().getValues();
+    if (allVals.length >= 2) {
+      const headers = allVals[0].map(function(h) { return String(h || "").trim(); });
+      const vals = allVals.slice(1);
+
+      const idxId = headers.findIndex(function(h) { return /emp.*(id|num|no)|deped\s*id|^id$/i.test(h); });
+      const idxName = headers.findIndex(function(h) { return /emp.*name|full\s*name|^name$/i.test(h); });
+      const idxCode = headers.findIndex(function(h) { return /access\s*code|portal\s*code|^code$|^key$|^token$|^k$|pin|passcode/i.test(h); });
+      const idxUrl = headers.findIndex(function(h) { return /portal\s*(link|url)|web\s*app|exec|url|link/i.test(h); });
+
+      vals.forEach(function(r) {
+        const rawId = normalizeAccessCode_(idxId >= 0 ? r[idxId] : r[0]);
+        if (!rawId || /^total\b/i.test(rawId)) return;
+        const idKey = normalizeEmpIdKey_(rawId);
+        const idNoZero = idKey.replace(/^0+/, "");
+        if (!idKey || map[idKey]) return;
+
+        let code = "";
+        if (idxCode >= 0 && r[idxCode] != null) {
+          const cVal = normalizeAccessCode_(r[idxCode]);
+          if (cVal && !rxIgnore.test(cVal) && cVal.indexOf("http") === -1) {
+            code = cVal;
+          }
+        }
+        if (!code && idxUrl >= 0 && r[idxUrl]) {
+          const m = String(r[idxUrl]).match(/[?&](?:k|code|key|token)=([^&\s]+)/i);
+          if (m) code = normalizeAccessCode_(decodeURIComponent(m[1]));
+        }
+        if (!code) {
+          for (let c = 0; c < r.length; c++) {
+            const m = String(r[c] || "").match(/[?&](?:k|code|key|token)=([^&\s]+)/i);
+            if (m) {
+              code = normalizeAccessCode_(decodeURIComponent(m[1]));
+              break;
+            }
+          }
+        }
+        if (!code) {
+          for (let c = 0; c < r.length; c++) {
+            if (c === idxId || c === idxName || c === idxUrl || c === 0) continue;
+            const cand = normalizeAccessCode_(r[c]);
+            if (cand && !rxIgnore.test(cand) && cand.indexOf("@") === -1 && cand.indexOf("http") === -1 && /^[A-Za-z0-9_-]{4,32}$/.test(cand)) {
+              code = cand;
+              break;
+            }
+          }
+        }
+
+        if (code) {
+          putEntry_(idKey, idNoZero, {
+            code: code,
+            empId: rawId,
+            empName: idxName >= 0 ? String(r[idxName] || "").trim() : "",
+            source: "PORTAL_LINKS"
+          }, false);
+        }
+      });
+    }
+  }
+
+  try {
+    const json = JSON.stringify(map);
+    if (json.length < 95000 && Object.keys(map).length > 0) {
+      cache.put(cacheKey, json, 300);
+    }
+  } catch (ce) {}
+  return map;
+}
+
+function getEmployeeById_(empId) {
+  const cleanId = normalizeEmpIdKey_(empId);
+  if (!cleanId) return null;
+  const noZero = cleanId.replace(/^0+/, "");
+  const all = getAllEmployees_();
+  const found = all.find(function(e) {
+    const k = normalizeEmpIdKey_(e.empId);
+    return k === cleanId || (noZero && k.replace(/^0+/, "") === noZero);
+  }) || null;
+  if (found && !found.email) {
+    found.email = lookupDirectoryEmail_(found.empId, found.empName);
+  }
+  return found;
+}
+
+function loadEmployeePortal(accessCodeOrPayload, empIdInput) {
+  return loadEmployeePortalCore_(accessCodeOrPayload, empIdInput);
+}
+
+function loadEmployeePortalV2(accessCodeOrPayload, empIdInput) {
+  return loadEmployeePortalCore_(accessCodeOrPayload, empIdInput);
+}
+
+function loadEmployeePortalCore_(accessCodeOrPayload, empIdInput) {
+  try {
+    let rawA = accessCodeOrPayload;
+    let rawB = empIdInput;
+
+    if (rawA && typeof rawA === "object") {
+      rawB = rawA.empId || rawA.employeeId || rawA.id || "";
+      rawA = rawA.accessCode || rawA.code || rawA.k || "";
+    }
+
+    let code = String(rawA || "").trim();
+    let empId = String(rawB || "").trim().replace(/\.0$/, "");
+
+    if (!code || !empId) {
+      return { ok: false, message: "Both Access Code and DepEd Employee ID are required." };
+    }
+
+    const ss = getPortalSpreadsheet_();
+    ensureAllHrisTabs_(ss);
+    const syncState = readPortalSyncState_(ss);
+    if (syncState.syncMs > 0) {
+      syncEmployeeCachesIfStale_(syncState.syncMs, empId, syncState.syncEvent);
+    }
+    let linkCodes = getAccessCodeMap_(ss, false);
+
+    let idKey = normalizeEmpIdKey_(empId);
+    let codeAsIdKey = normalizeEmpIdKey_(code);
+    if (!linkCodes[idKey] && !linkCodes[idKey.replace(/^0+/, "")] && (linkCodes[codeAsIdKey] || linkCodes[codeAsIdKey.replace(/^0+/, "")])) {
+      const tmp = empId;
+      empId = code;
+      code = tmp;
+      idKey = normalizeEmpIdKey_(empId);
+    }
+
+    let emp = getEmployeeById_(empId);
+    let linkEntry = linkCodes[idKey] || linkCodes[idKey.replace(/^0+/, "")] || null;
+
+    // If cached access-code map misses or mismatches, refresh once so newly issued/rotated codes work immediately
+    const cachedExpected = String((linkEntry && linkEntry.code) || (emp && emp.accessCode) || "").trim();
+    if (!linkEntry || !cachedExpected || cachedExpected.toLowerCase() !== code.toLowerCase()) {
+      linkCodes = getAccessCodeMap_(ss, true);
+      linkEntry = linkCodes[idKey] || linkCodes[idKey.replace(/^0+/, "")] || null;
+    }
+
+    if (!emp && linkEntry) {
+      emp = {
+        empId: linkEntry.empId || empId,
+        empName: linkEntry.empName || ("Employee " + empId),
+        lastName: "",
+        firstName: "",
+        middleName: "",
+        email: "",
+        position: linkEntry.position || "Personnel",
+        personnelType: linkEntry.personnelType || "Teaching",
+        isTeacher: typeof linkEntry.isTeacher === "boolean" ? linkEntry.isTeacher : true,
+        dept: linkEntry.dept || "Tinawagan National High School",
+        salary: "",
+        gender: "",
+        civilStatus: "",
+        dob: "",
+        accessCode: linkEntry.code,
+        photoUrl: linkEntry.photoUrl || "",
+        driveFolderUrl: ""
+      };
+    } else if (emp && linkEntry) {
+      if (!emp.empName && linkEntry.empName) emp.empName = linkEntry.empName;
+      if (!emp.position && linkEntry.position) emp.position = linkEntry.position;
+      if (!emp.personnelType && linkEntry.personnelType) emp.personnelType = linkEntry.personnelType;
+      if (!emp.dept && linkEntry.dept) emp.dept = linkEntry.dept;
+      if (!emp.photoUrl && linkEntry.photoUrl) emp.photoUrl = linkEntry.photoUrl;
+    }
+
+    if (!emp) {
+      return { ok: false, message: "Employee ID '" + empId + "' was not found in the SUMMARY master sheet." };
+    }
+
+    const expectedCode = normalizeAccessCode_((linkEntry && linkEntry.code) || emp.accessCode || "");
+    const submittedCode = normalizeAccessCode_(code);
+    if (!expectedCode || expectedCode.toLowerCase() !== submittedCode.toLowerCase()) {
+      return { ok: false, message: "Invalid Personal Access Code for Employee ID " + emp.empId + "." };
+    }
+
+    const tz = Session.getScriptTimeZone();
+    const ledgerData = getEmployeeLedgerAndBalances_(ss, emp);
+    emp.latestSo = ledgerData.latestSo || "";
+    emp.accessCode = expectedCode;
+    // Fast-path avatar: reuse cached Drive data URI or direct SUMMARY Photo URL (no blocking Drive folder scan on login)
+    const cachedPhoto = getCachedEmployeePhotoDataUri_(emp.empId, emp.empName);
+    emp.photoUrl = cachedPhoto || ledgerData.photoUrl || "";
+
+    const isAdmin = Array.isArray(PORTAL_CFG.ADMIN_EMP_IDS) && PORTAL_CFG.ADMIN_EMP_IDS.length > 0
+      ? PORTAL_CFG.ADMIN_EMP_IDS.map(function(x) { return normalizeEmpIdKey_(x); }).includes(normalizeEmpIdKey_(emp.empId))
+      : /principal|head\s*teacher|administrative\s*officer|hrmo/i.test(emp.position || "");
+
+    const travelSh = ss.getSheetByName(PORTAL_CFG.TRAVEL_LOGS_TAB);
+    const travelCols = travelSh ? Math.max(12, travelSh.getLastColumn()) : 12;
+    const allTravel = travelSh && travelSh.getLastRow() >= 2
+      ? travelSh.getRange(2, 1, travelSh.getLastRow() - 1, travelCols).getValues()
+      : [];
+    const myTravel = [];
+    const seenTravel = {};
+    allTravel.forEach(function(r) {
+      if (normalizeEmpIdKey_(r[2]) === normalizeEmpIdKey_(emp.empId)) {
+        const trk = String(r[1] || "").trim();
+        if (trk && seenTravel[trk]) return;
+        if (trk) seenTravel[trk] = true;
+        // Support both standardized 12-col schema (G=Purpose, H=Start, I=End, J=Status, K=DocLink)
+        // and legacy 11-col rows (G=Dates, H=Purpose, I=Status, J=DocLink, K=Remarks/PENDING_META).
+        const isLegacyRow = /^(pending|approved|disapproved|declined|cancelled)$/i.test(String(r[8] || "").trim()) ||
+                            String(r[10] || "").trim().indexOf("PENDING_META:") === 0;
+        let purposeTxt = "";
+        let datesLabel = "";
+        let statusTxt = "Pending";
+        let rawDocLink = "";
+        if (isLegacyRow) {
+          purposeTxt = String(r[7] || "");
+          const rawInc = r[6] instanceof Date ? formatShortMonthDate_(r[6], tz) : String(r[6] || "").trim();
+          const incParts = rawInc.split(/\s+to\s+/i);
+          const sFmt = formatShortMonthDate_(incParts[0], tz) || incParts[0] || "";
+          const eFmt = incParts[1] ? (formatShortMonthDate_(incParts[1], tz) || incParts[1]) : "";
+          datesLabel = (sFmt && eFmt && sFmt !== eFmt) ? (sFmt + " to " + eFmt) : sFmt;
+          statusTxt = String(r[8] || "Pending");
+          rawDocLink = String(r[9] || "").trim();
+        } else {
+          purposeTxt = String(r[6] || "");
+          const startFmt = formatShortMonthDate_(r[7], tz);
+          const endFmt = formatShortMonthDate_(r[8] || r[7], tz);
+          datesLabel = (startFmt && endFmt && startFmt !== endFmt) ? (startFmt + " to " + endFmt) : (startFmt || "");
+          statusTxt = String(r[9] || "Pending");
+          rawDocLink = String(r[10] || "").trim();
+        }
+        const validPdfUrl = /^https?:\/\//i.test(rawDocLink) ? rawDocLink : "";
+        myTravel.push({
+          date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "MMM dd, yyyy") : String(r[0] || ""),
+          trackingNo: trk,
+          type: String(r[4] || ""),
+          destination: String(r[5] || ""),
+          purpose: purposeTxt,
+          dates: datesLabel,
+          status: statusTxt,
+          docLink: validPdfUrl,
+          pdfUrl: validPdfUrl
+        });
+      }
+    });
+    myTravel.reverse();
+
+    const hrSh = ss.getSheetByName(PORTAL_CFG.HR_REQUESTS_TAB);
+    const hrCols = hrSh ? Math.max(10, hrSh.getLastColumn()) : 10;
+    const allHr = hrSh && hrSh.getLastRow() >= 2
+      ? hrSh.getRange(2, 1, hrSh.getLastRow() - 1, hrCols).getValues()
+      : [];
+    const myHr = [];
+    const seenHr = {};
+    allHr.forEach(function(r) {
+      if (normalizeEmpIdKey_(r[2]) === normalizeEmpIdKey_(emp.empId)) {
+        const trk = String(r[1] || "").trim();
+        if (trk && seenHr[trk]) return;
+        if (trk) seenHr[trk] = true;
+        const fdVal = r[9];
+        const fdLabel = fdVal instanceof Date
+          ? Utilities.formatDate(fdVal, tz, "yyyy-MM-dd")
+          : String(fdVal || "").trim();
+        myHr.push({
+          date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "MMM dd, yyyy") : String(r[0] || ""),
+          trackingNo: trk,
+          docType: String(r[4] || ""),
+          purpose: String(r[5] || ""),
+          status: String(r[6] || "Pending"),
+          remarks: String(r[7] || ""),
+          supportingDocs: String(r[8] || "").trim(),
+          firstDayDate: fdLabel
+        });
+      }
+    });
+    myHr.reverse();
+
+    const profSh = ss.getSheetByName(PORTAL_CFG.PROFILE_UPDATES_TAB);
+    const allProf = profSh && profSh.getLastRow() >= 2
+      ? profSh.getRange(2, 1, profSh.getLastRow() - 1, 8).getValues()
+      : [];
+    const myProf = [];
+    const seenProf = {};
+    allProf.forEach(function(r) {
+      if (normalizeEmpIdKey_(r[2]) === normalizeEmpIdKey_(emp.empId)) {
+        const trk = String(r[1] || "").trim();
+        if (trk && seenProf[trk]) return;
+        if (trk) seenProf[trk] = true;
+        myProf.push({
+          date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "MMM dd, yyyy") : String(r[0] || ""),
+          trackingNo: trk,
+          field: String(r[4] || ""),
+          newValue: String(r[5] || ""),
+          remarks: String(r[6] || ""),
+          status: String(r[7] || "Pending")
+        });
+      }
+    });
+    myProf.reverse();
+
+    const pendingApprovals = [];
+    if (isAdmin) {
+      try {
+        const lfSs = getLeaveFormSpreadsheet_();
+        const lfSh = lfSs.getSheets()[0];
+        if (lfSh && lfSh.getLastRow() >= 2) {
+          const lHeaders = lfSh.getRange(1, 1, 1, lfSh.getLastColumn()).getValues()[0].map(function(h) { return String(h || "").trim(); });
+          const lRows = lfSh.getRange(2, 1, lfSh.getLastRow() - 1, Math.max(13, lfSh.getLastColumn())).getValues();
+          const colL = function(rxList, fallback) {
+            const i = lHeaders.findIndex(function(h) { return rxList.some(function(rx) { return rx.test(h); }); });
+            return i >= 0 ? i : fallback;
+          };
+          const idxTrk = colL([/tracking/i, /reference/i, /control\s*no/i], 1);
+          const idxId = colL([/emp.*id/i, /employee\s*number/i, /deped\s*id/i], 2);
+          const idxNm = colL([/full\s*name/i, /employee\s*name/i, /^name$/i], 3);
+          const idxType = colL([/6\.a\s*type\s*of\s*leave/i, /type\s*of\s*leave/i, /leave\s*type/i], 5);
+          const idxStart = colL([/start\s*date\s*of\s*leave/i, /start\s*date/i, /inclusive.*from/i, /from/i], 6);
+          const idxEnd = colL([/end\s*date/i, /inclusive.*to/i, /\bto\b/i], 7);
+          const idxDays = colL([/working\s*days/i, /number\s*of\s*days/i, /no\.\s*of\s*days/i, /days/i], 8);
+          const idxStatus = colL([/^status$/i, /approval\s*status/i, /decision/i], 11);
+
+          const tomb = getDeletedLeaveTombstones_(ss, lfSs);
+          lRows.forEach(function(r, idx) {
+            const st = String(r[idxStatus] || "Pending").trim();
+            if (/pending/i.test(st)) {
+              let rowMeta = {};
+              for (let c = 0; c < r.length; c++) {
+                const cs = String(r[c] || "").trim();
+                if (cs.charAt(0) === "{") { try { rowMeta = JSON.parse(cs); } catch (e) {} break; }
+              }
+              const sDt = formatShortMonthDate_(rowMeta.startDate || r[idxStart], tz);
+              const eDt = formatShortMonthDate_(rowMeta.endDate || r[idxEnd] || r[idxStart], tz);
+              const rawTp = r[idxType];
+              const cleanType = rowMeta.leaveType || ((rawTp instanceof Date || !rawTp) ? "Leave Application" : String(rawTp).trim());
+              const cleanTrk = rowMeta.trackingNo || (/^TNHS-/i.test(String(r[idxTrk] || "")) ? String(r[idxTrk]).trim() : ("ROW-" + (idx + 2)));
+              const rowNm = String(r[idxNm] || "");
+              if (isLeaveDeletedByTombstone_(tomb, cleanTrk, rowNm, sDt + " to " + eDt, "")) return;
+              pendingApprovals.push({
+                date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "MMM dd, yyyy") : String(r[0] || ""),
+                module: "Leave",
+                trackingNo: cleanTrk,
+                empId: String(r[idxId] || ""),
+                empName: rowNm,
+                details: cleanType + " (" + sDt + " to " + eDt + ", " + String(rowMeta.workingDays || r[idxDays] || 1) + "d)",
+                docLink: ""
+              });
+            }
+          });
+        }
+      } catch (e) {}
+
+      allTravel.forEach(function(r) {
+        const isLegacyRow = /^(pending|approved|disapproved|declined|cancelled)$/i.test(String(r[8] || "").trim()) ||
+                            String(r[10] || "").trim().indexOf("PENDING_META:") === 0;
+        const tStatus = String((isLegacyRow ? r[8] : r[9]) || "Pending");
+        const tDateLabel = String((isLegacyRow ? r[6] : r[7]) || "");
+        if (/pending/i.test(tStatus)) {
+          pendingApprovals.push({
+            date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "MMM dd, yyyy") : String(r[0] || ""),
+            module: "Travel",
+            trackingNo: String(r[1] || ""),
+            empId: String(r[2] || ""),
+            empName: String(r[3] || ""),
+            details: String(r[4] || "") + " — " + String(r[5] || "") + " (" + tDateLabel + ")",
+            docLink: ""
+          });
+        }
+      });
+      allHr.forEach(function(r) {
+        if (/pending/i.test(String(r[6] || "Pending"))) {
+          pendingApprovals.push({
+            date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "MMM dd, yyyy") : String(r[0] || ""),
+            module: "HR Request",
+            trackingNo: String(r[1] || ""),
+            empId: String(r[2] || ""),
+            empName: String(r[3] || ""),
+            details: String(r[4] || "") + ": " + String(r[5] || ""),
+            docLink: ""
+          });
+        }
+      });
+      allProf.forEach(function(r) {
+        if (/pending/i.test(String(r[7] || "Pending"))) {
+          pendingApprovals.push({
+            date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "MMM dd, yyyy") : String(r[0] || ""),
+            module: "Profile Update",
+            trackingNo: String(r[1] || ""),
+            empId: String(r[2] || ""),
+            empName: String(r[3] || ""),
+            details: String(r[4] || "") + " → " + String(r[5] || ""),
+            docLink: ""
+          });
+        }
+      });
+    }
+
+    // Fast-path memos: serve cached memos instantly; defer cold Drive scan to background fetch after login
+    const memoCacheRes = getCachedSchoolMemos_();
+    const memosFolderUrl = PORTAL_CFG.SCHOOL_MEMOS_FOLDER_ID
+      ? ("https://drive.google.com/drive/folders/" + PORTAL_CFG.SCHOOL_MEMOS_FOLDER_ID)
+      : "";
+
+    const syncMs = syncState.syncMs || 0;
+    const syncEvent = syncState.syncEvent || "";
+
+    const rawResponse = {
+      ok: true,
+      updatedAt: Utilities.formatDate(new Date(), tz, "MMM dd, yyyy hh:mm a"),
+      syncMs: syncMs,
+      syncEvent: syncEvent,
+      employee: emp,
+      isAdmin: Boolean(isAdmin),
+      balances: ledgerData.balances,
+      ledgers: ledgerData.ledgers,
+      recentLeaves: ledgerData.recentLeaves,
+      travelLogs: myTravel,
+      hrRequests: myHr,
+      profileUpdates: myProf,
+      pendingApprovals: pendingApprovals,
+      schoolMemos: Array.isArray(memoCacheRes.memos) ? memoCacheRes.memos : [],
+      memosDeferred: !memoCacheRes.hit,
+      memosFolderUrl: memosFolderUrl
+    };
+    // Ensure strict JSON-safe payload so google.script.run never silently delivers null (e.g. from Date or NaN)
+    let serialized = JSON.stringify(rawResponse);
+    if (serialized.length > 450000 && rawResponse.employee && rawResponse.employee.photoUrl) {
+      rawResponse.employee.photoUrl = "";
+      serialized = JSON.stringify(rawResponse);
+    }
+    return JSON.parse(serialized);
+  } catch (err) {
+    return {
+      ok: false,
+      message: "Portal login error: " + (err && err.message ? err.message : String(err))
+    };
+  }
+}
+
+function findSheetCaseInsensitive_(ss, targetName) {
+  if (!ss || !targetName) return null;
+  const idx = getSheetIndexMap_(ss);
+  if (idx.byExact[targetName]) return idx.byExact[targetName];
+  const targetLower = String(targetName).trim().toLowerCase();
+  return idx.byLower[targetLower] || null;
+}
+
+function resolveEmployeeLedgerPrefix_(ss, emp) {
+  const empIdClean = normalizeEmpIdKey_(emp.empId);
+  const empNameClean = String(emp.empName || "").trim().toLowerCase();
+  const lastName = String(emp.lastName || (empNameClean.indexOf(",") !== -1 ? emp.empName.split(",")[0] : emp.empName.split(/\s+/)[0]) || "").trim();
+  const cleanSur = lastName.replace(/[^A-Za-z0-9]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").toUpperCase();
+
+  const cache = CacheService.getScriptCache();
+  const prefixCacheKey = empIdClean ? ("TNHS_LEDGER_PREFIX_V1_" + empIdClean).slice(0, 60) : "";
+  if (prefixCacheKey) {
+    try {
+      const cachedPref = cache.get(prefixCacheKey);
+      if (cachedPref && (
+        findCreditTabBySuffix_(ss, cachedPref, "EARNED") ||
+        findCreditTabBySuffix_(ss, cachedPref, "USED") ||
+        findCreditTabBySuffix_(ss, cachedPref, "WELLNESS")
+      )) {
+        return cachedPref;
+      }
+    } catch (ce) {}
+  }
+
+  let resolvedPrefix = "";
+  const linkSh = findSheetCaseInsensitive_(ss, PORTAL_CFG.LINKS_TAB);
+  if (linkSh && linkSh.getLastRow() >= 2) {
+    const allLinkRows = linkSh.getDataRange().getValues();
+    if (allLinkRows.length >= 2) {
+      const headers = allLinkRows[0].map(function(h) { return String(h || "").trim(); });
+      const idxPrefix = headers.findIndex(function(h) { return /prefix|tab\s*prefix|ledger/i.test(h); });
+      if (idxPrefix >= 0) {
+        const idxId = headers.findIndex(function(h) { return /emp.*(id|num|no)|deped\s*id|^id$/i.test(h); });
+        const idxName = headers.findIndex(function(h) { return /emp.*name|full\s*name|^name$/i.test(h); });
+        for (let i = 1; i < allLinkRows.length; i++) {
+          const r = allLinkRows[i];
+          const rId = normalizeEmpIdKey_(idxId >= 0 ? r[idxId] : r[0]);
+          const rNm = String((idxName >= 0 ? r[idxName] : r[1]) || "").trim().toLowerCase();
+          if ((empIdClean && rId === empIdClean) || (empNameClean && rNm === empNameClean)) {
+            const rawPref = String(r[idxPrefix] || "").trim();
+            if (rawPref) {
+              const stripped = rawPref.replace(/[\s_-]+(Earned|Used|Wellness)$/i, "").trim();
+              if (findCreditTabBySuffix_(ss, stripped, "EARNED") ||
+                  findCreditTabBySuffix_(ss, stripped, "USED") ||
+                  findCreditTabBySuffix_(ss, stripped, "WELLNESS")) {
+                resolvedPrefix = stripped;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!resolvedPrefix) {
+    const allSheets = getSheetIndexMap_(ss).list;
+    let surnameMatch = "";
+    for (let s = 0; s < allSheets.length; s++) {
+      const sName = allSheets[s].getName();
+      const m = sName.match(/^(.+?)[_\s-]+(Earned|Used|Wellness)$/i);
+      if (!m) continue;
+      const base = m[1];
+      const baseLower = base.toLowerCase();
+      if (empIdClean && baseLower.indexOf(empIdClean) !== -1) {
+        resolvedPrefix = base;
+        break;
+      }
+      if (!surnameMatch && cleanSur && cleanSur.length >= 3 && base.toUpperCase().indexOf(cleanSur) !== -1) {
+        surnameMatch = base;
+      }
+    }
+    if (!resolvedPrefix && surnameMatch) resolvedPrefix = surnameMatch;
+  }
+
+  if (resolvedPrefix && prefixCacheKey) {
+    try { cache.put(prefixCacheKey, resolvedPrefix, 3600); } catch (ce) {}
+  }
+
+  return resolvedPrefix || cleanSur || String(emp.empId || "").trim();
+}
+
+function getAdminDecisionReasonMap_(ss, empIdLower, empNameLower, tz) {
+  const mapByTrk = {};
+  const mapBySig = {};
+  const tabCandidates = [
+    (typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.FILING_LOGS_TAB) || "Filing_Logs",
+    "Leave_Applications",
+    "Leave_Logs",
+    "Admin_Logs"
+  ];
+
+  const isInvalidNote = function(s) {
+    if (!s) return true;
+    const low = s.toLowerCase().replace(/\.0$/, "");
+    if (s.charAt(0) === "{" || /^https?:\/\//i.test(s)) return true;
+    if (/^disapproved by admin$/i.test(s)) return true;
+    if (/^(pending|approved|disapproved|declined|not requested|requested)$/i.test(s)) return true;
+    if (/^TNHS-/i.test(s) || /^ROW-\d+$/i.test(s)) return true;
+    if (empIdLower && low === empIdLower) return true;
+    if (empNameLower && low === empNameLower) return true;
+    return false;
+  };
+
+  tabCandidates.forEach(function(tabName) {
+    const sh = findSheetCaseInsensitive_(ss, tabName);
+    if (!sh || sh.getLastRow() < 2) return;
+    const lastCol = sh.getLastColumn();
+    const headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || "").trim(); });
+    const rows = sh.getRange(2, 1, sh.getLastRow() - 1, lastCol).getValues();
+
+    const colOf = function(rxList) {
+      return headers.findIndex(function(h) { return rxList.some(function(rx) { return rx.test(h); }); });
+    };
+    const idxTrk = colOf([/tracking/i, /reference/i, /control\s*no/i]);
+    const idxEmpId = colOf([/emp.*id/i, /employee\s*number/i, /deped\s*id/i]);
+    const idxEmpNm = colOf([/full\s*name/i, /employee\s*name/i, /^name$/i]);
+    const idxStart = colOf([/start\s*date/i, /inclusive.*from/i, /from/i]);
+    const idxReason = colOf([/reason/i, /disapprov/i, /remark/i, /comment/i, /note/i, /feedback/i]);
+
+    rows.forEach(function(r) {
+      const rId = idxEmpId >= 0 ? String(r[idxEmpId] || "").trim().replace(/\.0$/, "").toLowerCase() : "";
+      const rNm = idxEmpNm >= 0 ? String(r[idxEmpNm] || "").trim().toLowerCase() : "";
+      const matchesEmp = (empIdLower && rId === empIdLower) ||
+        (empNameLower && rNm === empNameLower) ||
+        r.some(function(c) {
+          const v = String(c || "").trim().replace(/\.0$/, "").toLowerCase();
+          return (empIdLower && v === empIdLower) || (empNameLower && v === empNameLower);
+        });
+      if (!matchesEmp) return;
+
+      let note = idxReason >= 0 ? String(r[idxReason] || "").trim() : "";
+      if (isInvalidNote(note)) note = "";
+
+      if (!note) {
+        for (let c = r.length - 1; c >= 0; c--) {
+          if (c === idxTrk || c === idxEmpId || c === idxEmpNm || c === idxStart) continue;
+          if (r[c] instanceof Date) continue;
+          const cand = String(r[c] || "").trim();
+          if (cand.length >= 3 && !isInvalidNote(cand)) {
+            note = cand;
+            break;
+          }
+        }
+      }
+      if (!note) return;
+
+      let trk = idxTrk >= 0 ? String(r[idxTrk] || "").trim() : "";
+      if (!trk) {
+        for (let c = 0; c < r.length; c++) {
+          const cv = String(r[c] || "").trim();
+          if (/^TNHS-AL-/i.test(cv)) { trk = cv; break; }
+        }
+      }
+      if (trk) mapByTrk[trk.toLowerCase()] = note;
+
+      if (idxStart >= 0 && r[idxStart]) {
+        const sStr = formatShortMonthDate_(r[idxStart], tz);
+        if (sStr) mapBySig[sStr.toLowerCase()] = note;
+      }
+    });
+  });
+
+  return { byTrk: mapByTrk, bySig: mapBySig };
+}
+
+function getEmployeeLedgerAndBalances_(ss, emp) {
+  const tz = Session.getScriptTimeZone();
+  const empIdLower = String(emp.empId || "").trim().toLowerCase();
+  const empNameLower = String(emp.empName || "").trim().toLowerCase();
+  const currentYearStr = String(new Date().getFullYear());
+  const rxSkipHeader = /^(employee\s*name|employee\s*number|position|department|total\s*credits|total\s*earned|total\s*used|available|balance|date\s*\/\s*period|date\s*filed|month\s*\/\s*period|inclusive\s*date|availment|summary|total\s*wellness|remaining\s*wellness|inclusive\s*dates\s*availed|cumulative\s*used|form\s*6\s*\/\s*tracking|no\s*earned\s*credits)/i;
+  const rxWellnessOrdinal = /^wellness\s*leave\s*(1st|2nd|3rd|4th|5th)\s*availment$/i;
+
+  const prefix = resolveEmployeeLedgerPrefix_(ss, emp);
+  const earnedRows = [];
+  const usedRows = [];
+  const rawWellnessRows = [];
+  let sumTabEarned = 0, sumTabUsed = 0, sumTabAvail = 0, sumTabWellnessUsed = 0, latestSo = "", sumTabPhotoUrl = "";
+
+  const sumSh = findSheetCaseInsensitive_(ss, PORTAL_CFG.SUMMARY_TAB);
+  if (sumSh && sumSh.getLastRow() >= 2) {
+    const allSumVals = sumSh.getDataRange().getValues();
+    let headerIdx = -1;
+    for (let r = 0; r < Math.min(25, allSumVals.length); r++) {
+      const rowStrs = allSumVals[r].map(function(v) { return String(v || "").trim(); });
+      if (rowStrs.some(function(h) { return /^employee\s*number$|^emp.*id$/i.test(h); }) &&
+          rowStrs.some(function(h) { return /^employee\s*name$|^emp.*name$/i.test(h); })) {
+        headerIdx = r;
+        break;
+      }
+    }
+
+    if (headerIdx >= 0) {
+      const sHeaders = allSumVals[headerIdx].map(function(h) { return String(h || "").trim(); });
+      const colOf = function(rxList) {
+        return sHeaders.findIndex(function(h) {
+          if (!h || h.indexOf("\u2192") !== -1 || h.indexOf("->") !== -1) return false;
+          return rxList.some(function(rx) { return rx.test(h); });
+        });
+      };
+      const cId = colOf([/^employee\s*number$/i, /^emp.*id$/i, /^id$/i]);
+      const cName = colOf([/^employee\s*name$/i, /^emp.*name$/i, /^name$/i]);
+      const cEarned = colOf([/earned/i, /total\s*credit/i]);
+      const cUsed = colOf([/\bused\b/i, /applied/i, /deducted/i]);
+      const cAvail = colOf([/avail/i, /balance/i, /remaining/i]);
+      const cWell = colOf([/wellness/i]);
+      const cSo = colOf([/special\s*order/i, /\bso\b/i]);
+      const cPhoto = colOf([/photo\s*url/i, /^photo$/i, /avatar/i]);
+
+      for (let r = headerIdx + 1; r < allSumVals.length; r++) {
+        const row = allSumVals[r];
+        const rId = cId >= 0 ? String(row[cId] || "").trim().replace(/\.0$/, "").toLowerCase() : "";
+        const rNm = cName >= 0 ? String(row[cName] || "").trim().toLowerCase() : "";
+        if ((rId && rId === empIdLower) || (rNm && rNm === empNameLower)) {
+          // Skip blank-name placeholder/sub-header rows when matching by ID
+          if (!rNm && empNameLower) continue;
+          const eVal = Number(row[cEarned >= 0 ? cEarned : 5]);
+          const uVal = Number(row[cUsed >= 0 ? cUsed : 6]);
+          const aVal = Number(row[cAvail >= 0 ? cAvail : 7]);
+          const rawWell = row[cWell >= 0 ? cWell : 10];
+          const wVal = (typeof rawWell === "number" || /^\d+(\.\d+)?$/.test(String(rawWell || "").trim())) ? Number(rawWell) : 0;
+          sumTabEarned = isFinite(eVal) ? eVal : 0;
+          sumTabUsed = isFinite(uVal) ? uVal : 0;
+          sumTabAvail = isFinite(aVal) ? aVal : Math.max(0, sumTabEarned - sumTabUsed);
+          sumTabWellnessUsed = isFinite(wVal) ? wVal : 0;
+          if (cSo >= 0) latestSo = String(row[cSo] || "").trim();
+          const rawPhoto = String(row[cPhoto >= 0 ? cPhoto : 11] || "").trim();
+          if (/^https?:\/\//i.test(rawPhoto)) sumTabPhotoUrl = rawPhoto;
+          break;
+        }
+      }
+    }
+  }
+
+  function readCreditTab_(sheetName) {
+    const sh = findSheetCaseInsensitive_(ss, sheetName);
+    const list = [];
+    let totalAmt = 0;
+    if (!sh || sh.getLastRow() < 2) return { list: list, total: 0 };
+
+    const allVals = sh.getDataRange().getValues();
+    let startRow = 1;
+    for (let r = 0; r < Math.min(12, allVals.length); r++) {
+      const firstCell = String(allVals[r][0] || "").trim();
+      const secondCell = String(allVals[r][1] || "").trim();
+      if (/^(date|month|period|inclusive)/i.test(firstCell) || /^(activity|leave\s*type|so\s*\/|special\s*order|inclusive)/i.test(secondCell)) {
+        startRow = r + 1;
+      }
+    }
+
+    const seen = {};
+    for (let r = startRow; r < allVals.length; r++) {
+      const row = allVals[r];
+      const c1 = row[0] instanceof Date ? Utilities.formatDate(row[0], tz, "MMM dd, yyyy") : String(row[0] || "").trim();
+      const c2 = row[1] instanceof Date ? Utilities.formatDate(row[1], tz, "MMM dd, yyyy") : String(row[1] || "").trim();
+      const c3 = String(row[2] || "").trim();
+      const c4 = String(row[3] || "").trim();
+
+      let amt = 0;
+      if (row[4] !== undefined && row[4] !== "" && !isNaN(Number(row[4]))) {
+        amt = Number(row[4]);
+      } else if (row[3] !== undefined && row[3] !== "" && !isNaN(Number(row[3]))) {
+        amt = Number(row[3]);
+      }
+      const rem = String(row[5] || "").trim();
+
+      if (!c1 && !c2 && !amt) continue;
+      if (rxSkipHeader.test(c1) || rxSkipHeader.test(c2)) continue;
+
+      const key = [c1.toLowerCase(), c2.toLowerCase(), c3.toLowerCase(), amt.toFixed(2)].join("|");
+      if (seen[key]) continue;
+      seen[key] = true;
+
+      totalAmt += Math.abs(amt);
+      list.push({
+        col1: c1,
+        col2: c2,
+        col3: c3,
+        col4: c4,
+        amount: Math.abs(amt).toFixed(2),
+        remarks: rem || "Approved"
+      });
+    }
+    return { list: list, total: totalAmt };
+  }
+
+  const earnedRes = readCreditTab_(findCreditTabBySuffix_(ss, prefix, "EARNED") || (prefix + "_EARNED"));
+  const usedRes = readCreditTab_(findCreditTabBySuffix_(ss, prefix, "USED") || (prefix + "_USED"));
+  earnedRes.list.forEach(function(item) {
+    earnedRows.push(item);
+    if (!latestSo && (item.col3 || item.col2)) latestSo = item.col3 || item.col2;
+  });
+  usedRes.list.forEach(function(item) {
+    usedRows.push(item);
+  });
+
+  let wellnessUsed = 0;
+  const wellSh = findCreditTabBySuffix_(ss, prefix, "WELLNESS");
+  if (wellSh && wellSh.getLastRow() >= 2) {
+    const wVals = wellSh.getDataRange().getValues();
+    const rxWellnessMetaSkip = /^(type\s*\/\s*department|wellness\s*leave\s*year|wellness\s*leave\s*availment\s*tracker|wellness\s*leave\s*tracker|employee\s*name|employee\s*number|position|designation|department|school|office|status|note\b|notes\b|remarks?\b|instructions?\b|summary\b|total\b|grand\s*total|remaining\b|allowance\b|maximum\b|available\b|availment\s*#|date\s*(taken|availed|filed)|inclusive\s*date|purpose\s*\/?\s*activity|days?$)/i;
+    let wStartRow = 0;
+    for (let r = 0; r < Math.min(20, wVals.length); r++) {
+      const c0 = String(wVals[r][0] || "").trim();
+      const c1 = String(wVals[r][1] || "").trim();
+      const c2 = String(wVals[r][2] || "").trim();
+      const rowJoined = (c0 + " " + c1 + " " + c2).toLowerCase();
+      if (
+        /^(availment|inclusive|date\s*(taken|availed|filed)|no\.?$)/i.test(c0) ||
+        /^(inclusive\s*date|date\s*(taken|availed|filed)|purpose)/i.test(c1) ||
+        rowJoined.indexOf("availment tracker") !== -1 ||
+        rowJoined.indexOf("maximum per calendar year") !== -1
+      ) {
+        wStartRow = r + 1;
+      }
+    }
+
+    const seenW = {};
+    for (let r = wStartRow; r < wVals.length; r++) {
+      const row = wVals[r];
+      const raw0 = row[0];
+      const raw1 = row[1];
+      let c1 = raw0 instanceof Date ? Utilities.formatDate(raw0, tz, "MMM dd, yyyy") : String(raw0 || "").trim();
+      let c2 = raw1 instanceof Date ? Utilities.formatDate(raw1, tz, "MMM dd, yyyy") : String(raw1 || "").trim();
+      let amt = 1;
+      let rem = "";
+      let isOrdinalRow = false;
+
+      if (rxWellnessOrdinal.test(c1)) {
+        isOrdinalRow = true;
+        c1 = c2;
+        c2 = String(row[2] || "").trim();
+        amt = (row[3] !== undefined && row[3] !== "" && !isNaN(Number(row[3]))) ? Number(row[3]) : 1;
+        rem = String(row[4] || row[5] || "").trim();
+      } else {
+        amt = (row[2] !== undefined && row[2] !== "" && !isNaN(Number(row[2]))) ? Number(row[2]) : (Number(row[4]) || 1);
+        rem = String(row[3] || row[5] || "").trim();
+      }
+
+      const joined = (c1 + " " + c2 + " " + rem).trim();
+      if (!c1 && !c2) continue;
+      if (
+        rxSkipHeader.test(c1) ||
+        rxSkipHeader.test(joined) ||
+        rxWellnessMetaSkip.test(c1) ||
+        rxWellnessMetaSkip.test(c2) ||
+        /availment\s*tracker|maximum\s*per\s*calendar\s*year|wellness\s*leave\s*year|type\s*\/\s*department/i.test(joined) ||
+        /^available$/i.test(c1) ||
+        c1 === "—" ||
+        c1 === "-"
+      ) {
+        continue;
+      }
+
+      // Skip stray non-ordinal rows that don't have a real date or numeric day count
+      if (!isOrdinalRow && !/(\d{1,4}[\/\-]\d{1,2}|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\b)/i.test(c1)) {
+        continue;
+      }
+
+      const wKey = [c1.toLowerCase(), c2.toLowerCase(), rem.toLowerCase()].join("|");
+      if (seenW[wKey]) continue;
+      seenW[wKey] = true;
+
+      rawWellnessRows.push({
+        col1: c1,
+        col2: c2,
+        col3: rem,
+        amount: Math.abs(amt).toFixed(2),
+        remarks: rem
+      });
+
+      wellnessUsed += Math.abs(amt || 1);
+    }
+  }
+
+  const finalEarned = earnedRows.length > 0 ? earnedRes.total : sumTabEarned;
+  const finalUsed = usedRows.length > 0 ? usedRes.total : sumTabUsed;
+  const finalAvail = (earnedRows.length > 0 || usedRows.length > 0)
+    ? Math.max(0, finalEarned - finalUsed)
+    : (sumTabAvail || Math.max(0, finalEarned - finalUsed));
+
+  const recentLeaves = [];
+  const seenRecentKeys = {};
+  const adminReasonMaps = getAdminDecisionReasonMap_(ss, empIdLower, empNameLower, tz);
+
+  try {
+    const lfSs = getLeaveFormSpreadsheet_();
+    const lfSh = lfSs.getSheets()[0];
+    if (lfSh && lfSh.getLastRow() >= 2) {
+      const lHeaders = lfSh.getRange(1, 1, 1, lfSh.getLastColumn()).getValues()[0].map(function(h) { return String(h || "").trim(); });
+      const lRows = lfSh.getRange(2, 1, lfSh.getLastRow() - 1, lfSh.getLastColumn()).getValues();
+      const colL = function(rxList) {
+        return lHeaders.findIndex(function(h) { return rxList.some(function(rx) { return rx.test(h); }); });
+      };
+
+      const idxTs = 0;
+      const idxTrk = colL([/tracking/i, /reference/i, /control\s*no/i]);
+      const idxEmpId = colL([/emp.*id/i, /employee\s*number/i, /deped\s*id/i]);
+      const idxEmpNm = colL([/full\s*name/i, /employee\s*name/i, /^name$/i]);
+      const idxPos = colL([/position/i, /designation/i]);
+      const idxType = colL([/6\.a\s*type\s*of\s*leave/i, /type\s*of\s*leave/i, /leave\s*type/i]);
+      const idxStart = colL([/start\s*date\s*of\s*leave/i, /start\s*date/i, /inclusive.*from/i, /from/i]);
+      const idxEnd = colL([/end\s*date/i, /inclusive.*to/i, /\bto\b/i]);
+      const idxDays = colL([/working\s*days/i, /number\s*of\s*days/i, /no\.\s*of\s*days/i, /days/i]);
+      const idxComm = colL([/commutation/i]);
+      const idxStatus = colL([/^status$/i, /approval\s*status/i, /action\s*status/i, /decision/i]);
+      const idxDisapprovCol = colL([/reason/i, /disapprov/i]);
+      const idxRemarksCol = colL([/remark/i, /comment/i, /note/i, /feedback/i]);
+      const idxWithPay = colL([/with\s*pay/i, /days\s*with\s*pay/i]);
+      const idxWithoutPay = colL([/without\s*pay/i, /lwop/i]);
+      const idxPdf = colL([/pdf/i, /form\s*6/i, /document.*link/i, /drive.*link/i, /url/i]);
+      const idxActionDate = colL([/action\s*date/i, /date\s*approved/i, /updated\s*at/i]);
+
+      const skipColsForReason = [
+        idxTs, idxTrk, idxEmpId, idxEmpNm, idxPos, idxType,
+        idxStart, idxEnd, idxDays, idxComm, idxStatus,
+        idxWithPay, idxWithoutPay, idxPdf, idxActionDate
+      ];
+
+      const cleanNote = function(val) {
+        const s = String(val || "").trim();
+        const low = s.toLowerCase().replace(/\.0$/, "");
+        if (!s || s.charAt(0) === "{" || /^https?:\/\//i.test(s)) return "";
+        if (/^disapproved by admin$/i.test(s)) return "";
+        if (/^(pending|approved|disapproved|declined|not requested|requested)$/i.test(s)) return "";
+        if (/^TNHS-/i.test(s) || /^ROW-\d+$/i.test(s)) return "";
+        if (empIdLower && low === empIdLower) return "";
+        if (empNameLower && low === empNameLower) return "";
+        return s;
+      };
+
+      lRows.forEach(function(r, rIdx) {
+        const rowId = idxEmpId >= 0 ? String(r[idxEmpId] || "").trim().replace(/\.0$/, "").toLowerCase() : "";
+        const rowNm = idxEmpNm >= 0 ? String(r[idxEmpNm] || "").trim().toLowerCase() : "";
+        const anyColMatches = r.some(function(cell) {
+          const v = String(cell || "").trim().replace(/\.0$/, "").toLowerCase();
+          return (empIdLower && v === empIdLower) || (empNameLower && v === empNameLower);
+        });
+
+        if ((rowId && rowId === empIdLower) || (rowNm && rowNm === empNameLower) || anyColMatches) {
+          let rowMeta = {};
+          for (let c = 0; c < r.length; c++) {
+            const cellStr = String(r[c] || "").trim();
+            if (cellStr.charAt(0) === "{") {
+              try { rowMeta = JSON.parse(cellStr); } catch (e) {}
+              break;
+            }
+          }
+
+          const rawTypeCell = idxType >= 0 ? r[idxType] : r[5];
+          const lType = rowMeta.leaveType
+            ? String(rowMeta.leaveType).trim()
+            : ((rawTypeCell instanceof Date || !rawTypeCell) ? "Leave Application" : String(rawTypeCell).trim());
+
+          const sRaw = rowMeta.startDate || ((idxStart >= 0 && r[idxStart]) ? r[idxStart] : (r[7] || r[6]));
+          const eRaw = rowMeta.endDate || ((idxEnd >= 0 && r[idxEnd]) ? r[idxEnd] : ((rawTypeCell instanceof Date) ? rawTypeCell : r[7]));
+          const sDate = formatShortMonthDate_(sRaw, tz);
+          const eDate = formatShortMonthDate_(eRaw || sRaw, tz) || sDate;
+          const dCnt = (idxDays >= 0 && r[idxDays] !== "") ? (Number(r[idxDays]) || 1) : (Number(rowMeta.workingDays || r[13] || r[8]) || 1);
+          const tsStr = r[idxTs] instanceof Date ? Utilities.formatDate(r[idxTs], tz, "MMM dd, yyyy") : String(r[idxTs] || "");
+
+          let trk = rowMeta.trackingNo ? String(rowMeta.trackingNo).trim() : (idxTrk >= 0 ? String(r[idxTrk] || "").trim() : "");
+          if (!trk || !/^TNHS-/i.test(trk)) {
+            trk = "";
+            for (let c = 0; c < r.length; c++) {
+              const cv = String(r[c] || "").trim();
+              if (/^TNHS-AL-/i.test(cv)) { trk = cv; break; }
+            }
+          }
+          if (!trk) trk = "ROW-" + (rIdx + 2);
+
+          let rawStatus = idxStatus >= 0 ? String(r[idxStatus] || "").trim() : "";
+          if (!rawStatus || !/^(pending|approved|disapproved|declined)$/i.test(rawStatus)) {
+            for (let c = 0; c < r.length; c++) {
+              const cellVal = String(r[c] || "").trim();
+              if (/^(pending|approved|disapproved|declined)$/i.test(cellVal)) { rawStatus = cellVal; break; }
+            }
+          }
+          let normStatus = /disapprov|declin|reject/i.test(rawStatus)
+            ? "Disapproved"
+            : (/approv/i.test(rawStatus) ? "Approved" : "Pending");
+
+          const dNote = idxDisapprovCol >= 0 ? cleanNote(r[idxDisapprovCol]) : "";
+          const rNote = idxRemarksCol >= 0 ? cleanNote(r[idxRemarksCol]) : "";
+          let reason = dNote || rNote;
+
+          if (!reason) {
+            for (let c = r.length - 1; c >= 0; c--) {
+              if (skipColsForReason.indexOf(c) !== -1) continue;
+              if (r[c] instanceof Date) continue;
+              const candidate = cleanNote(r[c]);
+              if (candidate && candidate.length >= 3) {
+                reason = candidate;
+                break;
+              }
+            }
+          }
+
+          if (!reason && trk && adminReasonMaps.byTrk[trk.toLowerCase()]) {
+            reason = adminReasonMaps.byTrk[trk.toLowerCase()];
+          }
+          if (!reason && sDate && adminReasonMaps.bySig[sDate.toLowerCase()]) {
+            reason = adminReasonMaps.bySig[sDate.toLowerCase()];
+          }
+
+          // Infer final status from Admin/Principal remarks if status column was stale
+          if (normStatus === "Pending" && reason) {
+            if (/^\s*(disapproved|declined|rejected)\s+by\b/i.test(reason)) {
+              normStatus = "Disapproved";
+            } else if (/^\s*approved\s+by\b/i.test(reason)) {
+              normStatus = "Approved";
+            }
+          }
+
+          let pdfUrl = idxPdf >= 0 ? String(r[idxPdf] || "").trim() : "";
+          if (!/^https?:\/\//i.test(pdfUrl)) {
+            pdfUrl = "";
+            for (let c = 0; c < r.length; c++) {
+              const v = String(r[c] || "").trim();
+              if (/^https:\/\/drive\.google\.com\//i.test(v)) { pdfUrl = v; break; }
+            }
+          }
+          if (normStatus !== "Approved") pdfUrl = "";
+
+          // Skip records deleted in the Admin Portal (cross-project Deleted_Leaves tombstone)
+          const recentTomb = getDeletedLeaveTombstones_(ss, lfSs);
+          if (isLeaveDeletedByTombstone_(recentTomb, trk, emp.empName, sDate + (eDate && eDate !== sDate ? (" to " + eDate) : ""), pdfUrl)) {
+            return;
+          }
+
+          const rawWp = idxWithPay >= 0 && r[idxWithPay] !== "" ? Number(r[idxWithPay]) : NaN;
+          const rawWop = idxWithoutPay >= 0 && r[idxWithoutPay] !== "" ? Number(r[idxWithoutPay]) : NaN;
+          const withPay = isFinite(rawWp) ? rawWp : null;
+          const withoutPay = isFinite(rawWop) ? rawWop : null;
+          const actionDate = idxActionDate >= 0 && r[idxActionDate]
+            ? (r[idxActionDate] instanceof Date ? Utilities.formatDate(r[idxActionDate], tz, "MMM dd, yyyy") : String(r[idxActionDate] || "").trim())
+            : "";
+
+          const recKey = [lType, sDate, eDate, dCnt, normStatus].join("|").toLowerCase();
+          if (seenRecentKeys[recKey]) return;
+          seenRecentKeys[recKey] = true;
+
+          recentLeaves.push({
+            trackingNo: trk,
+            timestamp: tsStr,
+            leaveType: lType,
+            startDate: sDate,
+            endDate: eDate,
+            days: dCnt,
+            status: normStatus,
+            reason: reason,
+            disapprovalReason: reason,
+            remarks: reason,
+            withPayDays: withPay,
+            withoutPayDays: withoutPay,
+            actionDate: actionDate,
+            pdfUrl: pdfUrl
+          });
+        }
+      });
+      recentLeaves.reverse();
+    }
+  } catch (err) {
+    Logger.log("Recent leaves read warning: " + err);
+  }
+
+  const ordinals = [
+    "Wellness Leave 1st Availment",
+    "Wellness Leave 2nd Availment",
+    "Wellness Leave 3rd Availment",
+    "Wellness Leave 4th Availment",
+    "Wellness Leave 5th Availment"
+  ];
+  const wellnessSlots1To5 = [];
+  let actualWellnessCount = 0;
+  for (let i = 0; i < 5; i++) {
+    const item = rawWellnessRows[i] || null;
+    const rawDate = item ? String(item.col1 || "").trim() : "";
+    const hasActualDate = Boolean(item && rawDate && !rxWellnessOrdinal.test(rawDate));
+    if (hasActualDate) actualWellnessCount++;
+    wellnessSlots1To5.push({
+      availment: ordinals[i],
+      col1: hasActualDate ? rawDate : "Available",
+      col2: hasActualDate ? (item.col2 || "—") : "—",
+      col3: hasActualDate ? (item.col3 || "—") : "—",
+      amount: hasActualDate ? (item.amount || "1.00") : "0.00",
+      remarks: hasActualDate ? (item.remarks || "—") : "—"
+    });
+  }
+
+  const wMax = Number((typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.WELLNESS_ALLOWANCE) || 5);
+  const ledgerWellnessUsed = Math.max(actualWellnessCount, wellnessUsed);
+  const effectiveUsed = Math.min(wMax, Math.max(0, ledgerWellnessUsed > 0 ? ledgerWellnessUsed : sumTabWellnessUsed));
+  const wLeft = Math.max(0, wMax - effectiveUsed);
+
+  return {
+    latestSo: latestSo,
+    photoUrl: sumTabPhotoUrl,
+    balances: {
+      earned: finalEarned,
+      used: finalUsed,
+      available: finalAvail,
+      wellnessUsed: effectiveUsed,
+      wellnessLeft: wLeft,
+      wellnessAllowance: wMax,
+      wellnessYear: currentYearStr
+    },
+    ledgers: {
+      earned: earnedRows,
+      used: usedRows,
+      wellness: wellnessSlots1To5
+    },
+    recentLeaves: recentLeaves
+  };
+}
+
+// 1. EMPLOYEE SUBMITS LEAVE APPLICATION -> SAVES AS "Pending" (NO PDF YET)
+function submitLeaveApplicationFromPortal(payload) {
+  const emp = getEmployeeById_(payload.empId);
+  if (!emp) throw new Error("Employee record not found.");
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  let trackingNo = "";
+  let lfSh = null;
+  let trkCol1Based = 2;
+  try {
+    const lfSs = getLeaveFormSpreadsheet_();
+    lfSh = lfSs.getSheets()[0];
+    if (lfSh.getLastRow() === 0) {
+      lfSh.appendRow([
+        "Timestamp", "Tracking_No", "Emp_ID", "Emp_Name", "Position",
+        "Leave_Type", "Start_Date", "End_Date", "Working_Days",
+        "Commutation", "PDF_Link", "Status", "Remarks_Meta"
+      ]);
+    }
+    const hdrs = lfSh.getRange(1, 1, 1, Math.max(13, lfSh.getLastColumn())).getValues()[0].map(function(h) { return String(h || "").trim(); });
+    const foundTrkIdx = hdrs.findIndex(function(h) { return /tracking|reference|control\s*no/i.test(h); });
+    if (foundTrkIdx >= 0) trkCol1Based = foundTrkIdx + 1;
+    trackingNo = generateNextTrackingNumber_("AL", lfSh, trkCol1Based);
+  } finally {
+    lock.releaseLock();
+  }
+
+  const now = new Date();
+  assertNotBackdated_(payload.startDate, payload.endDate, "Leave Application");
+
+  const ledgerData = getEmployeeLedgerAndBalances_(getPortalSpreadsheet_(), emp);
+
+  validateDepEdLeaveApplication_(emp, payload, ledgerData.balances, ledgerData.recentLeaves);
+  const overlappingFilings = findOverlappingLeaveAndTravelRows_(emp.empId, payload.startDate, payload.endDate);
+  if (overlappingFilings.length && !payload.confirmSupersede) {
+    const summary = overlappingFilings.map(function(o) {
+      return o.label + " (" + o.trackingNo + ", " + o.status + ") on " + o.dateRange;
+    }).join("; ");
+    throw new Error(
+      "SUPERSEDE_CONFIRM_REQUIRED: Existing active filing(s) on the selected date(s) will be automatically disapproved and superseded: " + summary
+    );
+  }
+
+  const supersededList = overlappingFilings.length
+    ? supersedeOverlappingFilings_(overlappingFilings, trackingNo, payload.leaveType || "Leave Application")
+    : [];
+
+  const uploadedDocUrls = saveLeaveSupportingDocs_(payload, emp, trackingNo);
+
+  const deferredPayloadJson = JSON.stringify({
+    trackingNo: trackingNo,
+    leaveType: payload.leaveType || "",
+    startDate: payload.startDate || "",
+    endDate: payload.endDate || "",
+    workingDays: Number(payload.workingDays) || 1,
+    commutation: payload.commutation || "Not Requested",
+    vacLocType: payload.vacLocType || "",
+    vacLocSpecify: payload.vacLocSpecify || "",
+    sickLocType: payload.sickLocType || "",
+    sickIllness: payload.sickIllness || "",
+    womenIllness: payload.womenIllness || "",
+    studyPurpose: payload.studyPurpose || "",
+    otherDetail: payload.otherDetail || "",
+    email: String(payload.email || emp.email || "").trim(),
+    supportingDocs: uploadedDocUrls
+  });
+
+  if (lfSh) {
+    const lastCol = Math.max(13, lfSh.getLastColumn());
+    const headers = lfSh.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || "").trim(); });
+    const findC = function(rxList, fallbackIdx) {
+      const idx = headers.findIndex(function(h) { return rxList.some(function(rx) { return rx.test(h); }); });
+      return idx >= 0 ? idx : fallbackIdx;
+    };
+
+    const rowOut = new Array(lastCol).fill("");
+    rowOut[0] = now;
+    const trkIdx = findC([/tracking/i, /reference/i, /control\s*no/i], -1);
+    if (trkIdx >= 0) rowOut[trkIdx] = trackingNo;
+    rowOut[findC([/emp.*id/i, /employee\s*number/i, /deped\s*id/i], 2)] = emp.empId;
+    rowOut[findC([/full\s*name/i, /employee\s*name/i, /^name$/i], 3)] = emp.empName;
+    const emailIdx = findC([/email/i], -1);
+    if (emailIdx >= 0) rowOut[emailIdx] = String(payload.email || emp.email || "").trim();
+    rowOut[findC([/position/i, /designation/i], 4)] = emp.position || "";
+    rowOut[findC([/6\.a\s*type\s*of\s*leave/i, /type\s*of\s*leave/i, /leave\s*type/i], 5)] = payload.leaveType;
+    rowOut[findC([/start\s*date\s*of\s*leave/i, /start\s*date/i, /inclusive.*from/i, /from/i], 6)] = payload.startDate;
+    const endIdx = findC([/end\s*date/i, /inclusive.*to/i, /\bto\b/i], -1);
+    if (endIdx >= 0) rowOut[endIdx] = payload.endDate;
+    rowOut[findC([/working\s*days/i, /number\s*of\s*days/i, /no\.\s*of\s*days/i, /days/i], 8)] = payload.workingDays;
+    rowOut[findC([/commutation/i], 9)] = payload.commutation || "Not Requested";
+    const pdfIdx = findC([/pdf/i, /form\s*6/i, /document.*link/i, /drive.*link/i], -1);
+    if (pdfIdx >= 0) rowOut[pdfIdx] = "";
+    rowOut[findC([/^status$/i, /approval\s*status/i, /decision/i], 11)] = "Pending";
+    rowOut[findC([/remarks/i, /reason/i, /meta/i], 12)] = deferredPayloadJson;
+
+    lfSh.appendRow(rowOut);
+  }
+
+  bumpPortalSyncStamp_(null, "LEAVE");
+
+  notifyPrincipalOnEmployeeFiling_({
+    category: "Leave Application (CS Form No. 6)",
+    trackingNo: trackingNo,
+    emp: emp,
+    details: [
+      { label: "Leave Type", value: payload.leaveType || "—" },
+      { label: "Inclusive Dates", value: String(payload.startDate || "") + (payload.endDate && payload.endDate !== payload.startDate ? " to " + payload.endDate : "") },
+      { label: "Working Days", value: String(payload.workingDays || "—") },
+      { label: "Commutation", value: payload.commutation || "Not Requested" },
+      { label: "Superseded", value: supersededList.length ? supersededList.join(", ") : "" }
+    ],
+    docUrls: uploadedDocUrls
+  });
+
+  return {
+    ok: true,
+    trackingNo: trackingNo,
+    status: "Pending",
+    uploadedDocsCount: uploadedDocUrls.length,
+    uploadedDocUrls: uploadedDocUrls,
+    supersededCount: supersededList.length,
+    supersededTrackingNos: supersededList,
+    message: "Leave Application (" + trackingNo + ") submitted for Admin approval." +
+      (supersededList.length
+        ? " Automatically disapproved & superseded: " + supersededList.join(", ") + "."
+        : "")
+  };
+}
+
+function escapeEmailHtml_(val) {
+  return String(val === null || val === undefined ? "" : val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function notifyPrincipalOnEmployeeFiling_(opts) {
+  try {
+    opts = opts || {};
+    const to = (typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.PRINCIPAL_EMAIL)
+      ? String(PORTAL_CFG.PRINCIPAL_EMAIL).trim()
+      : "nerwin.ibarrientos@deped.gov.ph";
+    if (!to || to.indexOf("@") === -1) return;
+
+    const emp = opts.emp || {};
+    const empName = String(emp.empName || "Employee").trim();
+    const empId = String(emp.empId || "").trim();
+    const empPos = String(emp.position || "").trim();
+    const category = String(opts.category || "Portal Filing").trim();
+    const trackingNo = String(opts.trackingNo || "—").trim();
+    const tz = Session.getScriptTimeZone() || "Asia/Manila";
+    const filedAt = Utilities.formatDate(new Date(), tz, "MMM dd, yyyy hh:mm a");
+
+    const rows = [
+      { label: "Tracking No.", value: trackingNo },
+      { label: "Employee", value: empName + (empId ? " (" + empId + ")" : "") },
+      { label: "Position", value: empPos || "—" }
+    ].concat(Array.isArray(opts.details) ? opts.details : [])
+     .filter(function(r) { return r && String(r.value || "").trim() !== ""; });
+
+    const docUrls = (Array.isArray(opts.docUrls) ? opts.docUrls : [])
+      .map(function(u) { return String(u || "").trim(); })
+      .filter(function(u) { return /^https?:\/\//i.test(u); });
+
+    const plainLines = [
+      "Good day Principal,",
+      "",
+      "A new " + category + " has been filed in the TNHS Employee Self-Service Portal:",
+      ""
+    ];
+    rows.forEach(function(r) {
+      plainLines.push(r.label + ": " + String(r.value));
+    });
+    if (docUrls.length) {
+      plainLines.push("");
+      plainLines.push("Supporting Document(s):");
+      docUrls.forEach(function(u, i) { plainLines.push("  " + (i + 1) + ". " + u); });
+    }
+    plainLines.push("");
+    plainLines.push("Filed On: " + filedAt);
+    plainLines.push("Status: Pending Review / Action");
+    plainLines.push("");
+    plainLines.push("Please open the TNHS Admin & Principal Portal to review and take action.");
+    plainLines.push("— Tinawagan National High School HRIS Portal");
+
+    const trHtml = rows.map(function(r) {
+      return '<tr>' +
+        '<td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#334155;width:36%;font-size:13px;">' + escapeEmailHtml_(r.label) + '</td>' +
+        '<td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:13px;">' + escapeEmailHtml_(r.value) + '</td>' +
+      '</tr>';
+    }).join("");
+
+    const docsHtml = docUrls.length
+      ? ('<div style="margin-top:14px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;">' +
+          '<strong style="color:#14532d;">Supporting Document(s):</strong><ul style="margin:6px 0 0;padding-left:18px;">' +
+          docUrls.map(function(u, i) {
+            return '<li><a href="' + escapeEmailHtml_(u) + '" style="color:#15803d;">View Attachment ' + (i + 1) + '</a></li>';
+          }).join("") +
+         '</ul></div>')
+      : "";
+
+    const htmlBody =
+      '<div style="font-family:Arial,Helvetica,sans-serif;max-width:580px;margin:0 auto;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;background:#ffffff;">' +
+        '<div style="background:linear-gradient(125deg,#14532d,#0b3b24);padding:18px 22px;color:#ffffff;border-bottom:3px solid #facc15;">' +
+          '<div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#86efac;">TINAWAGAN NATIONAL HIGH SCHOOL &bull; HRIS PORTAL</div>' +
+          '<div style="font-size:18px;font-weight:800;margin-top:4px;">New ' + escapeEmailHtml_(category) + '</div>' +
+          '<div style="font-size:12px;color:#e2e8f0;margin-top:2px;">Filed on ' + escapeEmailHtml_(filedAt) + ' &bull; Status: Pending</div>' +
+        '</div>' +
+        '<div style="padding:18px 22px;">' +
+          '<p style="margin:0 0 12px;font-size:13.5px;color:#1e293b;">Good day Principal,</p>' +
+          '<p style="margin:0 0 14px;font-size:13px;color:#334155;"><strong>' + escapeEmailHtml_(empName) + '</strong> has just submitted a new <strong>' + escapeEmailHtml_(category) + '</strong> requiring your review in the TNHS Admin &amp; Principal Portal.</p>' +
+          '<table style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' + trHtml + '</table>' +
+          docsHtml +
+          '<p style="margin:16px 0 0;font-size:12px;color:#64748b;">This is an automated notification from the Tinawagan National High School HRIS Self-Service Portal (School ID 302029).</p>' +
+        '</div>' +
+      '</div>';
+
+    MailApp.sendEmail({
+      to: to,
+      subject: "[TNHS HRIS] New " + category + " (" + trackingNo + ") — " + empName,
+      body: plainLines.join("\n"),
+      htmlBody: htmlBody,
+      name: "TNHS HRIS Portal"
+    });
+  } catch (mailErr) {
+    Logger.log("notifyPrincipalOnEmployeeFiling_ warning: " + mailErr.message);
+  }
+}
+
+// 2. EMPLOYEE SUBMITS LOCATOR SLIP / AUTHORITY TO TRAVEL -> SAVES AS "Pending"
+function submitTravelFromPortal(payload) {
+  const emp = getEmployeeById_(payload.empId);
+  if (!emp) throw new Error("Employee record not found.");
+  const travelLabel = payload.travelType || "Locator Slip";
+  assertNotBackdated_(payload.startDate, payload.endDate, travelLabel);
+
+  const overlappingFilings = findOverlappingLeaveAndTravelRows_(emp.empId, payload.startDate, payload.endDate);
+  if (overlappingFilings.length && !payload.confirmSupersede) {
+    const summary = overlappingFilings.map(function(o) {
+      return o.label + " (" + o.trackingNo + ", " + o.status + ") on " + o.dateRange;
+    }).join("; ");
+    throw new Error(
+      "SUPERSEDE_CONFIRM_REQUIRED: Existing active filing(s) on the selected date(s) will be automatically disapproved and superseded: " + summary
+    );
+  }
+
+  const ss = getPortalSpreadsheet_();
+  ensureAllHrisTabs_(ss);
+  const travelSh = ss.getSheetByName(PORTAL_CFG.TRAVEL_LOGS_TAB);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let trackingNo = "";
+  try {
+    const isLocator = /locator/i.test(String(payload.travelType || ""));
+    trackingNo = generateNextTrackingNumber_(isLocator ? "LS" : "OT", travelSh, 2);
+  } finally {
+    lock.releaseLock();
+  }
+
+  const supersededList = overlappingFilings.length
+    ? supersedeOverlappingFilings_(overlappingFilings, trackingNo, travelLabel)
+    : [];
+
+  const uploadedDocUrls = saveLeaveSupportingDocs_(payload, emp, trackingNo);
+
+  const now = new Date();
+  const startDate = String(payload.startDate || "").trim();
+  const endDate = String(payload.endDate || startDate).trim();
+  const inclusiveDates = (endDate && endDate !== startDate)
+    ? (startDate + " to " + endDate)
+    : startDate;
+
+  const deferredTravelMeta = "PENDING_META:" + JSON.stringify({
+    nature: payload.nature || "Official Business (OB)",
+    travelDays: Number(payload.travelDays) || 1,
+    timeSchedule: payload.timeSchedule || "",
+    travelScope: payload.travelScope || "",
+    memoRef: payload.memoRef || "",
+    justification: payload.justification || "",
+    depedCertified: Boolean(payload.depedCertified),
+    hostSponsor: payload.hostSponsor || "",
+    fundSource: payload.fundSource || "",
+    email: String(payload.email || emp.email || "").trim(),
+    supportingDocs: uploadedDocUrls
+  });
+
+  travelSh.appendRow([
+    now,                                  // Col A: Timestamp
+    trackingNo,                           // Col B: Tracking_No
+    emp.empId,                            // Col C: Emp_ID
+    emp.empName,                          // Col D: Emp_Name
+    payload.travelType || "Locator Slip", // Col E: Travel_Type
+    payload.destination || "",            // Col F: Destination
+    payload.purpose || "",                // Col G: Purpose
+    startDate,                            // Col H: Start_Date
+    endDate,                              // Col I: End_Date
+    "Pending",                            // Col J: Status
+    "",                                   // Col K: Document_Link (populated on approval)
+    deferredTravelMeta                    // Col L: Admin_Remarks
+  ]);
+
+  bumpPortalSyncStamp_(ss, "TRAVEL");
+
+  notifyPrincipalOnEmployeeFiling_({
+    category: travelLabel || "Locator / Travel Request",
+    trackingNo: trackingNo,
+    emp: emp,
+    details: [
+      { label: "Request Type", value: payload.travelType || "Locator Slip" },
+      { label: "Destination", value: payload.destination || "—" },
+      { label: "Purpose", value: payload.purpose || "—" },
+      { label: "Inclusive Dates", value: String(startDate || "") + (endDate && endDate !== startDate ? " to " + endDate : "") },
+      { label: "Superseded", value: supersededList.length ? supersededList.join(", ") : "" }
+    ],
+    docUrls: uploadedDocUrls
+  });
+
+  return {
+    ok: true,
+    trackingNo: trackingNo,
+    status: "Pending",
+    uploadedDocsCount: uploadedDocUrls.length,
+    uploadedDocUrls: uploadedDocUrls,
+    supersededCount: supersededList.length,
+    supersededTrackingNos: supersededList,
+    message: travelLabel + " (" + trackingNo + ") submitted for Admin approval" +
+      (supersededList.length
+        ? ". Automatically disapproved & superseded: " + supersededList.join(", ") + "."
+        : "")
+  };
+}
+
+// 3. ADMIN APPROVES / DISAPPROVES LEAVE APPLICATION
+function processLeaveDecisionFromAdmin(trackingNo, decision, remarks) {
+  const cleanTrk = String(trackingNo || "").trim();
+  const isApproved = /^approv/i.test(String(decision || "").trim());
+  const lfSs = getLeaveFormSpreadsheet_();
+  const lfSh = lfSs.getSheets()[0];
+  const lastRow = lfSh.getLastRow();
+  if (lastRow < 2) throw new Error("No leave records found.");
+
+  const lastCol = Math.max(13, lfSh.getLastColumn());
+  const headers = lfSh.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || "").trim(); });
+  const findC = function(rxList, fallbackIdx) {
+    const idx = headers.findIndex(function(h) { return rxList.some(function(rx) { return rx.test(h); }); });
+    return idx >= 0 ? idx : fallbackIdx;
+  };
+
+  const idxTrk = findC([/tracking/i, /reference/i, /control\s*no/i], 1);
+  const idxEmpId = findC([/emp.*id/i, /employee\s*number/i, /deped\s*id/i], 2);
+  const idxType = findC([/6\.a\s*type\s*of\s*leave/i, /type\s*of\s*leave/i, /leave\s*type/i], 5);
+  const idxStart = findC([/start\s*date\s*of\s*leave/i, /start\s*date/i, /inclusive.*from/i, /from/i], 6);
+  const idxEnd = findC([/end\s*date/i, /inclusive.*to/i, /\bto\b/i], 7);
+  const idxDays = findC([/working\s*days/i, /number\s*of\s*days/i, /no\.\s*of\s*days/i, /days/i], 8);
+  const idxComm = findC([/commutation/i], 9);
+  const idxPdf = findC([/pdf/i, /form\s*6/i, /document.*link/i, /drive.*link/i], 10);
+  const idxStatus = findC([/^status$/i, /approval\s*status/i, /decision/i], 11);
+  const idxMeta = findC([/reason.*disapprov/i, /disapprov.*reason/i, /remarks/i, /meta/i], 12);
+
+  const rows = lfSh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  let targetRowIdx = -1;
+  let rowData = null;
+
+  const rowNumMatch = cleanTrk.match(/^ROW-(\d+)$/i);
+  if (rowNumMatch) {
+    const rNum = parseInt(rowNumMatch[1], 10);
+    if (rNum >= 2 && rNum <= lastRow) {
+      targetRowIdx = rNum;
+      rowData = rows[rNum - 2];
+    }
+  }
+
+  if (targetRowIdx === -1) {
+    for (let i = 0; i < rows.length; i++) {
+      const cellTrk = String(rows[i][idxTrk] || "").trim();
+      const rowMatchesTrk = cellTrk.toLowerCase() === cleanTrk.toLowerCase() ||
+        rows[i].some(function(c) { return String(c || "").trim().toLowerCase().indexOf(cleanTrk.toLowerCase()) !== -1; });
+      if (rowMatchesTrk) {
+        targetRowIdx = i + 2;
+        rowData = rows[i];
+        break;
+      }
+    }
+  }
+  if (targetRowIdx === -1) throw new Error("Leave tracking number not found: " + cleanTrk);
+
+  const emp = getEmployeeById_(rowData[idxEmpId]);
+  if (!emp) throw new Error("Employee record not found for ID: " + rowData[idxEmpId]);
+
+  let meta = {};
+  try {
+    const rawMeta = String(rowData[idxMeta] || "").trim();
+    if (rawMeta.charAt(0) === "{") {
+      meta = JSON.parse(rawMeta);
+    }
+  } catch (e) {}
+
+  const tz = Session.getScriptTimeZone();
+  const recipient = String(meta.email || emp.email || "").trim();
+  const rawTypeCell = rowData[idxType];
+  const leaveType = meta.leaveType || ((rawTypeCell instanceof Date || !rawTypeCell) ? "Leave Application" : String(rawTypeCell).trim());
+  const dateSubmittedStr = rowData[0] instanceof Date
+    ? Utilities.formatDate(rowData[0], tz, "MMMM dd, yyyy")
+    : String(rowData[0] || "").trim();
+  const startDate = meta.startDate || (rowData[idxStart] instanceof Date ? Utilities.formatDate(rowData[idxStart], tz, "yyyy-MM-dd") : String(rowData[idxStart] || "").trim());
+  const endDate = meta.endDate || (rowData[idxEnd] instanceof Date ? Utilities.formatDate(rowData[idxEnd], tz, "yyyy-MM-dd") : String(rowData[idxEnd] || "").trim());
+  const workingDays = Number(meta.workingDays || rowData[idxDays]) || 1;
+  const commutation = String(meta.commutation || rowData[idxComm] || "Not Requested").trim();
+  const fmtStart = formatShortMonthDate_(startDate, tz);
+  const fmtEnd = formatShortMonthDate_(endDate, tz);
+  const fmtRange = (fmtStart && fmtEnd && fmtStart !== fmtEnd) ? (fmtStart + " to " + fmtEnd) : fmtStart;
+
+  if (!isApproved) {
+    const reasonText = String(remarks || "Disapproved by School Head / Admin.").trim();
+    lfSh.getRange(targetRowIdx, idxStatus + 1).setValue("Disapproved");
+    lfSh.getRange(targetRowIdx, idxMeta + 1).setValue(reasonText);
+
+    if (recipient && recipient.indexOf("@") !== -1) {
+      try {
+        MailApp.sendEmail({
+          to: recipient,
+          subject: "Leave Application Disapproved (" + cleanTrk + ") — " + emp.empName,
+          body: "Good day " + emp.empName + ",\n\nYour CS Form No. 6 Leave Application (" + cleanTrk + ") for " + leaveType +
+                " (" + fmtRange + ") has been DISAPPROVED.\n\n" +
+                "Reason / Remarks: " + reasonText + "\n\n" +
+                "Tinawagan National High School — HRIS Portal"
+        });
+      } catch (e) {}
+    }
+    bumpPortalSyncStamp_(null, "LEAVE");
+    return { ok: true, status: "Disapproved", trackingNo: cleanTrk, message: "Leave application disapproved." };
+  }
+
+  const ledgerData = getEmployeeLedgerAndBalances_(getPortalSpreadsheet_(), emp);
+  const fullPayload = {
+    empId: emp.empId,
+    leaveType: leaveType,
+    dateSubmitted: dateSubmittedStr,
+    vacLocType: meta.vacLocType || "",
+    vacLocSpecify: meta.vacLocSpecify || "",
+    sickLocType: meta.sickLocType || "",
+    sickIllness: meta.sickIllness || "",
+    womenIllness: meta.womenIllness || "",
+    studyPurpose: meta.studyPurpose || "",
+    otherDetail: meta.otherDetail || "",
+    startDate: startDate,
+    endDate: endDate,
+    workingDays: workingDays,
+    commutation: commutation
+  };
+
+  const approvedDate = new Date();
+  const pdfBlob = buildCsForm6PdfBlob_(emp, fullPayload, ledgerData.balances, cleanTrk, approvedDate);
+  const routed = routeLeavePdfToEmployeeCategoryFolder_(emp.empId, emp.empName, leaveType, pdfBlob, pdfBlob.getName());
+  const viewUrl = "https://drive.google.com/file/d/" + routed.file.getId() + "/view";
+
+  lfSh.getRange(targetRowIdx, idxPdf + 1).setValue(viewUrl);
+  lfSh.getRange(targetRowIdx, idxStatus + 1).setValue("Approved");
+  lfSh.getRange(targetRowIdx, idxMeta + 1).setValue(String(remarks || "Approved").trim());
+
+  if (recipient && recipient.indexOf("@") !== -1) {
+    try {
+      MailApp.sendEmail({
+        to: recipient,
+        subject: "APPROVED: CS Form No. 6 Leave Application (" + cleanTrk + ") — " + emp.empName,
+        body: "Good day " + emp.empName + ",\n\nYour CS Form No. 6 (Application for Leave) has been APPROVED.\n\n" +
+              "Tracking No.: " + cleanTrk + "\n" +
+              "Leave Type: " + leaveType + "\n" +
+              "Inclusive Dates: " + fmtRange + " (" + workingDays + " working day/s)\n" +
+              "Approved PDF Link: " + viewUrl + "\n\n" +
+              "Your official CS Form No. 6 PDF is attached and available in your Employee Portal.\n\n" +
+              "Tinawagan National High School — HRIS Portal",
+        attachments: [pdfBlob]
+      });
+    } catch (e) {}
+  }
+
+  bumpPortalSyncStamp_(null, "LEAVE");
+  return { ok: true, status: "Approved", trackingNo: cleanTrk, viewUrl: viewUrl, message: "Leave approved and PDF emailed." };
+}
+
+// 4. ADMIN APPROVES / DISAPPROVES LOCATOR SLIP OR AUTHORITY TO TRAVEL
+function processTravelDecisionFromAdmin(trackingNo, decision, remarks) {
+  const cleanTrk = String(trackingNo || "").trim();
+  const isApproved = /^approv/i.test(String(decision || "").trim());
+  const ss = getPortalSpreadsheet_();
+  const travelSh = ss.getSheetByName(PORTAL_CFG.TRAVEL_LOGS_TAB);
+  if (!travelSh || travelSh.getLastRow() < 2) throw new Error("No travel records found.");
+
+  const colCount = Math.max(12, travelSh.getLastColumn());
+  const rows = travelSh.getRange(2, 1, travelSh.getLastRow() - 1, colCount).getValues();
+  let targetRowIdx = -1;
+  let rowData = null;
+
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][1] || "").trim().toLowerCase() === cleanTrk.toLowerCase()) {
+      targetRowIdx = i + 2;
+      rowData = rows[i];
+      break;
+    }
+  }
+  if (targetRowIdx === -1) throw new Error("Travel tracking number not found: " + cleanTrk);
+
+  const emp = getEmployeeById_(rowData[2]);
+  if (!emp) throw new Error("Employee record not found for ID: " + rowData[2]);
+
+  // Detect standardized 12-col schema (Col L=remarks/meta) vs legacy 11-col rows (Col K=remarks/meta)
+  const isLegacyRow = /^(pending|approved|disapproved|declined|cancelled)$/i.test(String(rowData[8] || "").trim()) ||
+                      String(rowData[10] || "").trim().indexOf("PENDING_META:") === 0;
+  const statusCol = isLegacyRow ? 9 : 10;
+  const docLinkCol = isLegacyRow ? 10 : 11;
+  const remarksCol = isLegacyRow ? 11 : 12;
+
+  let meta = {};
+  const rawRemarksCol = String(rowData[remarksCol - 1] || "").trim();
+  if (rawRemarksCol.indexOf("PENDING_META:") === 0) {
+    try {
+      meta = JSON.parse(rawRemarksCol.substring("PENDING_META:".length));
+    } catch (e) {
+      Logger.log("PENDING_META parse error for " + cleanTrk + ": " + e.message);
+    }
+  }
+
+  const tz = Session.getScriptTimeZone();
+  const recipient = String(meta.email || emp.email || "").trim();
+  const travelType = String(rowData[4] || "Locator Slip").trim();
+  const destination = String(rowData[5] || "").trim();
+
+  let startDate = "";
+  let endDate = "";
+  let purpose = "";
+  if (isLegacyRow) {
+    const rawInclusive = rowData[6] instanceof Date
+      ? Utilities.formatDate(rowData[6], tz, "yyyy-MM-dd")
+      : String(rowData[6] || "").trim();
+    const dateParts = rawInclusive.split(/\s+to\s+/i);
+    startDate = String(dateParts[0] || "").trim();
+    endDate = String(dateParts[1] || startDate).trim();
+    purpose = String(rowData[7] || "").trim();
+  } else {
+    purpose = String(rowData[6] || "").trim();
+    startDate = rowData[7] instanceof Date ? Utilities.formatDate(rowData[7], tz, "yyyy-MM-dd") : String(rowData[7] || "").trim();
+    endDate = rowData[8] instanceof Date ? Utilities.formatDate(rowData[8], tz, "yyyy-MM-dd") : String(rowData[8] || startDate).trim();
+  }
+
+  let emailStatus = "skipped (no valid email)";
+
+  if (!isApproved) {
+    travelSh.getRange(targetRowIdx, statusCol).setValue("Disapproved");
+    travelSh.getRange(targetRowIdx, docLinkCol).setValue("");
+    travelSh.getRange(targetRowIdx, remarksCol).setValue(remarks || "");
+
+    if (recipient && recipient.indexOf("@") !== -1) {
+      try {
+        MailApp.sendEmail({
+          to: recipient,
+          subject: travelType + " Disapproved (" + cleanTrk + ") — " + emp.empName,
+          body: "Good day " + emp.empName + ",\n\nYour " + travelType + " (" + cleanTrk + ") to " + destination +
+                " (" + startDate + ") has been DISAPPROVED.\n\n" +
+                (remarks ? "Remarks: " + remarks + "\n\n" : "") +
+                "Tinawagan National High School — HRIS Portal"
+        });
+        emailStatus = "sent to " + recipient;
+        Logger.log("Disapproval email sent to: " + recipient);
+      } catch (e) {
+        emailStatus = "error: " + e.message;
+        Logger.log("Disapproval email failed (" + recipient + "): " + e.message);
+      }
+    } else {
+      Logger.log("Disapproval email skipped — no valid email for ID " + emp.empId);
+    }
+    bumpPortalSyncStamp_(ss, "TRAVEL");
+    return { ok: true, status: "Disapproved", trackingNo: cleanTrk, emailStatus: emailStatus, message: travelType + " disapproved." };
+  }
+
+  const travelPayload = {
+    empId: emp.empId,
+    travelType: travelType,
+    nature: meta.nature || "Official Business (OB)",
+    startDate: startDate,
+    endDate: endDate,
+    travelDays: meta.travelDays || 1,
+    timeSchedule: meta.timeSchedule || "",
+    destination: destination,
+    purpose: purpose,
+    hostSponsor: meta.hostSponsor || "",
+    fundSource: meta.fundSource || ""
+  };
+
+  const pdfBlob = buildTravelPdfBlob_(emp, travelPayload, cleanTrk, new Date());
+  const targetFolderId = (typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.TRAVEL_PDF_FOLDER_ID)
+    ? PORTAL_CFG.TRAVEL_PDF_FOLDER_ID
+    : ((typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.PROCESSED_PDFS_FOLDER_ID) ? PORTAL_CFG.PROCESSED_PDFS_FOLDER_ID : "1ygoQq54ta29ioWRB3q0L3bsuzgRpBmu7");
+  const folder = targetFolderId ? DriveApp.getFolderById(targetFolderId) : DriveApp.getRootFolder();
+  const savedFile = folder.createFile(pdfBlob);
+  try {
+    if (savedFile.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) {
+      savedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    }
+  } catch (shareErr) {}
+  const previewUrl = "https://drive.google.com/file/d/" + savedFile.getId() + "/preview";
+
+  travelSh.getRange(targetRowIdx, statusCol).setValue("Approved");
+  travelSh.getRange(targetRowIdx, docLinkCol).setValue(previewUrl);
+  travelSh.getRange(targetRowIdx, remarksCol).setValue(remarks || "");
+
+  if (recipient && recipient.indexOf("@") !== -1) {
+    try {
+      MailApp.sendEmail({
+        to: recipient,
+        subject: "APPROVED: " + travelType + " (" + cleanTrk + ") — " + emp.empName,
+        body: "Good day " + emp.empName + ",\n\nYour " + travelType + " (" + cleanTrk + ") has been APPROVED.\n\n" +
+              "Destination: " + destination + "\n" +
+              "Date(s): " + startDate + (endDate && endDate !== startDate ? " to " + endDate : "") + "\n" +
+              "Approved PDF Link: " + previewUrl + "\n\n" +
+              "Your approved document PDF is attached and available in your Employee Portal.\n\n" +
+              "Tinawagan National High School — HRIS Portal",
+        attachments: [pdfBlob]
+      });
+      emailStatus = "sent to " + recipient;
+      Logger.log("Approval email sent to: " + recipient);
+    } catch (e) {
+      emailStatus = "error: " + e.message;
+      Logger.log("Approval email failed (" + recipient + "): " + e.message);
+    }
+  } else {
+    Logger.log("Approval email skipped — no valid email for ID " + emp.empId);
+  }
+
+  bumpPortalSyncStamp_(ss, "TRAVEL");
+  return { ok: true, status: "Approved", trackingNo: cleanTrk, viewUrl: previewUrl, emailStatus: emailStatus, message: travelType + " approved. Email: " + emailStatus };
+}
+
+// 5. OFFICIAL CS FORM NO. 6 PDF BUILDER USING GOOGLE DOC TEMPLATE V2
+function buildCsForm6PdfBlob_(emp, payload, balances, trackingNo, actionDate) {
+  const tz = Session.getScriptTimeZone();
+  const dateSubmittedStr = payload.dateSubmitted
+    ? String(payload.dateSubmitted)
+    : Utilities.formatDate(actionDate || new Date(), tz, "MMMM dd, yyyy");
+  const asOfDateStr = Utilities.formatDate(actionDate || new Date(), tz, "MMMM dd, yyyy");
+
+  let lastName = emp.lastName || "";
+  let firstName = emp.firstName || "";
+  let middleName = emp.middleName || "";
+  const fullName = String(emp.empName || "").trim();
+
+  if (!lastName && !firstName && fullName) {
+    if (fullName.indexOf(",") !== -1) {
+      const parts = fullName.split(",");
+      lastName = parts[0].trim();
+      const rest = (parts[1] || "").trim().split(/\s+/);
+      if (rest.length > 1) {
+        middleName = rest.pop();
+        firstName = rest.join(" ");
+      } else {
+        firstName = rest.join(" ");
+      }
+    } else {
+      const tokens = fullName.split(/\s+/);
+      if (tokens.length >= 2) {
+        lastName = tokens.pop();
+        if (tokens.length >= 2) middleName = tokens.pop();
+        firstName = tokens.join(" ");
+      } else {
+        lastName = fullName;
+      }
+    }
+  }
+
+  const startFmt = formatShortMonthDate_(payload.startDate, tz);
+  const endFmt = formatShortMonthDate_(payload.endDate || payload.startDate, tz);
+  const inclusiveDates = (startFmt && endFmt && startFmt !== endFmt)
+    ? (startFmt + " to " + endFmt)
+    : startFmt;
+  const daysNum = Number(payload.workingDays) || 1;
+  const daysLabel = daysNum + (daysNum === 1 ? " working day" : " working days");
+
+  const templateFile = DriveApp.getFileById(CS_FORM_6_TEMPLATE_DOC_ID);
+  const safeEmp = fullName.replace(/[^A-Za-z0-9_-]+/g, "_");
+  const pdfFileName = trackingNo + "_CS_Form_6_" + safeEmp + ".pdf";
+  const tempCopy = templateFile.makeCopy("TEMP_" + trackingNo + "_" + safeEmp);
+  const tempDocId = tempCopy.getId();
+
+  function replaceAllInContainer_(container, pattern, replacement) {
+    container.replaceText(pattern, replacement);
+    if (typeof container.getTables === "function") {
+      const tables = container.getTables();
+      for (let t = 0; t < tables.length; t++) {
+        const tbl = tables[t];
+        for (let r = 0; r < tbl.getNumRows(); r++) {
+          const row = tbl.getRow(r);
+          for (let c = 0; c < row.getNumCells(); c++) {
+            replaceAllInContainer_(row.getCell(c), pattern, replacement);
+          }
+        }
+      }
+    }
+  }
+
+  function findNestedCreditsTable_(container) {
+    if (typeof container.getTables !== "function") return null;
+    const tables = container.getTables();
+    for (let t = 0; t < tables.length; t++) {
+      const tbl = tables[t];
+      for (let r = 0; r < tbl.getNumRows(); r++) {
+        const row = tbl.getRow(r);
+        for (let c = 0; c < row.getNumCells(); c++) {
+          const nested = findNestedCreditsTable_(row.getCell(c));
+          if (nested) return nested;
+        }
+      }
+      const txt = tbl.getText();
+      if (txt.indexOf("Total Earned") !== -1 && txt.indexOf("Less this application") !== -1) {
+        return tbl;
+      }
+    }
+    return null;
+  }
+
+  try {
+    const doc = DocumentApp.openById(tempDocId);
+    const body = doc.getBody();
+    const header = doc.getHeader();
+
+    const replacements = [
+      ["\\{\\{\\s*Tracking\\s*Number\\s*\\}\\}", trackingNo],
+      ["\\{\\{\\s*TrackingNo\\s*\\}\\}", trackingNo],
+      ["\\{\\{\\s*Last\\s*Name\\s*\\}\\}", lastName],
+      ["\\{\\{\\s*First\\s*Name\\s*\\}\\}", firstName],
+      ["\\{\\{\\s*Middle\\s*Name\\s*\\}\\}", middleName],
+      ["\\{\\{\\s*Full\\s*Name\\s*\\}\\}", fullName],
+      ["\\{\\{\\s*Department\\s*\\}\\}", emp.dept || "Tinawagan National High School"],
+      ["\\{\\{\\s*Office\\s*\\}\\}", emp.dept || "Tinawagan National High School"],
+      ["\\{\\{\\s*Date\\s*of\\s*Filing\\s*\\}\\}", dateSubmittedStr],
+      ["\\{\\{\\s*Date\\s*Submitted\\s*\\}\\}", dateSubmittedStr],
+      ["\\{\\{\\s*Position\\s*\\}\\}", emp.position || ""],
+      ["\\{\\{\\s*Salary\\s*\\}\\}", emp.salary || ""],
+      ["\\{\\{\\s*Number\\s*of\\s*Working\\s*Days\\s*\\}\\}", daysLabel],
+      ["\\{\\{\\s*Working\\s*Days\\s*\\}\\}", daysLabel],
+      ["\\{\\{\\s*Inclusive\\s*Dates\\s*\\}\\}", inclusiveDates],
+      ["\\{\\{\\s*As\\s*of\\s*Date\\s*\\}\\}", asOfDateStr]
+    ];
+
+    replacements.forEach(function(pair) {
+      replaceAllInContainer_(body, pair[0], pair[1]);
+      if (header) replaceAllInContainer_(header, pair[0], pair[1]);
+    });
+
+    const lt = String(payload.leaveType || "").trim();
+    const leaveTypesList = [
+      "Vacation Leave",
+      "Mandatory/Forced Leave",
+      "Sick Leave",
+      "Maternity Leave",
+      "Paternity Leave",
+      "Special Privilege Leave",
+      "Solo Parent Leave",
+      "Study Leave",
+      "10-Day VAWC Leave",
+      "Rehabilitation Privilege",
+      "Special Leave Benefits for Women",
+      "Special Emergency (Calamity) Leave",
+      "Adoption Leave",
+      "Wellness Leave"
+    ];
+
+    leaveTypesList.forEach(function(label) {
+      const checked = lt.toLowerCase() === label.toLowerCase();
+      const mark = checked ? "☑ " : "☐ ";
+      const rx = new RegExp("[☐☑]\\s*" + escapeRegex_(label), "g");
+      replaceAllInContainer_(body, rx.source, mark + label);
+    });
+
+    const isOther = leaveTypesList.every(function(l) { return l.toLowerCase() !== lt.toLowerCase(); });
+    if (isOther && lt && !/GMT\+|Philippine Standard Time/i.test(lt)) {
+      replaceAllInContainer_(body, "Others:\\s*_+.*", "Others: " + (payload.otherDetail || lt));
+      replaceAllInContainer_(body, "Others\\s*\\/\\s*Selected Leave Type.*", "Others / Selected Leave Type: " + (payload.otherDetail || lt));
+    }
+
+    const isVac = /^(Vacation Leave|Mandatory\/Forced Leave|Special Privilege Leave)$/i.test(lt);
+    const isSick = /^Sick Leave$/i.test(lt);
+    const isWomen = /^Special Leave Benefits for Women$/i.test(lt);
+    const isStudy = /^Study Leave$/i.test(lt);
+
+    const vacWithin = isVac && payload.vacLocType === "Within the Philippines";
+    const vacAbroad = isVac && payload.vacLocType === "Abroad";
+    replaceAllInContainer_(body, "[☐☑]\\s*Within the Philippines.*", (vacWithin ? "☑ " : "☐ ") + "Within the Philippines" + (vacWithin && payload.vacLocSpecify ? ": " + payload.vacLocSpecify : ""));
+    replaceAllInContainer_(body, "[☐☑]\\s*Abroad\\s*\\(Specify\\).*", (vacAbroad ? "☑ " : "☐ ") + "Abroad (Specify)" + (vacAbroad && payload.vacLocSpecify ? ": " + payload.vacLocSpecify : ""));
+
+    const sickHosp = isSick && payload.sickLocType === "In Hospital";
+    const sickOut = isSick && payload.sickLocType === "Out Patient";
+    replaceAllInContainer_(body, "[☐☑]\\s*In Hospital.*", (sickHosp ? "☑ " : "☐ ") + "In Hospital (Specify Illness)" + (sickHosp && payload.sickIllness ? ": " + payload.sickIllness : ""));
+    replaceAllInContainer_(body, "[☐☑]\\s*Out Patient.*", (sickOut ? "☑ " : "☐ ") + "Out Patient (Specify Illness)" + (sickOut && payload.sickIllness ? ": " + payload.sickIllness : ""));
+
+    if (isWomen && payload.womenIllness) {
+      replaceAllInContainer_(body, "\\(Specify Illness\\)\\s*_+.*", "(Specify Illness): " + payload.womenIllness);
+    }
+
+    const studyMasters = isStudy && payload.studyPurpose === "Completion of Master's Degree";
+    const studyBar = isStudy && payload.studyPurpose === "BAR/Board Examination Review";
+    replaceAllInContainer_(body, "[☐☑]\\s*Completion of Master's Degree", (studyMasters ? "☑ " : "☐ ") + "Completion of Master's Degree");
+    replaceAllInContainer_(body, "[☐☑]\\s*BAR/Board Examination Review", (studyBar ? "☑ " : "☐ ") + "BAR/Board Examination Review");
+
+    const commReq = String(payload.commutation || "").toLowerCase() === "requested";
+    replaceAllInContainer_(body, "[☐☑]\\s*Not Requested", (!commReq ? "☑ " : "☐ ") + "Not Requested");
+    replaceAllInContainer_(body, "[☐☑]\\s*Requested", (commReq ? "☑ " : "☐ ") + "Requested");
+
+    replaceAllInContainer_(body, "[☐☑]\\s*For approval", "☑ For approval");
+    replaceAllInContainer_(body, "[☐☑]\\s*For disapproval due to.*", "☐ For disapproval due to _______________");
+
+    const earned = Number((balances && balances.earned) || 0);
+    const used = Number((balances && balances.used) || 0);
+    const avail = Number((balances && balances.available) || 0);
+    const deductsCredits = /^(Sick Leave|Vacation Leave|Mandatory\/Forced Leave)$/i.test(lt);
+    const lessThis = deductsCredits ? Math.min(avail, daysNum) : 0;
+    const balanceAfter = Math.max(0, avail - lessThis);
+    const withPay = deductsCredits ? lessThis : daysNum;
+    const withoutPay = deductsCredits ? Math.max(0, daysNum - lessThis) : 0;
+
+    const creditsTbl = findNestedCreditsTable_(body);
+    if (creditsTbl && creditsTbl.getNumRows() >= 4) {
+      const isTeacher = emp.isTeacher !== false;
+      const vlCol = 1;
+      const slCol = 2;
+      if (!isTeacher) {
+        creditsTbl.getRow(1).getCell(vlCol).setText(earned.toFixed(2));
+        creditsTbl.getRow(2).getCell(vlCol).setText(lessThis.toFixed(2));
+        creditsTbl.getRow(3).getCell(vlCol).setText(balanceAfter.toFixed(2));
+        creditsTbl.getRow(1).getCell(slCol).setText("0.00");
+        creditsTbl.getRow(2).getCell(slCol).setText("0.00");
+        creditsTbl.getRow(3).getCell(slCol).setText("0.00");
+      } else {
+        creditsTbl.getRow(1).getCell(slCol).setText(avail.toFixed(2) + " (VSC)");
+        creditsTbl.getRow(2).getCell(slCol).setText(lessThis.toFixed(2));
+        creditsTbl.getRow(3).getCell(slCol).setText(balanceAfter.toFixed(2));
+        creditsTbl.getRow(1).getCell(vlCol).setText(earned.toFixed(2));
+        creditsTbl.getRow(2).getCell(vlCol).setText(used.toFixed(2));
+        creditsTbl.getRow(3).getCell(vlCol).setText(avail.toFixed(2));
+      }
+    }
+
+    replaceAllInContainer_(body, "_+\\s*days with pay", withPay.toFixed(2) + " days with pay");
+    replaceAllInContainer_(body, "_+\\s*days without pay", withoutPay.toFixed(2) + " days without pay");
+    replaceAllInContainer_(body, "_+\\s*others \\(Specify\\)", "0.00 others (Specify)");
+
+    doc.saveAndClose();
+    const pdfBlob = tempCopy.getAs(MimeType.PDF).setName(pdfFileName);
+    return pdfBlob;
+  } finally {
+    try {
+      tempCopy.setTrashed(true);
+    } catch (e) {}
+  }
+}
+
+// 6. OFFICIAL LOCATOR SLIP / AUTHORITY TO TRAVEL PDF BUILDER
+function buildTravelPdfBlob_(emp, payload, trackingNo, actionDate) {
+  const tz = Session.getScriptTimeZone();
+  const dateFiled = Utilities.formatDate(actionDate || new Date(), tz, "MMMM dd, yyyy");
+  const isLocator = /locator/i.test(String(payload.travelType || ""));
+  const safeEmp = String(emp.empName || "Employee").replace(/[^A-Za-z0-9_-]+/g, "_");
+  const fileName = trackingNo + "_" + (isLocator ? "Locator_Slip_" : "Authority_To_Travel_") + safeEmp + ".pdf";
+
+  const startFmt = formatShortMonthDate_(payload.startDate, tz);
+  const endFmt = formatShortMonthDate_(payload.endDate || payload.startDate, tz);
+  const dateDisplay = (startFmt && endFmt && startFmt !== endFmt) ? (startFmt + " to " + endFmt) : startFmt;
+
+  // Use Official Locator Slip Google Doc Template for Locator Slips
+  if (isLocator) {
+    const templateFile = DriveApp.getFileById(LOCATOR_SLIP_TEMPLATE_DOC_ID);
+    const tempCopy = templateFile.makeCopy("TEMP_" + trackingNo + "_" + safeEmp);
+    const tempDocId = tempCopy.getId();
+
+    function replaceAllInContainer_(container, pattern, replacement) {
+      container.replaceText(pattern, replacement);
+      if (typeof container.getTables === "function") {
+        const tables = container.getTables();
+        for (let t = 0; t < tables.length; t++) {
+          const tbl = tables[t];
+          for (let r = 0; r < tbl.getNumRows(); r++) {
+            const row = tbl.getRow(r);
+            for (let c = 0; c < row.getNumCells(); c++) {
+              replaceAllInContainer_(row.getCell(c), pattern, replacement);
+            }
+          }
+        }
+      }
+    }
+
+    try {
+      const doc = DocumentApp.openById(tempDocId);
+      const body = doc.getBody();
+      const header = doc.getHeader();
+
+      const natureStr = String(payload.nature || "Official Business (OB)");
+      const isOT = /official\s*time|\bOT\b/i.test(natureStr);
+      const checkLine = isOT
+        ? "[   ] Official Business            [✓] Official Time"
+        : "[✓] Official Business            [   ] Official Time";
+
+      const dateTimeStr = payload.timeSchedule
+        ? (dateDisplay + " | " + String(payload.timeSchedule).trim())
+        : dateDisplay;
+
+      const replacements = [
+        ["<<\\s*Tracking\\s*Number\\s*>>", trackingNo],
+        ["<<\\s*Name\\s*>>", String(emp.empName || "")],
+        ["<<\\s*Position\\s*>>", String(emp.position || "Personnel")],
+        ["<<\\s*Purpose\\s*>>", String(payload.purpose || "")],
+        ["\\[\\s*\\]\\s*Official\\s*Business\\s*\\[\\s*\\]\\s*Official\\s*Time", checkLine],
+        ["<<\\s*Date\\s*&\\s*Time\\s*>>", dateTimeStr],
+        ["<<\\s*Destination\\s*>>", String(payload.destination || "")]
+      ];
+
+      replacements.forEach(function(pair) {
+        replaceAllInContainer_(body, pair[0], pair[1]);
+        if (header) replaceAllInContainer_(header, pair[0], pair[1]);
+      });
+
+      doc.saveAndClose();
+      return tempCopy.getAs(MimeType.PDF).setName(fileName);
+    } finally {
+      try {
+        tempCopy.setTrashed(true);
+      } catch (e) {}
+    }
+  }
+
+  // Authority to Travel (HTML-to-PDF)
+  const title = "AUTHORITY TO TRAVEL (OFFICIAL BUSINESS)";
+  const logoUri = getPortalLogoDataUri_();
+  const logoHtml = logoUri ? '<img src="' + logoUri + '" style="width:58px;height:58px;object-fit:contain;">' : "";
+
+  const html =
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
+    'body{font-family:Arial,Helvetica,sans-serif;color:#111827;margin:32px;font-size:12px;line-height:1.45;}' +
+    '.hdr{display:flex;align-items:center;justify-content:center;gap:14px;border-bottom:2px solid #14532d;padding-bottom:12px;margin-bottom:16px;text-align:center;}' +
+    '.hdr h1{font-size:15px;margin:2px 0;color:#14532d;letter-spacing:0.5px;}' +
+    '.hdr p{margin:0;font-size:10.5px;color:#374151;}' +
+    '.title{text-align:center;font-size:14px;font-weight:bold;background:#ecfdf5;border:1px solid #14532d;padding:7px;margin-bottom:14px;color:#14532d;}' +
+    'table{width:100%;border-collapse:collapse;margin-bottom:14px;}' +
+    'td,th{border:1px solid #9ca3af;padding:7px 9px;text-align:left;vertical-align:top;}' +
+    'th{background:#f3f4f6;width:30%;font-size:11px;text-transform:uppercase;color:#374151;}' +
+    '.sig-grid{display:table;width:100%;margin-top:34px;}' +
+    '.sig-col{display:table-cell;width:50%;text-align:center;padding:0 16px;}' +
+    '.line{border-top:1px solid #111827;margin-top:36px;padding-top:4px;font-weight:bold;}' +
+    '</style></head><body>' +
+    '<div class="hdr">' + logoHtml +
+      '<div>' +
+        '<p>Republic of the Philippines &bull; Department of Education &bull; Region V</p>' +
+        '<h1>TINAWAGAN NATIONAL HIGH SCHOOL</h1>' +
+        '<p>Tinawagan, Tigaon, Camarines Sur</p>' +
+      '</div>' +
+    '</div>' +
+    '<div class="title">' + escapeHtml_(title) + '</div>' +
+    '<table>' +
+      '<tr><th>Tracking / Control No.</th><td><strong>' + escapeHtml_(trackingNo) + '</strong></td></tr>' +
+      '<tr><th>Date Approved / Issued</th><td>' + escapeHtml_(dateFiled) + '</td></tr>' +
+      '<tr><th>Employee Name</th><td><strong>' + escapeHtml_(emp.empName) + '</strong> (ID: ' + escapeHtml_(emp.empId) + ')</td></tr>' +
+      '<tr><th>Position / Designation</th><td>' + escapeHtml_(emp.position || "Personnel") + (emp.dept ? " — " + escapeHtml_(emp.dept) : "") + '</td></tr>' +
+      '<tr><th>Nature of Travel</th><td>' + escapeHtml_(payload.nature || "Official Business (OB)") + '</td></tr>' +
+      '<tr><th>Destination / Venue</th><td>' + escapeHtml_(payload.destination || "") + '</td></tr>' +
+      '<tr><th>Inclusive Date(s)</th><td>' + escapeHtml_(dateDisplay) + ' (' + escapeHtml_(payload.travelDays || 1) + ' day/s)</td></tr>' +
+      (payload.hostSponsor ? '<tr><th>Host / Sponsoring Agency</th><td>' + escapeHtml_(payload.hostSponsor) + '</td></tr>' : '') +
+      (payload.fundSource ? '<tr><th>Source of Fund</th><td>' + escapeHtml_(payload.fundSource) + '</td></tr>' : '') +
+      '<tr><th>Official Purpose</th><td>' + escapeHtml_(payload.purpose || "") + '</td></tr>' +
+    '</table>' +
+    '<div class="sig-grid">' +
+      '<div class="sig-col"><div class="line">' + escapeHtml_(emp.empName) + '</div><div>Signature of Personnel</div></div>' +
+      '<div class="sig-col"><div class="line">SCHOOL PRINCIPAL / APPROVING AUTHORITY</div><div>Approved By</div></div>' +
+    '</div>' +
+    '</body></html>';
+
+  return HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName(fileName);
+}
+
+// 7. HELPER: SAVE SUPPORTING DOCS TO EMPLOYEE'S GOOGLE DRIVE FOLDER
+function saveLeaveSupportingDocs_(payload, emp, trackingNo) {
+  const attachments = (payload && Array.isArray(payload.attachments)) ? payload.attachments : [];
+  if (!attachments.length) return [];
+
+  let targetFolder = null;
+  if (payload.supportingFolderId) {
+    try {
+      targetFolder = DriveApp.getFolderById(String(payload.supportingFolderId).trim());
+    } catch (e) {}
+  }
+
+  if (!targetFolder) {
+    const empFolder = resolveEmployeeProcessedFolder_(emp.empId, emp.empName, emp.driveFolderUrl || "", true);
+    targetFolder = getOrCreateSubfolderByName_(empFolder, "Supporting_Documents");
+  }
+
+  const urls = [];
+  attachments.forEach(function(att) {
+    if (!att || !att.base64Data) return;
+    try {
+      const bytes = Utilities.base64Decode(att.base64Data);
+      const mimeType = att.mimeType || "application/pdf";
+      const safeName = trackingNo + "_" + String(att.fileName || "Attachment.pdf").replace(/[^A-Za-z0-9._-]+/g, "_");
+      const blob = Utilities.newBlob(bytes, mimeType, safeName);
+      const file = targetFolder.createFile(blob);
+      try {
+        if (file.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) {
+          file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        }
+      } catch (e) {}
+      urls.push("https://drive.google.com/file/d/" + file.getId() + "/view");
+    } catch (err) {
+      Logger.log("Supporting doc upload warning: " + err);
+    }
+  });
+  return urls;
+}
+
+// 8. SERVER-SIDE DEPED & CSC LEAVE RULE VALIDATION
+function validateDepEdLeaveApplication_(emp, payload, balances, recentLeaves) {
+  const isTeacher = emp.isTeacher !== false;
+  const lt = String(payload.leaveType || "").trim();
+  const days = Number(payload.workingDays || payload.days) || 0;
+  const sex = String(emp.gender || "").trim().toLowerCase();
+  const civil = String(emp.civilStatus || "").trim().toLowerCase();
+  const isMale = sex === "m" || /^male\b/.test(sex);
+  const isFemale = sex === "f" || /^female\b/.test(sex);
+  const isUnmarried = /^(single|unmarried|widow|widower|widowed|annulled|divorced|separated)\b/.test(civil);
+
+  if (days <= 0) {
+    throw new Error("Working days must be at least 0.5 day.");
+  }
+
+  if (isTeacher && /^(Vacation Leave|Mandatory\/Forced Leave|Special Privilege Leave)$/i.test(lt)) {
+    throw new Error("Teaching personnel on Teachers' Leave basis are not eligible for " + lt + " under CSC MC No. 41, s. 1998.");
+  }
+
+  if (/^Paternity Leave$/i.test(lt) && (isFemale || isUnmarried)) {
+    throw new Error("Paternity Leave (RA 8187) is strictly for married male employees.");
+  }
+  if (/^(Maternity Leave|10-Day VAWC Leave|Special Leave Benefits for Women)$/i.test(lt) && isMale) {
+    throw new Error(lt + " applies only to female employees.");
+  }
+
+  if (/special\s*privilege\s*leave/i.test(lt)) {
+    if (days > 3) {
+      throw new Error("Special Privilege Leave (SPL) cannot exceed 3 working days per calendar year under Sec. 21, Rule XVI (applied: " + days + " days).");
+    }
+    const targetYr = String(payload.startDate || "").substring(0, 4) || String(new Date().getFullYear());
+    const usedSpl = (recentLeaves || []).reduce(function(acc, r) {
+      if (!/special\s*privilege\s*leave/i.test(String(r.leaveType || ""))) return acc;
+      if (/disapprov|declin|reject/i.test(String(r.status || ""))) return acc;
+      const dt = String(r.startDate || r.timestamp || "");
+      return (dt.indexOf(targetYr) !== -1) ? acc + (Number(r.days) || 0) : acc;
+    }, 0);
+    if (usedSpl + days > 3) {
+      throw new Error("Special Privilege Leave limit exceeded for CY " + targetYr + ": " + usedSpl + " day(s) already used/filed, only " + Math.max(0, 3 - usedSpl) + " day(s) remaining.");
+    }
+  }
+
+  if (/^Wellness Leave$/i.test(lt)) {
+    const wLeft = (balances && balances.wellnessLeft != null) ? Number(balances.wellnessLeft) : 5;
+    if (days > wLeft) {
+      throw new Error("Insufficient Wellness Leave balance (" + wLeft + " day/s remaining).");
+    }
+    if (days > 3) {
+      throw new Error("Wellness Leave (CSC MC No. 01, s. 2026) cannot exceed 3 consecutive working days per availment.");
+    }
+  }
+
+  // Allow Vacation Leave / Mandatory/Forced Leave even with 0 or insufficient credits (tagged as LAWOP)
+  if (!isTeacher && /^(Vacation Leave|Mandatory\/Forced Leave)$/i.test(lt)) {
+    const avail = Number((balances && balances.available) || 0);
+    if (days > avail) {
+      Logger.log("LAWOP notice: " + lt + " applied for " + days + " day(s) with " + avail.toFixed(2) + " available.");
+    }
+  }
+
+  return true;
+}
+
+function normalizeDateKeyServer_(val) {
+  if (!val) return "";
+  const tz = Session.getScriptTimeZone();
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, tz, "yyyy-MM-dd");
+  }
+  const s = String(val).trim();
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    return iso[1] + "-" + ("0" + iso[2]).slice(-2) + "-" + ("0" + iso[3]).slice(-2);
+  }
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    return Utilities.formatDate(d, tz, "yyyy-MM-dd");
+  }
+  return "";
+}
+
+function assertNotBackdated_(startInput, endInput, label) {
+  const tz = Session.getScriptTimeZone();
+  const todayKey = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+  const reqStart = normalizeDateKeyServer_(startInput);
+  const reqEnd = normalizeDateKeyServer_(endInput || startInput) || reqStart;
+  if (!reqStart) {
+    throw new Error("Please provide a valid Start Date for " + (label || "this filing") + ".");
+  }
+  if (reqStart < todayKey) {
+    throw new Error(
+      "Backdating is not allowed for " + (label || "this filing") +
+      ". Selected start date (" + reqStart + ") cannot be earlier than today (" + todayKey + ")."
+    );
+  }
+  if (reqEnd < reqStart) {
+    throw new Error("End Date (" + reqEnd + ") cannot be earlier than Start Date (" + reqStart + ").");
+  }
+}
+
+function findOverlappingLeaveAndTravelRows_(empId, startInput, endInput) {
+  const reqStart = normalizeDateKeyServer_(startInput);
+  const reqEnd = normalizeDateKeyServer_(endInput || startInput) || reqStart;
+  if (!reqStart) return [];
+
+  const cleanEmpId = normalizeEmpIdKey_(empId);
+  const overlaps = [];
+
+  try {
+    const lfSs = getLeaveFormSpreadsheet_();
+    const lfSh = lfSs.getSheets()[0];
+    if (lfSh && lfSh.getLastRow() >= 2) {
+      const tombstones = (typeof getDeletedLeaveTombstones_ === "function")
+        ? getDeletedLeaveTombstones_(getPortalSpreadsheet_(), lfSs)
+        : null;
+      const lastCol = Math.max(13, lfSh.getLastColumn());
+      const headers = lfSh.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || "").trim(); });
+      const rows = lfSh.getRange(2, 1, lfSh.getLastRow() - 1, lastCol).getValues();
+
+      const colIdx = function(rxList, fb) {
+        const i = headers.findIndex(function(h) { return rxList.some(function(rx) { return rx.test(h); }); });
+        return i >= 0 ? i : fb;
+      };
+      const idxTrk = colIdx([/tracking/i, /reference/i, /control\s*no/i], 1);
+      const idxId = colIdx([/emp.*id/i, /employee\s*number/i, /deped\s*id/i], 2);
+      const idxName = colIdx([/full\s*name/i, /employee\s*name/i, /^name$/i], 3);
+      const idxType = colIdx([/6\.a\s*type\s*of\s*leave/i, /type\s*of\s*leave/i, /leave\s*type/i], 5);
+      const idxStart = colIdx([/start\s*date\s*of\s*leave/i, /start\s*date/i, /inclusive.*from/i, /from/i], 6);
+      const idxEnd = colIdx([/end\s*date/i, /inclusive.*to/i, /\bto\b/i], 7);
+      const idxStatus = colIdx([/^status$/i, /approval\s*status/i, /decision/i], 11);
+      const idxMeta = colIdx([/remarks/i, /reason/i, /meta/i], 12);
+      const idxPdf = colIdx([/pdf/i, /form\s*6/i, /document.*link/i, /drive.*link/i], 10);
+
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (normalizeEmpIdKey_(r[idxId]) !== cleanEmpId) continue;
+
+        const st = String(r[idxStatus] || "Pending").trim();
+        if (/disapprov|declin|reject|cancel/i.test(st)) continue;
+
+        let meta = {};
+        let metaColIdx = idxMeta;
+        for (let c = 0; c < r.length; c++) {
+          const cellStr = String(r[c] || "").trim();
+          if (cellStr.charAt(0) === "{") {
+            try {
+              meta = JSON.parse(cellStr);
+              metaColIdx = c;
+            } catch (e) {}
+            break;
+          }
+        }
+
+        const sKey = normalizeDateKeyServer_(meta.startDate || r[idxStart]);
+        const eKey = normalizeDateKeyServer_(meta.endDate || r[idxEnd] || meta.startDate || r[idxStart]);
+        const trk = meta.trackingNo || String(r[idxTrk] || ("ROW-" + (i + 2)));
+
+        if (tombstones && typeof isLeaveDeletedByTombstone_ === "function" &&
+            isLeaveDeletedByTombstone_(tombstones, trk, String(r[idxPdf] || ""), String(r[idxName] || ""), sKey)) {
+          continue;
+        }
+
+        if (sKey && eKey && reqStart <= eKey && sKey <= reqEnd) {
+          const lType = meta.leaveType || String(r[idxType] || "Leave Application");
+          overlaps.push({
+            module: "Leave",
+            rowNum: i + 2,
+            statusCol1Based: idxStatus + 1,
+            metaCol1Based: metaColIdx + 1,
+            existingMeta: meta,
+            rawMetaCell: String(r[metaColIdx] || ""),
+            trackingNo: trk,
+            label: lType,
+            status: st,
+            dateRange: sKey === eKey ? sKey : (sKey + " to " + eKey)
+          });
+        }
+      }
+    }
+  } catch (err) {
+    Logger.log("findOverlappingLeaveAndTravelRows_ leave scan warning: " + err.message);
+  }
+
+  const ss = getPortalSpreadsheet_();
+  const trvSh = ss.getSheetByName(PORTAL_CFG.TRAVEL_LOGS_TAB);
+  if (trvSh && trvSh.getLastRow() >= 2) {
+    const trvCols = Math.max(12, trvSh.getLastColumn());
+    const trvRows = trvSh.getRange(2, 1, trvSh.getLastRow() - 1, trvCols).getValues();
+    for (let j = 0; j < trvRows.length; j++) {
+      const tr = trvRows[j];
+      if (normalizeEmpIdKey_(tr[2]) !== cleanEmpId) continue;
+
+      const isLegacyRow = /^(pending|approved|disapproved|declined|cancelled)$/i.test(String(tr[8] || "").trim()) ||
+                          String(tr[10] || "").trim().indexOf("PENDING_META:") === 0;
+      const statusColIdx = isLegacyRow ? 8 : 9;
+      const remarksColIdx = isLegacyRow ? 10 : 11;
+      const st = String(tr[statusColIdx] || "Pending").trim();
+      if (/disapprov|declin|reject|cancel/i.test(st)) continue;
+
+      let sKey = "";
+      let eKey = "";
+      if (isLegacyRow) {
+        const rawInc = String(tr[6] || "").trim().split(/\s+to\s+/i);
+        sKey = normalizeDateKeyServer_(rawInc[0]);
+        eKey = normalizeDateKeyServer_(rawInc[1] || rawInc[0]);
+      } else {
+        sKey = normalizeDateKeyServer_(tr[7]);
+        eKey = normalizeDateKeyServer_(tr[8] || tr[7]);
+      }
+      if (sKey && eKey && reqStart <= eKey && sKey <= reqEnd) {
+        overlaps.push({
+          module: "Travel",
+          rowNum: j + 2,
+          statusCol1Based: statusColIdx + 1,
+          remarksCol1Based: remarksColIdx + 1,
+          trackingNo: String(tr[1] || ("TRV-ROW-" + (j + 2))),
+          label: String(tr[4] || "Travel / Locator"),
+          status: st,
+          dateRange: sKey === eKey ? sKey : (sKey + " to " + eKey)
+        });
+      }
+    }
+  }
+
+  return overlaps;
+}
+
+function supersedeOverlappingFilings_(overlaps, newTrackingNo, newTypeLabel) {
+  if (!overlaps || !overlaps.length) return [];
+  const tz = Session.getScriptTimeZone();
+  const filedDate = Utilities.formatDate(new Date(), tz, "MMM dd, yyyy hh:mm a");
+  const reasonText = "Auto-Disapproved: Superseded by " + newTrackingNo + " (" + newTypeLabel + ") filed on " + filedDate + ".";
+  const supersededIds = [];
+
+  let lfSh = null;
+  let trvSh = null;
+
+  overlaps.forEach(function(item) {
+    try {
+      if (item.module === "Leave") {
+        if (!lfSh) lfSh = getLeaveFormSpreadsheet_().getSheets()[0];
+        if (!lfSh) return;
+        lfSh.getRange(item.rowNum, item.statusCol1Based).setValue("Disapproved");
+        if (item.rawMetaCell && item.rawMetaCell.trim().charAt(0) === "{") {
+          const merged = Object.assign({}, item.existingMeta || {});
+          merged.status = "Disapproved";
+          merged.remarks = reasonText;
+          merged.disapprovedReason = reasonText;
+          merged.supersededBy = newTrackingNo;
+          merged.supersededAt = filedDate;
+          lfSh.getRange(item.rowNum, item.metaCol1Based).setValue(JSON.stringify(merged));
+        } else {
+          lfSh.getRange(item.rowNum, item.metaCol1Based).setValue(reasonText);
+        }
+        supersededIds.push(item.trackingNo);
+      } else if (item.module === "Travel") {
+        if (!trvSh) trvSh = getPortalSpreadsheet_().getSheetByName(PORTAL_CFG.TRAVEL_LOGS_TAB);
+        if (!trvSh) return;
+        trvSh.getRange(item.rowNum, item.statusCol1Based).setValue("Disapproved");
+        trvSh.getRange(item.rowNum, item.remarksCol1Based).setValue(reasonText);
+        supersededIds.push(item.trackingNo);
+      }
+    } catch (e) {
+      Logger.log("supersedeOverlappingFilings_ warning for " + item.trackingNo + ": " + e.message);
+    }
+  });
+
+  return supersededIds;
+}
+
+// 9. HR DOCUMENT REQUEST HELPERS (201 FOLDER LOOKUP + ATTACHMENT UPLOAD)
+function resolveEmployee201Folder_(empId, employeeName, employeeFolderUrl, createIfMissing) {
+  const cleanId = String(empId || "").trim().toUpperCase();
+  const cleanName = String(employeeName || "").trim().toUpperCase();
+  const lastName = cleanName.indexOf(",") > -1 ? cleanName.split(",")[0].trim() : cleanName;
+
+  // 1. Direct employee folder URL/ID from master directory
+  if (employeeFolderUrl && typeof extractDriveIdHelper_ === "function") {
+    const directId = extractDriveIdHelper_(employeeFolderUrl);
+    if (directId) {
+      try {
+        const f = DriveApp.getFolderById(directId);
+        if (f && !f.isTrashed()) return f;
+      } catch (e) {}
+    }
+  }
+
+  // 2. Search inside EMPLOYEE_201_ROOT_FOLDER_ID
+  const root201Id = (typeof PORTAL_CFG !== "undefined" && PORTAL_CFG.EMPLOYEE_201_ROOT_FOLDER_ID)
+    ? String(PORTAL_CFG.EMPLOYEE_201_ROOT_FOLDER_ID).trim()
+    : "";
+  if (root201Id) {
+    try {
+      const rootFolder = DriveApp.getFolderById(root201Id);
+      const subFolders = rootFolder.getFolders();
+      let nameMatchFolder = null;
+      while (subFolders.hasNext()) {
+        const folder = subFolders.next();
+        if (folder.isTrashed()) continue;
+        const title = folder.getName().toUpperCase();
+        if (cleanId && (title.indexOf(cleanId + " -") === 0 || title.indexOf(cleanId + "-") === 0 || title.includes(cleanId))) {
+          return folder;
+        }
+        if (!nameMatchFolder && cleanName && title.includes(cleanName)) {
+          nameMatchFolder = folder;
+        }
+        if (!nameMatchFolder && lastName && lastName.length >= 3 && title.includes(lastName)) {
+          nameMatchFolder = folder;
+        }
+      }
+      if (nameMatchFolder) return nameMatchFolder;
+      if (createIfMissing && (cleanId || cleanName)) {
+        const label = [cleanId, cleanName].filter(Boolean).join(" - ");
+        return rootFolder.createFolder(label);
+      }
+    } catch (e) {
+      Logger.log("201 root folder lookup warning: " + e);
+    }
+  }
+
+  // 3. Fallback to processed folder only when creating an upload destination
+  if (createIfMissing) {
+    return resolveEmployeeProcessedFolder_(empId, employeeName, employeeFolderUrl || "", true);
+  }
+  return null;
+}
+
+function checkEmployeeAppointmentIn201(empId) {
+  const emp = getEmployeeById_(empId);
+  if (!emp) return { ok: false, has201Folder: false, found: false, message: "Employee record not found." };
+
+  const folder = resolveEmployee201Folder_(emp.empId, emp.empName, emp.driveFolderUrl || "", false);
+  if (!folder) {
+    return { ok: true, has201Folder: false, found: false, fileName: "", fileUrl: "" };
+  }
+
+  const apptRegex = /\b(appoint|appointment|appt|form\s*33|cs\s*form\s*33|csf\s*33)\b/i;
+
+  function scanFolder(f, depth) {
+    const files = f.getFiles();
+    while (files.hasNext()) {
+      const file = files.next();
+      if (file.isTrashed()) continue;
+      if (apptRegex.test(file.getName())) {
+        return { fileName: file.getName(), fileUrl: "https://drive.google.com/file/d/" + file.getId() + "/view" };
+      }
+    }
+    if (depth < 1) {
+      const subs = f.getFolders();
+      while (subs.hasNext()) {
+        const sub = subs.next();
+        if (sub.isTrashed()) continue;
+        if (apptRegex.test(sub.getName())) {
+          const subFiles = sub.getFiles();
+          while (subFiles.hasNext()) {
+            const sf = subFiles.next();
+            if (!sf.isTrashed()) {
+              return { fileName: sf.getName(), fileUrl: "https://drive.google.com/file/d/" + sf.getId() + "/view" };
+            }
+          }
+        }
+        const hit = scanFolder(sub, depth + 1);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  try {
+    const match = scanFolder(folder, 0);
+    if (match) {
+      return {
+        ok: true,
+        has201Folder: true,
+        found: true,
+        fileName: match.fileName,
+        fileUrl: match.fileUrl
+      };
+    }
+  } catch (e) {
+    Logger.log("checkEmployeeAppointmentIn201 scan error: " + e);
+  }
+
+  return { ok: true, has201Folder: true, found: false, fileName: "", fileUrl: "" };
+}
+
+function saveHrRequestDocs_(attachments, emp, trackingNo, docType) {
+  if (!Array.isArray(attachments) || !attachments.length) return [];
+
+  const isAppointment = /appointment/i.test(String(docType || ""));
+  const emp201Folder = resolveEmployee201Folder_(emp.empId, emp.empName, emp.driveFolderUrl || "", true);
+  let targetFolder = emp201Folder;
+  if (!isAppointment && emp201Folder) {
+    targetFolder = getOrCreateSubfolderByName_(emp201Folder, "Payslip_Authentication");
+  }
+
+  const allowedMimes = [
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  ];
+  const MAX_BYTES = 8 * 1024 * 1024;
+  const tag = isAppointment ? "Appointment" : (/payslip/i.test(String(docType || "")) ? "Payslip" : "Attachment");
+  const urls = [];
+
+  if (!targetFolder) {
+    throw new Error("Could not access Drive folder for uploading supporting documents.");
+  }
+
+  attachments.forEach(function(att) {
+    if (!att || !att.base64Data) return;
+    const mimeType = String(att.mimeType || "application/pdf").trim().toLowerCase();
+    if (allowedMimes.indexOf(mimeType) === -1) {
+      throw new Error("Unsupported file type (" + mimeType + "). Upload PDF, image (PNG/JPG/WEBP), or Word document only.");
+    }
+    const bytes = Utilities.base64Decode(att.base64Data);
+    if (bytes.length > MAX_BYTES) {
+      throw new Error("File \"" + (att.fileName || "document") + "\" exceeds the 8 MB limit.");
+    }
+    const cleaned = String(att.fileName || (tag + ".pdf")).replace(/[^A-Za-z0-9._-]+/g, "_");
+    const safeName = trackingNo + "_" + tag + "_" + cleaned;
+    const blob = Utilities.newBlob(bytes, mimeType, safeName);
+    const file = targetFolder.createFile(blob);
+    try {
+      if (file.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) {
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      }
+    } catch (se) {}
+    urls.push("https://drive.google.com/file/d/" + file.getId() + "/view");
+  });
+
+  return urls;
+}
+
+// 9. HR DOCUMENT REQUEST SUBMISSION
+function submitHrDocRequestFromPortal(payload) {
+  const emp = getEmployeeById_(payload.empId);
+  if (!emp) throw new Error("Employee record not found.");
+
+  const rawDocType = String(payload.docType || "").trim();
+  const otherSpec = String(payload.otherDocType || "").trim();
+  const purpose = String(payload.purpose || "").trim();
+
+  if (!rawDocType) throw new Error("Please select a document type.");
+  if (!purpose) throw new Error("Please enter the specific purpose of your request.");
+
+  let finalDocType = rawDocType;
+  if (/^others?$/i.test(rawDocType)) {
+    if (!otherSpec) throw new Error("Please specify the HR document you are requesting.");
+    finalDocType = "Others: " + otherSpec;
+  }
+
+  const ss = getPortalSpreadsheet_();
+  ensureAllHrisTabs_(ss);
+  const hrSh = ss.getSheetByName(PORTAL_CFG.HR_REQUESTS_TAB);
+  if (hrSh && (hrSh.getLastColumn() < 10 || !String(hrSh.getRange(1, 10).getValue() || "").trim())) {
+    hrSh.getRange(1, 9, 1, 2).setValues([["Supporting_Docs", "First_Day_Date"]]).setFontWeight("bold");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let trackingNo = "";
+  try {
+    trackingNo = generateNextTrackingNumber_("HR", hrSh, 2);
+  } finally {
+    lock.releaseLock();
+  }
+
+  const needsUpload = /authenticated\s+(appointment|payslip)/i.test(rawDocType);
+  const uploadedUrls = needsUpload
+    ? saveHrRequestDocs_(payload.attachments || [], emp, trackingNo, rawDocType)
+    : [];
+  const firstDayDate = /first\s+day\s+of\s+service/i.test(rawDocType)
+    ? String(payload.firstDayOfService || "").trim()
+    : "";
+
+  hrSh.appendRow([
+    new Date(),
+    trackingNo,
+    emp.empId,
+    emp.empName,
+    finalDocType,
+    purpose,
+    "Pending",
+    "",
+    uploadedUrls.join("\n"),
+    firstDayDate
+  ]);
+
+  bumpPortalSyncStamp_(ss, "HR_REQ");
+
+  notifyPrincipalOnEmployeeFiling_({
+    category: "HR Document Request",
+    trackingNo: trackingNo,
+    emp: emp,
+    details: [
+      { label: "Document Type", value: finalDocType || rawDocType || "—" },
+      { label: "Specific Purpose", value: purpose || "—" },
+      { label: "First Day of Service", value: firstDayDate || "" }
+    ],
+    docUrls: uploadedUrls
+  });
+
+  const isAppt = /appointment/i.test(rawDocType);
+  const msg = uploadedUrls.length
+    ? ("HR Document Request (" + trackingNo + ") submitted with " + uploadedUrls.length + " uploaded file(s)" + (isAppt ? " saved to your 201 Folder." : "."))
+    : ("HR Document Request (" + trackingNo + ") submitted for processing.");
+
+  return {
+    ok: true,
+    trackingNo: trackingNo,
+    uploadedUrls: uploadedUrls,
+    message: msg
+  };
+}
+
+// 10. PROFILE UPDATE REQUEST SUBMISSION
+function submitProfileUpdateFromPortal(payload) {
+  const emp = getEmployeeById_(payload.empId);
+  if (!emp) throw new Error("Employee record not found.");
+
+  const ss = getPortalSpreadsheet_();
+  ensureAllHrisTabs_(ss);
+  const profSh = ss.getSheetByName(PORTAL_CFG.PROFILE_UPDATES_TAB);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let trackingNo = "";
+  try {
+    trackingNo = generateNextTrackingNumber_("PU", profSh, 2);
+  } finally {
+    lock.releaseLock();
+  }
+
+  profSh.appendRow([
+    new Date(),
+    trackingNo,
+    emp.empId,
+    emp.empName,
+    String(payload.fieldName || "").trim(),
+    String(payload.newValue || "").trim(),
+    String(payload.remarks || "").trim(),
+    "Pending"
+  ]);
+
+  bumpPortalSyncStamp_(ss, "PROFILE");
+
+  return {
+    ok: true,
+    trackingNo: trackingNo,
+    message: "Profile update request (" + trackingNo + ") submitted for HR verification."
+  };
+}
+
+// 11. UNIFIED ADMIN APPROVAL ROUTER
+function updateRequestStatusFromPortal(payload) {
+  const mod = String(payload.module || "").trim();
+  const trk = String(payload.trackingNo || "").trim();
+  const status = String(payload.status || "Approved").trim();
+  const remarks = String(payload.remarks || "").trim();
+
+  if (/^leave$/i.test(mod)) {
+    return processLeaveDecisionFromAdmin(trk, status, remarks);
+  }
+  if (/^travel$/i.test(mod)) {
+    return processTravelDecisionFromAdmin(trk, status, remarks);
+  }
+
+  const ss = getPortalSpreadsheet_();
+  const isHr = /hr/i.test(mod);
+  const sh = ss.getSheetByName(isHr ? PORTAL_CFG.HR_REQUESTS_TAB : PORTAL_CFG.PROFILE_UPDATES_TAB);
+  if (!sh || sh.getLastRow() < 2) throw new Error("Target sheet not found.");
+
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 8).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][1] || "").trim().toLowerCase() === trk.toLowerCase()) {
+      if (isHr) {
+        sh.getRange(i + 2, 7).setValue(status);
+        if (remarks) sh.getRange(i + 2, 8).setValue(remarks);
+        try { CacheService.getScriptCache().remove("TNHS_HR_REQ_QUEUE_V1"); } catch (ce) {}
+      } else {
+        sh.getRange(i + 2, 8).setValue(status);
+      }
+      bumpPortalSyncStamp_(ss, "HR_REQ");
+      return { ok: true, message: mod + " (" + trk + ") marked as " + status + "." };
+    }
+  }
+  throw new Error("Tracking number not found: " + trk);
+}
+
+// 12. FAST CACHED RPMS / IPCRF / IPCR / IDP DIGITAL ARCHIVE RETRIEVER
+function getEmployeeIpcrfPdfs(empId, empName, driveFolderUrl, forceRefresh) {
+  const cleanId = String(empId || "").trim();
+  const cleanName = String(empName || "").trim();
+  const cache = CacheService.getScriptCache();
+  const cacheKey = "TNHS_IPCRF_V3_" + (cleanId || cleanName.replace(/\W+/g, "_"));
+
+  if (!forceRefresh) {
+    const cached = cache.get(cacheKey);
+    if (cached) {
+      try { return JSON.parse(cached); } catch (e) {}
+    }
+  }
+
+  const items = [];
+  const seenIds = {};
+
+  function pushFile_(file, folderLabel) {
+    const fid = file.getId();
+    if (seenIds[fid]) return;
+    seenIds[fid] = true;
+    const fname = file.getName();
+    const yrMatch = fname.match(/20\d{2}\s*[-–]\s*20\d{2}|20\d{2}/);
+    const upper = fname.toUpperCase();
+    let docType = "IPCRF";
+    if (upper.indexOf("IDP") !== -1) docType = "IDP";
+    else if (upper.indexOf("IPCR") !== -1 && upper.indexOf("IPCRF") === -1) docType = "IPCR";
+    else if (upper.indexOf("RPMS") !== -1) docType = "RPMS";
+
+    items.push({
+      id: fid,
+      title: fname.replace(/\.pdf$/i, ""),
+      fileName: fname,
+      schoolYear: yrMatch ? yrMatch[0].replace(/\s+/g, "") : "Archive",
+      category: docType,
+      folder: folderLabel || "Employee 201",
+      dateStr: Utilities.formatDate(file.getLastUpdated(), "Asia/Manila", "MMM dd, yyyy"),
+      previewUrl: "https://drive.google.com/file/d/" + fid + "/preview",
+      openUrl: "https://drive.google.com/file/d/" + fid + "/view",
+      viewUrl: "https://drive.google.com/file/d/" + fid + "/view",
+      downloadUrl: "https://drive.google.com/uc?export=download&id=" + fid
+    });
+  }
+
+  try {
+    const folderMatch = String(driveFolderUrl || "").match(/[-\w]{25,}/);
+    if (folderMatch) {
+      const rootFolder = DriveApp.getFolderById(folderMatch[0]);
+      const files = rootFolder.getFilesByType(MimeType.PDF);
+      while (files.hasNext() && items.length < 40) {
+        const f = files.next();
+        if (/ipcrf|ipcr|rpms|idp|rating|performance/i.test(f.getName())) {
+          pushFile_(f, rootFolder.getName());
+        }
+      }
+      const subs = rootFolder.getFolders();
+      let subChecked = 0;
+      while (subs.hasNext() && subChecked < 8 && items.length < 40) {
+        const sf = subs.next();
+        subChecked++;
+        if (/ipcrf|ipcr|rpms|idp|performance|rating|20\d{2}/i.test(sf.getName())) {
+          const sfiles = sf.getFilesByType(MimeType.PDF);
+          while (sfiles.hasNext() && items.length < 40) {
+            pushFile_(sfiles.next(), sf.getName());
+          }
+        }
+      }
+    }
+
+    if (items.length === 0 && cleanName) {
+      const parts = cleanName.split(",");
+      const surname = (parts[0] || "").trim().replace(/'/g, "\\'");
+      const givenTokens = (parts[1] || "")
+        .replace(/\b(JR|SR|II|III|IV|V)\b/gi, " ")
+        .replace(/[^A-Za-z0-9]+/g, " ")
+        .trim()
+        .split(/\s+/)
+        .filter(function(t) { return t.length >= 3; });
+      const primaryFirst = givenTokens[0] || "";
+
+      if (surname.length >= 3) {
+        const q = "mimeType = 'application/pdf' and trashed = false and title contains '" + surname + "' and (title contains 'IPCRF' or title contains 'IPCR' or title contains 'IDP' or title contains 'RPMS')";
+        const found = DriveApp.searchFiles(q);
+        while (found.hasNext() && items.length < 25) {
+          const f = found.next();
+          const upName = f.getName().toUpperCase();
+          if (!primaryFirst || upName.indexOf(primaryFirst.toUpperCase()) !== -1 || (cleanId && upName.indexOf(cleanId.toUpperCase()) !== -1)) {
+            pushFile_(f, "Drive Archive");
+          }
+        }
+      }
+    }
+  } catch (err) {
+    return { ok: false, items: items, error: err && err.message ? err.message : String(err) };
+  }
+
+  items.sort(function(a, b) {
+    return String(b.schoolYear).localeCompare(String(a.schoolYear)) || String(b.title).localeCompare(String(a.title));
+  });
+
+  const availableYears = Array.from(new Set(items.map(function(x) { return x.schoolYear; }).filter(Boolean)))
+    .sort(function(a, b) { return String(b).localeCompare(String(a)); });
+
+  const payload = { ok: true, items: items, availableYears: availableYears };
+  try {
+    const serialized = JSON.stringify(payload);
+    if (serialized.length < 95000) cache.put(cacheKey, serialized, 3600);
+  } catch (e) {}
+
+  return payload;
+}
+
+// Helper: Finds employee credit tab regardless of separator (" - ", "_", "-", or space)
+function findCreditTabBySuffix_(ss, prefix, suffix) {
+  if (!ss || !prefix || !suffix) return null;
+  const idx = getSheetIndexMap_(ss);
+  const seps = [" - ", "_", "-", " "];
+  for (let i = 0; i < seps.length; i++) {
+    const key = String(prefix + seps[i] + suffix).trim().toLowerCase();
+    if (idx.byLower[key]) return idx.byLower[key];
+  }
+  const targetClean = String(prefix).replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const sfxUpper = String(suffix).toUpperCase();
+  const allSheets = idx.list;
+  for (let s = 0; s < allSheets.length; s++) {
+    const nm = allSheets[s].getName();
+    const m = nm.match(/^(.+?)[\s_-]+(Earned|Used|Wellness)$/i);
+    if (!m) continue;
+    if (m[2].toUpperCase() === sfxUpper && m[1].replace(/[^A-Za-z0-9]/g, "").toUpperCase() === targetClean) {
+      return allSheets[s];
+    }
+  }
+  return null;
+}
+
+/**
+ * Quick editor diagnostic: select testLogin5814261 in Apps Script and click Run.
+ * Logs whether SUMMARY login succeeds for 5814261 / 3GMB9 and the payload size.
+ */
+function testLogin5814261() {
+  var res = loadEmployeePortalV2("3GMB9", "5814261");
+  var info = {
+    ok: res && res.ok,
+    message: (res && res.message) || "",
+    empName: (res && res.employee && res.employee.empName) || "",
+    available: (res && res.balances && res.balances.available),
+    wellnessUsed: (res && res.balances && res.balances.wellnessUsed),
+    bytes: JSON.stringify(res || null).length
+  };
+  Logger.log("testLogin5814261 -> " + JSON.stringify(info, null, 2));
+  return info;
+}

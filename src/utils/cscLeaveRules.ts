@@ -459,3 +459,285 @@ export function getWellnessLeaveWarnings(
 
   return warnings;
 }
+
+export interface LeaveRuleGuide {
+  title: string;
+  legalBasis: string;
+  requirements: string[];
+  notes: string;
+}
+
+export function getLeaveRuleGuide(leaveTypeId: string): LeaveRuleGuide {
+  switch (leaveTypeId) {
+    case 'sl_paid':
+    case 'sl_unpaid':
+      return {
+        title: 'Sick Leave (SL)',
+        legalBasis: 'Sec. 43, Rule XVI, Omnibus Rules Implementing E.O. No. 292',
+        requirements: [
+          'CS Form No. 6 (Revised 2020)',
+          'Medical Certificate if leave exceeds 5 consecutive days or for hospitalization',
+        ],
+        notes: 'Charged to Sick Leave credits (Non-Teaching) or Vacation Service Credits / VSC (Teaching).',
+      };
+    case 'vl_paid':
+    case 'vl_unpaid':
+      return {
+        title: 'Vacation Leave (VL)',
+        legalBasis: 'Sec. 51, Rule XVI, Omnibus Rules Implementing E.O. No. 292',
+        requirements: ['CS Form No. 6 filed at least 5 days in advance whenever possible'],
+        notes: 'Applicable to Non-Teaching personnel only (15 days/yr). Insufficient VL balance converts excess days to LWOP.',
+      };
+    case 'spl':
+      return {
+        title: 'Special Privilege Leave (SPL)',
+        legalBasis: 'Sec. 21, Rule XVI, Omnibus Rules Implementing E.O. No. 292',
+        requirements: ['CS Form No. 6 (max 3 working days per calendar year)'],
+        notes: 'Non-Teaching personnel only. Non-cumulative, non-monetizable, separate from VL/SL.',
+      };
+    case 'fl':
+      return {
+        title: 'Mandatory / Forced Leave (FL)',
+        legalBasis: 'Sec. 25, Rule XVI, Omnibus Rules Implementing E.O. No. 292',
+        requirements: ['CS Form No. 6 (mandatory 5 days/yr if VL balance >= 10 days)'],
+        notes: 'Non-Teaching personnel only. Automatically deducted from Vacation Leave credits.',
+      };
+    case 'wellness':
+      return {
+        title: 'Wellness Leave (WL)',
+        legalBasis: 'CSC MC No. 01, s. 2026 / DepEd DO No. 002, s. 2026',
+        requirements: [
+          'CS Form No. 6 (specify Wellness Leave under Others)',
+          'Maximum of 3 consecutive working days per availment; 5 days total per calendar year',
+        ],
+        notes: 'Available to all teaching and non-teaching personnel. Non-cumulative and non-monetizable.',
+      };
+    case 'maternity':
+      return {
+        title: 'Expanded Maternity Leave',
+        legalBasis: 'R.A. No. 11210 / CSC-DOLE-SSS Joint IRR',
+        requirements: ['CS Form No. 6', 'Proof of pregnancy / live childbirth or medical certificate'],
+        notes: 'Female personnel: 105 days with full pay (+15 days for solo mothers; 60 days miscarriage).',
+      };
+    case 'paternity':
+      return {
+        title: 'Paternity Leave',
+        legalBasis: 'R.A. No. 8187 / CSC MC No. 71, s. 1998',
+        requirements: ['CS Form No. 6', 'Marriage Contract & Child Birth Certificate / Medical Certificate'],
+        notes: 'Married male personnel only: 7 working days with full pay (first 4 deliveries).',
+      };
+    case 'solo_parent':
+      return {
+        title: 'Solo Parent Leave',
+        legalBasis: 'R.A. No. 8972 / R.A. No. 11861',
+        requirements: ['CS Form No. 6', 'Valid LGU-issued Solo Parent Identification Card'],
+        notes: 'Up to 7 working days per year, non-cumulative and non-monetizable.',
+      };
+    case 'vawc':
+      return {
+        title: '10-Day VAWC Leave',
+        legalBasis: 'R.A. No. 9262 / CSC MC No. 15, s. 2005',
+        requirements: ['CS Form No. 6', 'BPO / TPO / PPO or Certification from Punong Barangay / Prosecutor'],
+        notes: 'Female personnel only: up to 10 days with full pay.',
+      };
+    case 'mcl':
+      return {
+        title: 'Special Leave Benefits for Women (Magna Carta)',
+        legalBasis: 'R.A. No. 9710 / CSC MC No. 25, s. 2010',
+        requirements: ['CS Form No. 6', 'Medical Certificate & Clinical Summary for gynecological surgery'],
+        notes: 'Female personnel only: up to 2 months with full pay.',
+      };
+    case 'study_teaching':
+    case 'study_non_teaching':
+      return {
+        title: 'Study Leave',
+        legalBasis: 'Sec. 68, Rule XVI, EO 292 / R.A. 4670',
+        requirements: ['CS Form No. 6', 'Approved School/Division Endorsement & Enrollment / Review Proof'],
+        notes: 'Up to 6 months for board/bar review or graduate thesis completion.',
+      };
+    case 'calamity':
+      return {
+        title: 'Special Emergency (Calamity) Leave',
+        legalBasis: 'CSC MC No. 2, s. 2012, as amended',
+        requirements: ['CS Form No. 6', 'Proof of calamity/declaration of state of calamity in residence'],
+        notes: 'Up to 5 days per year when directly affected by a natural calamity.',
+      };
+    default:
+      return {
+        title: 'CSC Leave Application',
+        legalBasis: 'Civil Service Commission Omnibus Rules on Leave (Rule XVI)',
+        requirements: ['CS Form No. 6 (Revised 2020) and supporting documents'],
+        notes: 'Subject to endorsement by the School Head and approval by the Division Office.',
+      };
+  }
+}
+
+export interface ValidateLeaveFilingInput {
+  leaveTypeId: string;
+  startDate: string;
+  endDate: string;
+  workingDays: number;
+  todayIso: string;
+  allowBackdated?: boolean;
+  employee?: {
+    department: Department;
+    positionTitle: string;
+    personnelCategory?: PersonnelCategory;
+    gender?: Gender;
+    civilStatus?: CivilStatus;
+    isSoloParent?: boolean;
+  };
+  existingLeaves?: {
+    id?: number;
+    leaveTypeId: string;
+    startDate: string;
+    workingDays: number;
+    status: string;
+  }[];
+  availableCredits?: {
+    vlRemaining?: number;
+    wellnessRemaining?: number;
+    splRemaining?: number;
+  };
+}
+
+export interface ValidateLeaveFilingResult {
+  ok: boolean;
+  error?: string;
+  warning?: string;
+  paidDays?: number;
+  lwopDays?: number;
+}
+
+export function validateLeaveFilingRules(
+  input: ValidateLeaveFilingInput
+): ValidateLeaveFilingResult {
+  const {
+    leaveTypeId,
+    startDate,
+    endDate,
+    workingDays,
+    todayIso,
+    allowBackdated = false,
+    employee,
+    existingLeaves = [],
+    availableCredits,
+  } = input;
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return { ok: false, error: 'Enter valid inclusive start and end dates.' };
+  }
+  if (endDate < startDate) {
+    return { ok: false, error: 'End date cannot be earlier than start date.' };
+  }
+  if (!allowBackdated && todayIso && startDate < todayIso) {
+    return {
+      ok: false,
+      error: `Backdated leave filing is not allowed (${startDate} is earlier than ${todayIso}).`,
+    };
+  }
+  if (!Number.isFinite(workingDays) || workingDays <= 0 || workingDays > 365) {
+    return {
+      ok: false,
+      error: 'Selected dates must include at least one working weekday (Mon–Fri).',
+    };
+  }
+
+  const def = CSC_LEAVE_TYPES.find((l) => l.id === leaveTypeId);
+  if (!def) {
+    return { ok: false, error: 'Select a valid CSC leave type.' };
+  }
+
+  if (employee) {
+    const category = resolvePersonnelCategory(employee);
+    if (def.personnel === 'non_teaching' && category !== 'non_teaching') {
+      return {
+        ok: false,
+        error: `${def.label} is only available for Non-Teaching personnel. Teaching personnel use Vacation Service Credits (VSC).`,
+      };
+    }
+    if (def.personnel === 'teaching' && category !== 'teaching') {
+      return {
+        ok: false,
+        error: `${def.label} is reserved for Teaching personnel.`,
+      };
+    }
+    const gender = employee.gender || 'unspecified';
+    const civilStatus = employee.civilStatus || 'unspecified';
+    if (def.gender === 'female' && gender === 'male') {
+      return { ok: false, error: `${def.label} is only available to female personnel.` };
+    }
+    if (def.gender === 'male' && gender === 'female') {
+      return { ok: false, error: `${def.label} is only available to male personnel.` };
+    }
+    if (def.civilStatus === 'married' && civilStatus !== 'unspecified' && civilStatus !== 'married') {
+      return { ok: false, error: `${def.label} requires married civil status.` };
+    }
+    if (def.civilStatus === 'solo_parent' && employee.isSoloParent === false) {
+      return { ok: false, error: 'Solo Parent Leave requires Solo Parent eligibility in HR records.' };
+    }
+  }
+
+  const targetYear = startDate.slice(0, 4);
+  const activeSameYear = (typeId: string) =>
+    existingLeaves
+      .filter(
+        (l) =>
+          l.leaveTypeId === typeId &&
+          l.startDate.slice(0, 4) === targetYear &&
+          l.status !== 'Disapproved' &&
+          l.status !== 'Cancelled'
+      )
+      .reduce((sum, l) => sum + (Number(l.workingDays) || 0), 0);
+
+  if (leaveTypeId === 'wellness') {
+    if (workingDays > 3) {
+      return {
+        ok: false,
+        error: 'Wellness Leave is limited to a maximum of 3 consecutive working days per availment (CSC MC 01 s. 2026 / DO 002 s. 2026).',
+      };
+    }
+    const usedFromFilings = activeSameYear('wellness');
+    const remaining =
+      availableCredits?.wellnessRemaining !== undefined
+        ? Math.min(availableCredits.wellnessRemaining, Math.max(0, CSC_ANNUAL_ENTITLEMENTS.wellness - usedFromFilings))
+        : Math.max(0, CSC_ANNUAL_ENTITLEMENTS.wellness - usedFromFilings);
+    if (workingDays > remaining) {
+      return {
+        ok: false,
+        error: `Insufficient Wellness Leave balance for ${targetYear}. Remaining: ${remaining} day(s) out of ${CSC_ANNUAL_ENTITLEMENTS.wellness}.`,
+      };
+    }
+  }
+
+  if (leaveTypeId === 'spl') {
+    const usedFromFilings = activeSameYear('spl');
+    const remaining =
+      availableCredits?.splRemaining !== undefined
+        ? Math.min(availableCredits.splRemaining, Math.max(0, CSC_ANNUAL_ENTITLEMENTS.spl - usedFromFilings))
+        : Math.max(0, CSC_ANNUAL_ENTITLEMENTS.spl - usedFromFilings);
+    if (workingDays > remaining) {
+      return {
+        ok: false,
+        error: `Special Privilege Leave cannot exceed ${CSC_ANNUAL_ENTITLEMENTS.spl} working days in ${targetYear}. Remaining: ${remaining} day(s).`,
+      };
+    }
+  }
+
+  if ((leaveTypeId === 'vl_paid' || leaveTypeId === 'fl') && availableCredits?.vlRemaining !== undefined) {
+    const vlBal = Math.max(0, availableCredits.vlRemaining);
+    if (workingDays > vlBal) {
+      const paidDays = Math.min(vlBal, workingDays);
+      const lwopDays = Math.max(0, workingDays - paidDays);
+      return {
+        ok: true,
+        paidDays,
+        lwopDays,
+        warning: `VL balance is ${vlBal} day(s). ${paidDays} day(s) will be with pay and ${lwopDays} day(s) without pay (LWOP).`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+

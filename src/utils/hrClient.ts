@@ -598,6 +598,7 @@ export async function createHrSchoolMemo(input: {
   calendarMonth?: string;
   issuedDate?: string;
   description?: string;
+  extractedText?: string;
   fileName?: string;
   fileDataUrl?: string;
 }): Promise<HrSchoolMemoItem> {
@@ -609,6 +610,30 @@ export async function createHrSchoolMemo(input: {
   const data = await readJson<{ item: HrSchoolMemoItem }>(
     res,
     'Unable to publish school memorandum.'
+  );
+  return data.item;
+}
+
+export async function updateHrSchoolMemo(
+  id: number,
+  patch: {
+    title?: string;
+    memoNumber?: string;
+    series?: string;
+    calendarMonth?: string;
+    issuedDate?: string;
+    description?: string;
+    extractedText?: string;
+  }
+): Promise<HrSchoolMemoItem> {
+  const res = await authFetch(`/api/hr/memos/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const data = await readJson<{ item: HrSchoolMemoItem }>(
+    res,
+    'Unable to update school issuance.'
   );
   return data.item;
 }

@@ -279,6 +279,7 @@ function ensureSchema(db: Database): void {
       mime_type TEXT NOT NULL DEFAULT '',
       file_size_bytes INTEGER NOT NULL DEFAULT 0,
       file_data_url TEXT NOT NULL DEFAULT '',
+      extracted_text TEXT NOT NULL DEFAULT '',
       uploaded_by TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -323,6 +324,10 @@ function ensureSchema(db: Database): void {
     ['host_of_activity', "TEXT NOT NULL DEFAULT ''"],
     ['recommending_authority', "TEXT NOT NULL DEFAULT ''"],
     ['recommended_at', "TEXT NOT NULL DEFAULT ''"],
+  ]);
+
+  ensureColumns('hr_school_memos', [
+    ['extracted_text', "TEXT NOT NULL DEFAULT ''"],
   ]);
 }
 

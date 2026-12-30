@@ -13,6 +13,7 @@ import {
   createHrLocatorSlipSqlite,
   createHrProfileUpdateSqlite,
   createHrSchoolMemoSqlite,
+  updateHrSchoolMemoSqlite,
   createHrTravelAuthoritySqlite,
   deleteHr201DocumentSqlite,
   findOverlappingFilingsSqlite,
@@ -294,6 +295,7 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
       calendarMonth: 'December 2026',
       issuedDate: '2026-12-01',
       description: 'Monthly schedule of activities',
+      extractedText: 'Jan 4 - Resumption of Classes',
       fileName: 'cal.pdf',
       mimeType: 'application/pdf',
       fileSizeBytes: 64,
@@ -301,6 +303,13 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
       uploadedBy: 'Admin',
     });
     assert.equal(memo.hasFile, true);
+    assert.equal(memo.extractedText, 'Jan 4 - Resumption of Classes');
+    const updatedMemo = await updateHrSchoolMemoSqlite(memo.id, {
+      description: 'Updated monthly schedule',
+      extractedText: 'Jan 4 - Resumption\nJan 15 - Faculty Meeting',
+    });
+    assert.equal(updatedMemo?.description, 'Updated monthly schedule');
+    assert.match(updatedMemo?.extractedText || '', /Faculty Meeting/);
     assert.equal((await listHrSchoolMemosSqlite('calendar')).length, 1);
     assert.equal((await getHrSchoolMemoFileSqlite(memo.id))?.fileName, 'cal.pdf');
 

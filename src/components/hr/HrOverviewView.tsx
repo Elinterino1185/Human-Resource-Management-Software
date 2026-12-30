@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   CloudDownload,
@@ -385,7 +386,7 @@ export function HrOverviewView({
       </div>
 
       {/* Portal Service Queues Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => onNavigate('hr-requests')}
@@ -414,16 +415,29 @@ export function HrOverviewView({
         </button>
         <button
           type="button"
-          onClick={() => onNavigate('hr-requests')}
+          onClick={() => onNavigate('hr-memos')}
           className="flex items-center justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-5 py-3.5 text-left transition-colors hover:border-teal-600/50"
         >
           <div>
-            <div className="text-xs font-medium text-[var(--app-ink-muted)]">Memos &amp; Calendars</div>
+            <div className="text-xs font-medium text-[var(--app-ink-muted)]">School Memos</div>
             <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
-              {schoolMemos.length} published
+              {schoolMemos.filter((m) => m.kind === 'memo').length} published
             </div>
           </div>
           <Megaphone className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('hr-calendars')}
+          className="flex items-center justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-5 py-3.5 text-left transition-colors hover:border-teal-600/50"
+        >
+          <div>
+            <div className="text-xs font-medium text-[var(--app-ink-muted)]">School Calendars</div>
+            <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+              {schoolMemos.filter((m) => m.kind === 'calendar').length} published
+            </div>
+          </div>
+          <Calendar className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
         </button>
       </div>
 

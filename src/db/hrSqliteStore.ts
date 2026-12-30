@@ -2231,7 +2231,7 @@ export async function deleteHrProfileUpdateSqlite(id: number): Promise<boolean> 
 
 const MEMO_META_COLS = `
   id, title, memo_number, series, kind, calendar_month, issued_date, description,
-  file_name, mime_type, file_size_bytes,
+  extracted_text, file_name, mime_type, file_size_bytes,
   (length(file_data_url) > 0) AS has_file,
   uploaded_by, created_at, updated_at
 `;
@@ -2250,6 +2250,7 @@ function mapSchoolMemo(row: SqlRow): HrSchoolMemoItem {
     calendarMonth: str(row['calendar_month']),
     issuedDate: str(row['issued_date']),
     description: str(row['description']),
+    extractedText: str(row['extracted_text']),
     fileName: str(row['file_name']),
     mimeType: str(row['mime_type']),
     fileSizeBytes: Number(row['file_size_bytes'] || 0),
@@ -2302,6 +2303,7 @@ export async function createHrSchoolMemoSqlite(input: {
   calendarMonth: string;
   issuedDate: string;
   description: string;
+  extractedText?: string;
   fileName: string;
   mimeType: string;
   fileSizeBytes: number;
@@ -2314,8 +2316,9 @@ export async function createHrSchoolMemoSqlite(input: {
     db,
     `INSERT INTO hr_school_memos (
        title, memo_number, series, kind, calendar_month, issued_date, description,
-       file_name, mime_type, file_size_bytes, file_data_url, uploaded_by, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       extracted_text, file_name, mime_type, file_size_bytes, file_data_url, uploaded_by,
+       created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       s(input.title, 220),
       s(input.memoNumber, 80),
@@ -2324,6 +2327,7 @@ export async function createHrSchoolMemoSqlite(input: {
       s(input.calendarMonth, 40),
       isValidIsoDate(input.issuedDate) ? input.issuedDate : nowIso.slice(0, 10),
       s(input.description, 1000),
+      s(input.extractedText || '', 25000),
       input.fileDataUrl ? sanitizeUploadFileName(input.fileName) : '',
       s(input.mimeType, 80),
       Math.max(0, Number(input.fileSizeBytes) || 0),
@@ -2340,6 +2344,48 @@ export async function createHrSchoolMemoSqlite(input: {
   ]);
   if (!saved) throw new Error('Failed to load created school memo.');
   return mapSchoolMemo(saved);
+}
+
+export async function updateHrSchoolMemoSqlite(
+  id: number,
+  patch: {
+    title?: string;
+    memoNumber?: string;
+    series?: string;
+    calendarMonth?: string;
+    issuedDate?: string;
+    description?: string;
+    extractedText?: string;
+  }
+): Promise<HrSchoolMemoItem | null> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, `SELECT ${MEMO_META_COLS} FROM hr_school_memos WHERE id = ?`, [id]);
+  if (!existing) return null;
+  const current = mapSchoolMemo(existing);
+  const nowIso = new Date().toISOString();
+  const nextTitle = patch.title !== undefined ? s(patch.title, 220) || current.title : current.title;
+  const nextMemoNo = patch.memoNumber !== undefined ? s(patch.memoNumber, 80) : current.memoNumber;
+  const nextSeries = patch.series !== undefined ? s(patch.series, 20) : current.series;
+  const nextMonth = patch.calendarMonth !== undefined ? s(patch.calendarMonth, 40) : current.calendarMonth;
+  const nextDate =
+    patch.issuedDate !== undefined && isValidIsoDate(patch.issuedDate)
+      ? patch.issuedDate
+      : current.issuedDate;
+  const nextDesc = patch.description !== undefined ? s(patch.description, 1000) : current.description;
+  const nextText =
+    patch.extractedText !== undefined ? s(patch.extractedText, 25000) : current.extractedText || '';
+
+  runStmt(
+    db,
+    `UPDATE hr_school_memos
+     SET title = ?, memo_number = ?, series = ?, calendar_month = ?, issued_date = ?,
+         description = ?, extracted_text = ?, updated_at = ?
+     WHERE id = ?`,
+    [nextTitle, nextMemoNo, nextSeries, nextMonth, nextDate, nextDesc, nextText, nowIso, id]
+  );
+  commitSqliteChanges();
+  const saved = oneRow(db, `SELECT ${MEMO_META_COLS} FROM hr_school_memos WHERE id = ?`, [id]);
+  return saved ? mapSchoolMemo(saved) : null;
 }
 
 export async function deleteHrSchoolMemoSqlite(id: number): Promise<boolean> {

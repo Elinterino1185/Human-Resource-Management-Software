@@ -403,6 +403,7 @@ export interface HrSchoolMemoItem {
   calendarMonth: string;
   issuedDate: string;
   description: string;
+  extractedText?: string;
   fileName: string;
   mimeType: string;
   fileSizeBytes: number;

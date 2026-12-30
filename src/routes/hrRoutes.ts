@@ -5,6 +5,7 @@ import {
   createHrLeaveApplication,
   createHrLocatorSlip,
   createHrSchoolMemo,
+  updateHrSchoolMemo,
   createHrTravelAuthority,
   deleteHr201Document,
   deleteHrDocRequest,
@@ -1282,6 +1283,7 @@ export function createHrRouter(
           ? issuedDateRaw
           : new Date().toISOString().slice(0, 10),
         description: str(b.description, 1000),
+        extractedText: str(b.extractedText, 25000),
         fileName: rawFile ? sanitizeUploadFileName(str(b.fileName, 140)) : '',
         mimeType: check.mimeType,
         fileSizeBytes: check.approxBytes,
@@ -1292,6 +1294,38 @@ export function createHrRouter(
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to publish school memorandum.',
+      });
+    }
+  });
+
+  router.patch('/memos/:id', async (req: Request, res: Response) => {
+    try {
+      const id = parsePositiveInt(String(req.params.id || ''));
+      if (!id) {
+        res.status(400).json({ error: 'Invalid memo ID.' });
+        return;
+      }
+      const b = (req.body || {}) as Record<string, unknown>;
+      const updated = await updateHrSchoolMemo(id, {
+        title: typeof b.title === 'string' ? str(b.title, 220) : undefined,
+        memoNumber: typeof b.memoNumber === 'string' ? str(b.memoNumber, 80) : undefined,
+        series: typeof b.series === 'string' ? str(b.series, 20) : undefined,
+        calendarMonth: typeof b.calendarMonth === 'string' ? str(b.calendarMonth, 40) : undefined,
+        issuedDate:
+          typeof b.issuedDate === 'string' && isValidIsoDate(str(b.issuedDate, 20))
+            ? str(b.issuedDate, 20)
+            : undefined,
+        description: typeof b.description === 'string' ? str(b.description, 1000) : undefined,
+        extractedText: typeof b.extractedText === 'string' ? str(b.extractedText, 25000) : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'School memorandum not found.' });
+        return;
+      }
+      res.json({ item: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to update school memorandum.',
       });
     }
   });

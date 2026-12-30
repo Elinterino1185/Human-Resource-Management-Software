@@ -108,6 +108,7 @@ import {
   uploadEmployeeDocument,
 } from '../../utils/employeeClient';
 import { OfficialHrFormsModal, type OfficialHrFormRecord } from './OfficialHrFormsModal';
+import { IssuanceReaderModal } from './IssuanceReaderModal';
 
 interface EmployeeSelfServiceViewProps {
   theme: AppThemeId;
@@ -125,6 +126,7 @@ type PortalTab =
   | 'locators'
   | 'requests'
   | 'memos'
+  | 'calendars'
   | 'profile';
 
 interface PendingSupersedePrompt {
@@ -253,10 +255,11 @@ export function EmployeeSelfServiceView({
   const [docReqBusy, setDocReqBusy] = useState(false);
   const [docReqError, setDocReqError] = useState<string | null>(null);
 
-  // Memos & Calendar filters + inline preview
-  const [memoKindFilter, setMemoKindFilter] = useState<'all' | 'memo' | 'calendar'>('all');
+  // School Memos & Calendars filters + shared reader state
   const [memoSeriesFilter, setMemoSeriesFilter] = useState('All');
   const [memoSearch, setMemoSearch] = useState('');
+  const [calendarSeriesFilter, setCalendarSeriesFilter] = useState('All');
+  const [calendarSearch, setCalendarSearch] = useState('');
   const [memoPreview, setMemoPreview] = useState<{
     memo: HrSchoolMemoItem;
     blobUrl: string;
@@ -451,33 +454,65 @@ export function EmployeeSelfServiceView({
     [locatorForm.startTime, locatorForm.endTime]
   );
 
+  const schoolMemoItems = useMemo(
+    () => (data?.schoolMemos || []).filter((m) => m.kind === 'memo'),
+    [data?.schoolMemos]
+  );
+
+  const schoolCalendarItems = useMemo(
+    () => (data?.schoolMemos || []).filter((m) => m.kind === 'calendar'),
+    [data?.schoolMemos]
+  );
+
   const memoSeriesOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const m of data?.schoolMemos || []) {
+    for (const m of schoolMemoItems) {
       if (m.series) set.add(m.series);
     }
-    return ['All', ...Array.from(set).sort()];
-  }, [data?.schoolMemos]);
+    return ['All', ...Array.from(set).sort((a, b) => b.localeCompare(a))];
+  }, [schoolMemoItems]);
+
+  const calendarSeriesOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of schoolCalendarItems) {
+      if (c.series) set.add(c.series);
+    }
+    return ['All', ...Array.from(set).sort((a, b) => b.localeCompare(a))];
+  }, [schoolCalendarItems]);
 
   const latestCalendarMemo = useMemo(
-    () => (data?.schoolMemos || []).find((m) => m.kind === 'calendar') || null,
-    [data?.schoolMemos]
+    () => schoolCalendarItems[0] || null,
+    [schoolCalendarItems]
   );
 
   const filteredMemos = useMemo(() => {
     const q = memoSearch.trim().toLowerCase();
-    return (data?.schoolMemos || []).filter((m) => {
-      if (memoKindFilter !== 'all' && m.kind !== memoKindFilter) return false;
+    return schoolMemoItems.filter((m) => {
       if (memoSeriesFilter !== 'All' && m.series !== memoSeriesFilter) return false;
       if (!q) return true;
       return (
         m.title.toLowerCase().includes(q) ||
         m.memoNumber.toLowerCase().includes(q) ||
         m.description.toLowerCase().includes(q) ||
-        m.calendarMonth.toLowerCase().includes(q)
+        (m.extractedText || '').toLowerCase().includes(q)
       );
     });
-  }, [data?.schoolMemos, memoKindFilter, memoSeriesFilter, memoSearch]);
+  }, [schoolMemoItems, memoSeriesFilter, memoSearch]);
+
+  const filteredCalendars = useMemo(() => {
+    const q = calendarSearch.trim().toLowerCase();
+    return schoolCalendarItems.filter((c) => {
+      if (calendarSeriesFilter !== 'All' && c.series !== calendarSeriesFilter) return false;
+      if (!q) return true;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        c.calendarMonth.toLowerCase().includes(q) ||
+        c.memoNumber.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        (c.extractedText || '').toLowerCase().includes(q)
+      );
+    });
+  }, [schoolCalendarItems, calendarSeriesFilter, calendarSearch]);
 
   const corrCurrentValue = useMemo(() => {
     const reader = PROFILE_FIELD_READERS[corrFieldKey];
@@ -919,14 +954,18 @@ export function EmployeeSelfServiceView({
   };
 
   const handleOpenMemoPreview = async (memo: HrSchoolMemoItem) => {
-    if (!memo.hasFile) return;
+    if (memoPreview?.blobUrl) {
+      URL.revokeObjectURL(memoPreview.blobUrl);
+    }
+    if (!memo.hasFile) {
+      setMemoPreview({ memo, blobUrl: '', mimeType: 'text/plain' });
+      return;
+    }
+    setMemoPreview({ memo, blobUrl: '', mimeType: memo.mimeType || 'application/pdf' });
     setMemoPreviewLoading(true);
     try {
       const result = await fetchEmployeeMemoBlobUrl(memo.id);
-      setMemoPreview((prev) => {
-        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
-        return { memo, blobUrl: result.url, mimeType: result.mimeType };
-      });
+      setMemoPreview({ memo, blobUrl: result.url, mimeType: result.mimeType });
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to preview document.');
     } finally {
@@ -1085,9 +1124,15 @@ export function EmployeeSelfServiceView({
       items: [
         {
           id: 'memos',
-          label: 'Memos & Calendar',
+          label: 'School Memos',
           icon: Megaphone,
-          count: data?.schoolMemos?.length || 0,
+          count: schoolMemoItems.length,
+        },
+        {
+          id: 'calendars',
+          label: 'School Calendars',
+          icon: Calendar,
+          count: schoolCalendarItems.length,
         },
         { id: 'profile', label: 'My Profile', icon: User },
       ],
@@ -1414,8 +1459,8 @@ export function EmployeeSelfServiceView({
             </div>
           </div>
 
-          {/* 5-Column Summary Strip */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:gap-4">
+          {/* 6-Column Summary Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 lg:gap-3">
             <button
               type="button"
               onClick={() => setTab('vault')}
@@ -1494,14 +1539,33 @@ export function EmployeeSelfServiceView({
               className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-left transition-colors hover:border-teal-600/50"
             >
               <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
-                <span>Memos &amp; Calendar</span>
+                <span>School Memos</span>
                 <Megaphone className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
               </div>
               <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                {loading ? '—' : data?.schoolMemos?.length || 0}
+                {loading ? '—' : schoolMemoItems.length}
               </div>
               <div className="mt-0.5 truncate text-[11px] text-[var(--app-ink-muted)]">
-                {latestCalendarMemo ? latestCalendarMemo.calendarMonth || latestCalendarMemo.title : 'Published circulars'}
+                Official circulars
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('calendars')}
+              className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-left transition-colors hover:border-teal-600/50"
+            >
+              <div className="flex items-center justify-between text-xs text-[var(--app-ink-muted)]">
+                <span>Calendars</span>
+                <Calendar className="h-4 w-4 text-teal-700 dark:text-[#7fd4b8]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
+                {loading ? '—' : schoolCalendarItems.length}
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[var(--app-ink-muted)]">
+                {latestCalendarMemo
+                  ? latestCalendarMemo.calendarMonth || latestCalendarMemo.title
+                  : 'Monthly schedule'}
               </div>
             </button>
           </div>
@@ -2516,35 +2580,144 @@ export function EmployeeSelfServiceView({
             </div>
           )}
 
-          {/* TAB: SCHOOL MEMOS & MONTHLY CALENDAR */}
+          {/* TAB: SCHOOL MEMOS */}
           {tab === 'memos' && (
+            <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+              <div className="flex flex-col justify-between gap-3 border-b border-[var(--app-border)] px-5 py-3.5 sm:flex-row sm:items-center">
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--app-ink)]">School Memoranda</h3>
+                  <p className="text-[11px] text-[var(--app-ink-muted)]">
+                    Official circulars and guidelines issued by the school office for staff reference.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter memos by series"
+                    value={memoSeriesFilter}
+                    onChange={(e) => setMemoSeriesFilter(e.target.value)}
+                    className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs"
+                  >
+                    {memoSeriesOptions.map((s) => (
+                      <option key={s} value={s}>
+                        {s === 'All' ? 'All Series' : `Series ${s}`}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative w-56">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--app-ink-muted)]" />
+                    <input
+                      type="search"
+                      value={memoSearch}
+                      onChange={(e) => setMemoSearch(e.target.value)}
+                      placeholder="Search memos or text..."
+                      className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] py-1.5 pr-3 pl-8 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {!filteredMemos.length ? (
+                <div className="px-6 py-12 text-center text-xs text-[var(--app-ink-muted)]">
+                  No published school memoranda match your filter.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[620px] text-left text-xs">
+                    <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                      <tr>
+                        <th className="px-5 py-2.5 font-medium">Memo No. / Series</th>
+                        <th className="px-4 py-2.5 font-medium">Title &amp; Guidance Summary</th>
+                        <th className="px-4 py-2.5 font-medium">Issued Date</th>
+                        <th className="px-5 py-2.5 text-right font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--app-border)]">
+                      {filteredMemos.map((memo) => (
+                        <tr key={memo.id} className="hover:bg-[var(--app-surface-muted)]/35">
+                          <td className="px-5 py-3 tabular-nums">
+                            <div className="font-mono font-semibold">
+                              {memo.memoNumber || 'MEMO'}
+                            </div>
+                            <div className="text-[11px] text-[var(--app-ink-muted)]">
+                              {memo.series ? `s. ${memo.series}` : '—'}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold">{memo.title}</div>
+                            {memo.description && (
+                              <div className="mt-0.5 line-clamp-2 text-[11px] text-[var(--app-ink-muted)]">
+                                {memo.description}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                            {formatShortMonthDate(memo.issuedDate)}
+                          </td>
+                          <td className="px-5 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenMemoPreview(memo)}
+                                className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2.5 py-1 text-[11px] font-medium hover:border-teal-600/50"
+                              >
+                                <Eye className="h-3 w-3" />
+                                Read
+                              </button>
+                              {memo.hasFile && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void downloadEmployeeMemoFile(memo.id, memo.fileName)
+                                  }
+                                  aria-label={`Download ${memo.title}`}
+                                  className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB: SCHOOL CALENDARS */}
+          {tab === 'calendars' && (
             <div className="space-y-5">
               {latestCalendarMemo && (
                 <div className="flex flex-col justify-between gap-4 rounded-xl border border-teal-700/30 bg-teal-50/50 p-5 dark:border-teal-500/30 dark:bg-teal-950/30 sm:flex-row sm:items-center">
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-800 dark:text-[#7fd4b8]">
                       <Calendar className="h-3.5 w-3.5" />
-                      Latest School Calendar {latestCalendarMemo.calendarMonth ? `· ${latestCalendarMemo.calendarMonth}` : ''}
+                      Active School Calendar
+                      {latestCalendarMemo.calendarMonth
+                        ? ` · ${latestCalendarMemo.calendarMonth}`
+                        : ''}
                     </div>
-                    <h3 className="text-base font-bold text-[var(--app-ink)]">
+                    <h3 className="truncate text-base font-bold text-[var(--app-ink)]">
                       {latestCalendarMemo.title}
                     </h3>
                     {latestCalendarMemo.description && (
-                      <p className="text-xs text-[var(--app-ink-secondary)]">
+                      <p className="line-clamp-2 text-xs text-[var(--app-ink-secondary)]">
                         {latestCalendarMemo.description}
                       </p>
                     )}
                   </div>
-                  {latestCalendarMemo.hasFile && (
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleOpenMemoPreview(latestCalendarMemo)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold hover:border-teal-600/50"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        Preview
-                      </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenMemoPreview(latestCalendarMemo)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold hover:border-teal-600/50 whitespace-nowrap"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Read
+                    </button>
+                    {latestCalendarMemo.hasFile && (
                       <button
                         type="button"
                         onClick={() =>
@@ -2553,50 +2726,36 @@ export function EmployeeSelfServiceView({
                             latestCalendarMemo.fileName
                           )
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 whitespace-nowrap"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Download
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               )}
 
               <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
                 <div className="flex flex-col justify-between gap-3 border-b border-[var(--app-border)] px-5 py-3.5 sm:flex-row sm:items-center">
-                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[var(--app-surface-muted)] p-1">
-                    {(
-                      [
-                        { id: 'all', label: 'All Issuances' },
-                        { id: 'memo', label: 'Memoranda' },
-                        { id: 'calendar', label: 'Calendars' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setMemoKindFilter(opt.id)}
-                        className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-                          memoKindFilter === opt.id
-                            ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
-                            : 'text-[var(--app-ink-muted)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--app-ink)]">
+                      School Calendars &amp; Activity Schedules
+                    </h3>
+                    <p className="text-[11px] text-[var(--app-ink-muted)]">
+                      Monthly calendars and school activity guides published for your reference.
+                    </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <select
-                      aria-label="Filter by series"
-                      value={memoSeriesFilter}
-                      onChange={(e) => setMemoSeriesFilter(e.target.value)}
+                      aria-label="Filter calendars by year"
+                      value={calendarSeriesFilter}
+                      onChange={(e) => setCalendarSeriesFilter(e.target.value)}
                       className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs"
                     >
-                      {memoSeriesOptions.map((s) => (
+                      {calendarSeriesOptions.map((s) => (
                         <option key={s} value={s}>
-                          {s === 'All' ? 'All Series' : `Series ${s}`}
+                          {s === 'All' ? 'All Years' : `Year ${s}`}
                         </option>
                       ))}
                     </select>
@@ -2604,81 +2763,75 @@ export function EmployeeSelfServiceView({
                       <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--app-ink-muted)]" />
                       <input
                         type="search"
-                        value={memoSearch}
-                        onChange={(e) => setMemoSearch(e.target.value)}
-                        placeholder="Search memos..."
+                        value={calendarSearch}
+                        onChange={(e) => setCalendarSearch(e.target.value)}
+                        placeholder="Search calendars or events..."
                         className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] py-1.5 pr-3 pl-8 text-xs focus:border-teal-600 focus:outline-none"
                       />
                     </div>
                   </div>
                 </div>
 
-                {!filteredMemos.length ? (
+                {!filteredCalendars.length ? (
                   <div className="px-6 py-12 text-center text-xs text-[var(--app-ink-muted)]">
-                    No published school memoranda or calendars match your filter.
+                    No published school calendars match your filter.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[620px] text-left text-xs">
                       <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
                         <tr>
-                          <th className="px-5 py-2.5 font-medium">Reference / Series</th>
-                          <th className="px-4 py-2.5 font-medium">Title &amp; Summary</th>
+                          <th className="px-5 py-2.5 font-medium">Month / Year</th>
+                          <th className="px-4 py-2.5 font-medium">Title &amp; Schedule Notes</th>
                           <th className="px-4 py-2.5 font-medium">Issued Date</th>
-                          <th className="px-5 py-2.5 text-right font-medium">File</th>
+                          <th className="px-5 py-2.5 text-right font-medium">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--app-border)]">
-                        {filteredMemos.map((memo) => (
-                          <tr key={memo.id}>
+                        {filteredCalendars.map((cal) => (
+                          <tr key={cal.id} className="hover:bg-[var(--app-surface-muted)]/35">
                             <td className="px-5 py-3 tabular-nums">
                               <div className="font-mono font-semibold">
-                                {memo.memoNumber || (memo.kind === 'calendar' ? 'CALENDAR' : 'MEMO')}
+                                {cal.calendarMonth || cal.memoNumber || 'Calendar'}
                               </div>
                               <div className="text-[11px] text-[var(--app-ink-muted)]">
-                                {memo.series ? `s. ${memo.series}` : ''} ·{' '}
-                                {memo.kind === 'calendar' ? 'Calendar' : 'Memo'}
+                                {cal.series ? `s. ${cal.series}` : '—'}
                               </div>
                             </td>
                             <td className="px-4 py-3">
-                              <div className="font-semibold">{memo.title}</div>
-                              {memo.description && (
-                                <div className="line-clamp-2 text-[11px] text-[var(--app-ink-muted)]">
-                                  {memo.description}
+                              <div className="font-semibold">{cal.title}</div>
+                              {cal.description && (
+                                <div className="mt-0.5 line-clamp-2 text-[11px] text-[var(--app-ink-muted)]">
+                                  {cal.description}
                                 </div>
                               )}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                              {formatShortMonthDate(memo.issuedDate)}
+                              {formatShortMonthDate(cal.issuedDate)}
                             </td>
-                            <td className="px-5 py-3 text-right">
-                              {memo.hasFile ? (
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={memoPreviewLoading}
-                                    onClick={() => void handleOpenMemoPreview(memo)}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium hover:border-teal-600/50"
-                                  >
-                                    <Eye className="h-3 w-3" />
-                                    Preview
-                                  </button>
+                            <td className="px-5 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenMemoPreview(cal)}
+                                  className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2.5 py-1 text-[11px] font-medium hover:border-teal-600/50"
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  Read
+                                </button>
+                                {cal.hasFile && (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      void downloadEmployeeMemoFile(memo.id, memo.fileName)
+                                      void downloadEmployeeMemoFile(cal.id, cal.fileName)
                                     }
-                                    aria-label={`Download ${memo.title}`}
+                                    aria-label={`Download ${cal.title}`}
                                     className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
                                   >
                                     <Download className="h-3.5 w-3.5" />
                                   </button>
-                                </div>
-                              ) : (
-                                <span className="text-[11px] text-[var(--app-ink-muted)]">
-                                  No file attached
-                                </span>
-                              )}
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -3716,63 +3869,18 @@ export function EmployeeSelfServiceView({
         </div>
       )}
 
-      {/* Inline Memo & Calendar Blob Preview Modal */}
-      {memoPreview && (
-        <div className="fixed inset-0 z-[75] flex flex-col bg-slate-950/75 backdrop-blur-[2px] print:hidden">
-          <div className="flex items-center justify-between border-b border-white/10 bg-slate-900 px-5 py-3 text-white">
-            <div className="min-w-0">
-              <h3 className="truncate text-sm font-bold">{memoPreview.memo.title}</h3>
-              <p className="text-[11px] text-slate-300">
-                {memoPreview.memo.memoNumber || memoPreview.memo.kind.toUpperCase()} ·{' '}
-                {memoPreview.memo.fileName}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  void downloadEmployeeMemoFile(
-                    memoPreview.memo.id,
-                    memoPreview.memo.fileName
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-500"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  URL.revokeObjectURL(memoPreview.blobUrl);
-                  setMemoPreview(null);
-                }}
-                aria-label="Close memo preview"
-                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          <div className="flex-1 overflow-auto p-4 sm:p-6">
-            <div className="mx-auto max-w-4xl rounded-lg bg-white p-2 shadow-2xl">
-              {memoPreview.mimeType.startsWith('image/') ? (
-                <img
-                  src={memoPreview.blobUrl}
-                  alt={memoPreview.memo.title}
-                  className="mx-auto max-h-[82vh] w-auto object-contain"
-                />
-              ) : (
-                <iframe
-                  src={memoPreview.blobUrl}
-                  title={memoPreview.memo.title}
-                  className="h-[82vh] w-full rounded border border-slate-200"
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Shared School Memo & Calendar Reader Modal */}
+      <IssuanceReaderModal
+        memo={memoPreview?.memo || null}
+        blobUrl={memoPreview?.blobUrl || null}
+        mimeType={memoPreview?.mimeType || 'application/pdf'}
+        loadingFile={memoPreviewLoading}
+        onClose={() => {
+          if (memoPreview?.blobUrl) URL.revokeObjectURL(memoPreview.blobUrl);
+          setMemoPreview(null);
+        }}
+        onDownload={(m) => void downloadEmployeeMemoFile(m.id, m.fileName)}
+      />
 
       {data && (
         <OfficialHrFormsModal

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Briefcase,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -16,6 +17,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Megaphone,
   Menu,
   MessageSquare,
   Moon,
@@ -93,6 +95,7 @@ import { HrLeaveApplicationsView } from './components/hr/HrLeaveApplicationsView
 import { HrTravelAuthorityView } from './components/hr/HrTravelAuthorityView';
 import { HrLocatorSlipView } from './components/hr/HrLocatorSlipView';
 import { HrDocRequestsView } from './components/hr/HrDocRequestsView';
+import { HrSchoolIssuancesView } from './components/hr/HrSchoolIssuancesView';
 import { EmployeeSelfServiceView } from './components/hr/EmployeeSelfServiceView';
 import { SchoolHeadPortalView } from './components/hr/SchoolHeadPortalView';
 import { HrCloudSyncModal } from './components/hr/HrCloudSyncModal';
@@ -227,7 +230,9 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { id: 'hr-leave', label: 'Leave Applications', icon: CalendarClock },
       { id: 'hr-travel', label: 'Authority to Travel', icon: Plane },
       { id: 'hr-locator', label: 'Locator Slips', icon: MapPin },
-      { id: 'hr-requests', label: 'Docs, Memos & Updates', icon: FileCheck2 },
+      { id: 'hr-requests', label: 'Doc Requests & Updates', icon: FileCheck2 },
+      { id: 'hr-memos', label: 'School Memos', icon: Megaphone },
+      { id: 'hr-calendars', label: 'School Calendars', icon: Calendar },
     ],
   },
   {
@@ -2579,6 +2584,8 @@ export default function App() {
                     hrDocRequests.filter(
                       (r) => r.status === 'Pending' || r.status === 'Processing'
                     ).length + hrProfileUpdates.filter((u) => u.status === 'Pending').length;
+                  const schoolMemosOnlyCount = hrSchoolMemos.filter((m) => m.kind === 'memo').length;
+                  const schoolCalendarsOnlyCount = hrSchoolMemos.filter((m) => m.kind === 'calendar').length;
                   const countText =
                     item.id === 'hr-leave' && pendingLeavesCount > 0
                       ? `${pendingLeavesCount}`
@@ -2588,6 +2595,10 @@ export default function App() {
                       ? `${pendingLocatorsCount}`
                       : item.id === 'hr-requests' && pendingDocAndUpdatesCount > 0
                       ? `${pendingDocAndUpdatesCount}`
+                      : item.id === 'hr-memos' && schoolMemosOnlyCount > 0
+                      ? `${schoolMemosOnlyCount}`
+                      : item.id === 'hr-calendars' && schoolCalendarsOnlyCount > 0
+                      ? `${schoolCalendarsOnlyCount}`
                       : item.id === 'hr-personnel' && hrPersonnel.length > 0
                       ? `${hrPersonnel.length}`
                       : item.id === 'dataset' && employees.length > 0
@@ -3263,7 +3274,6 @@ export default function App() {
                 settings={settings}
                 docRequests={hrDocRequests}
                 profileUpdates={hrProfileUpdates}
-                schoolMemos={hrSchoolMemos}
                 loading={hrLoading}
                 adminUsername={adminUsername}
                 onDocRequestUpdated={(item) =>
@@ -3278,13 +3288,41 @@ export default function App() {
                 onProfileUpdateDeleted={(id) =>
                   setHrProfileUpdates((prev) => prev.filter((u) => u.id !== id))
                 }
-                onMemoCreated={(item) => setHrSchoolMemos((prev) => [item, ...prev])}
-                onMemoDeleted={(id) =>
-                  setHrSchoolMemos((prev) => prev.filter((m) => m.id !== id))
-                }
                 onPersonnelReloadNeeded={() => {
                   void loadHrPortalData();
                 }}
+                onToast={showToast}
+              />
+            )}
+
+            {section === 'hr-memos' && (
+              <HrSchoolIssuancesView
+                kind="memo"
+                items={hrSchoolMemos}
+                loading={hrLoading}
+                onCreated={(item) => setHrSchoolMemos((prev) => [item, ...prev])}
+                onUpdated={(item) =>
+                  setHrSchoolMemos((prev) => prev.map((m) => (m.id === item.id ? item : m)))
+                }
+                onDeleted={(id) =>
+                  setHrSchoolMemos((prev) => prev.filter((m) => m.id !== id))
+                }
+                onToast={showToast}
+              />
+            )}
+
+            {section === 'hr-calendars' && (
+              <HrSchoolIssuancesView
+                kind="calendar"
+                items={hrSchoolMemos}
+                loading={hrLoading}
+                onCreated={(item) => setHrSchoolMemos((prev) => [item, ...prev])}
+                onUpdated={(item) =>
+                  setHrSchoolMemos((prev) => prev.map((m) => (m.id === item.id ? item : m)))
+                }
+                onDeleted={(id) =>
+                  setHrSchoolMemos((prev) => prev.filter((m) => m.id !== id))
+                }
                 onToast={showToast}
               />
             )}

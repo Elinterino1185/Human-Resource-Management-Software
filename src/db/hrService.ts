@@ -65,6 +65,7 @@ import {
   listHrSchoolMemosSqlite,
   getHrSchoolMemoFileSqlite,
   createHrSchoolMemoSqlite,
+  updateHrSchoolMemoSqlite,
   deleteHrSchoolMemoSqlite,
   findOverlappingFilingsSqlite,
   supersedeOverlappingFilingsSqlite,
@@ -1485,6 +1486,17 @@ export async function createHrSchoolMemo(
     return await createHrSchoolMemoSqlite(input);
   } catch (err) {
     wrapDbError('createHrSchoolMemo:sqlite', err);
+  }
+}
+
+export async function updateHrSchoolMemo(
+  id: number,
+  patch: Parameters<typeof updateHrSchoolMemoSqlite>[1]
+): Promise<HrSchoolMemoItem | null> {
+  try {
+    return await updateHrSchoolMemoSqlite(id, patch);
+  } catch (err) {
+    wrapDbError('updateHrSchoolMemo:sqlite', err);
   }
 }
 

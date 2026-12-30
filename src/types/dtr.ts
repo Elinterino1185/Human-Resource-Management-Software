@@ -5,6 +5,8 @@ export type DtrAppSection =
   | 'hr-travel'
   | 'hr-locator'
   | 'hr-requests'
+  | 'hr-memos'
+  | 'hr-calendars'
   | 'dashboard'
   | 'import-dtr'
   | 'worksheets'

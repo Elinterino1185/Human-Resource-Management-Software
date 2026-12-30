@@ -18,6 +18,7 @@ import type {
   HrTravelScope,
   HrTravelType,
 } from '../types/hr';
+import { resilientFetch } from './networkError';
 
 // Keep employee session tokens strictly in JS memory (never in localStorage/sessionStorage).
 let employeeSessionToken = '';
@@ -44,10 +45,16 @@ async function employeeFetch(input: string, init: RequestInit = {}): Promise<Res
   if (employeeSessionToken) {
     headers.set('Authorization', `Bearer ${employeeSessionToken}`);
   }
-  return fetch(input, { ...init, headers });
+  return resilientFetch(input, { ...init, headers });
 }
 
 async function readJson<T>(res: Response, fallback: string): Promise<T> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (res.redirected && !contentType.includes('application/json')) {
+    throw new Error(
+      'Your web portal hosting session expired or redirected. Refresh this page and sign in again.'
+    );
+  }
   let payload: (T & { error?: string; code?: string; conflicts?: FilingConflictItem[] }) | null =
     null;
   try {
@@ -70,6 +77,11 @@ async function readJson<T>(res: Response, fallback: string): Promise<T> {
     );
   }
   if (!res.ok || !payload) {
+    if (!payload && contentType.includes('text/html')) {
+      throw new Error(
+        'The web portal server returned a web page instead of sign-in data. Refresh this page and try again.'
+      );
+    }
     throw new Error(payload?.error || fallback);
   }
   return payload;
@@ -79,7 +91,7 @@ export async function loginEmployeePassword(
   username: string,
   password: string
 ): Promise<EmployeeSessionInfo> {
-  const res = await fetch('/api/employee/auth/login', {
+  const res = await resilientFetch('/api/employee/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
@@ -93,7 +105,7 @@ export async function loginEmployeePassword(
 }
 
 export async function loginEmployeeGoogle(idToken: string): Promise<EmployeeSessionInfo> {
-  const res = await fetch('/api/employee/auth/google', {
+  const res = await resilientFetch('/api/employee/auth/google', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken }),

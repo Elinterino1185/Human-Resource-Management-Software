@@ -4,7 +4,24 @@ import App from './App.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+  const host = window.location.hostname.toLowerCase();
+  const isLoopbackIp = host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  const isDesktop = Boolean(window.desktopApp?.isDesktop);
+
+  if (isLoopbackIp || isDesktop) {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      void caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .catch(() => {});
+    }
+  } else {
+    registerSW({ immediate: true });
+  }
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

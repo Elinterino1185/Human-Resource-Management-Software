@@ -7,6 +7,7 @@ import type {
   SchoolHeadRequestKind,
   SchoolHeadSessionInfo,
 } from '../types/hr';
+import { resilientFetch } from './networkError';
 
 // Keep School Head session tokens strictly in JS memory (never in localStorage/sessionStorage).
 let schoolHeadSessionToken = '';
@@ -46,7 +47,7 @@ async function schoolHeadFetch(input: string, init: RequestInit = {}): Promise<R
   if (schoolHeadSessionToken) {
     headers.set('Authorization', `Bearer ${schoolHeadSessionToken}`);
   }
-  return fetch(input, { ...init, headers });
+  return resilientFetch(input, { ...init, headers });
 }
 
 async function readJson<T>(res: Response, fallback: string): Promise<T> {
@@ -74,7 +75,7 @@ export async function setupSchoolHeadAccount(input: {
   password: string;
   securityQuestions: { question: string; answer: string }[];
 }): Promise<SchoolHeadSessionInfo> {
-  const res = await fetch('/api/school-head/auth/setup', {
+  const res = await resilientFetch('/api/school-head/auth/setup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -91,7 +92,7 @@ export async function loginSchoolHead(
   username: string,
   password: string
 ): Promise<SchoolHeadSessionInfo> {
-  const res = await fetch('/api/school-head/auth/login', {
+  const res = await resilientFetch('/api/school-head/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
@@ -117,7 +118,7 @@ export async function logoutSchoolHead(): Promise<void> {
 export async function fetchSchoolHeadForgotQuestions(
   username: string
 ): Promise<{ username: string; questions: string[] }> {
-  const res = await fetch('/api/school-head/auth/forgot-password/questions', {
+  const res = await resilientFetch('/api/school-head/auth/forgot-password/questions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username }),
@@ -133,7 +134,7 @@ export async function resetSchoolHeadPassword(input: {
   answers: [string, string];
   newPassword: string;
 }): Promise<void> {
-  const res = await fetch('/api/school-head/auth/forgot-password/reset', {
+  const res = await resilientFetch('/api/school-head/auth/forgot-password/reset', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),

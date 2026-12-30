@@ -285,17 +285,27 @@ app.on('second-instance', () => {
   }
 });
 
-function findAvailablePort() {
+const PREFERRED_LOCAL_PORT = 47831;
+
+function listenOnLocalPort(port) {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.unref();
     srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
+    srv.listen(port, '127.0.0.1', () => {
       const addr = srv.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 3000;
-      srv.close(() => resolve(port));
+      const boundPort = typeof addr === 'object' && addr ? addr.port : port || 3000;
+      srv.close(() => resolve(boundPort));
     });
   });
+}
+
+async function findAvailablePort() {
+  try {
+    return await listenOnLocalPort(PREFERRED_LOCAL_PORT);
+  } catch {
+    return listenOnLocalPort(0);
+  }
 }
 
 function waitForServer(port, timeoutMs = 15000) {

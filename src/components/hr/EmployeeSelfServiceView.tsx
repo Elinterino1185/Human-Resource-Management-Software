@@ -20,6 +20,7 @@ import {
   LogOut,
   MapPin,
   Megaphone,
+  Menu,
   Moon,
   Plane,
   Plus,
@@ -163,6 +164,7 @@ export function EmployeeSelfServiceView({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<PortalTab>('vault');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const hasLoadedRef = useRef(false);
 
   const now = new Date();
@@ -1032,55 +1034,313 @@ export function EmployeeSelfServiceView({
   ).length;
   const balances = data?.balances;
 
+  const navGroups: Array<{
+    title: string;
+    items: Array<{
+      id: PortalTab;
+      label: string;
+      icon: typeof FolderOpen;
+      count?: number;
+    }>;
+  }> = [
+    {
+      title: 'Records & Time',
+      items: [
+        { id: 'vault', label: '201 Files', icon: FolderOpen, count: data?.documents.length || 0 },
+        { id: 'dtr', label: 'My DTR', icon: Clock },
+        { id: 'credits', label: 'Credits & Wellness', icon: Award },
+      ],
+    },
+    {
+      title: 'Filings & Requests',
+      items: [
+        {
+          id: 'leaves',
+          label: 'Leaves',
+          icon: CalendarPlus,
+          count: data?.leaveApplications.length || 0,
+        },
+        {
+          id: 'travels',
+          label: 'Travels',
+          icon: Plane,
+          count: data?.travelAuthorities.length || 0,
+        },
+        {
+          id: 'locators',
+          label: 'Locators',
+          icon: MapPin,
+          count: data?.locatorSlips?.length || 0,
+        },
+        {
+          id: 'requests',
+          label: 'HR Requests',
+          icon: FileCheck2,
+          count: data?.hrRequests?.length || 0,
+        },
+      ],
+    },
+    {
+      title: 'School & Account',
+      items: [
+        {
+          id: 'memos',
+          label: 'Memos & Calendar',
+          icon: Megaphone,
+          count: data?.schoolMemos?.length || 0,
+        },
+        { id: 'profile', label: 'My Profile', icon: User },
+      ],
+    },
+  ];
+
+  const activeNavItem =
+    navGroups.flatMap((g) => g.items).find((item) => item.id === tab) || navGroups[0].items[0];
+
   return (
-    <div className="app-canvas-bg min-h-screen text-[var(--app-ink)]">
-      <div>
-        {/* Top Bar */}
-        <header className="sticky top-0 z-20 border-b border-[var(--app-border)] bg-[var(--app-topbar)] backdrop-blur-md">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-            <div className="min-w-0">
-              <div className="truncate text-sm font-bold text-[var(--app-ink)]">
-                Employee Self-Service
+    <div className="app-canvas-bg flex h-screen overflow-hidden text-[var(--app-ink)] print:h-auto print:overflow-visible">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="no-print fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Employee Self-Service Sidebar */}
+      <aside
+        className={`no-print fixed inset-y-0 left-0 z-40 flex h-full w-72 shrink-0 flex-col border-r border-[var(--app-sidebar-border)] bg-[var(--app-sidebar)] text-[var(--app-sidebar-ink)] transition-transform duration-200 lg:static lg:w-[268px] lg:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--app-sidebar-border)] px-4">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('vault');
+              setMobileMenuOpen(false);
+            }}
+            className="flex min-w-0 items-center gap-2.5 text-left"
+          >
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2e6b59] text-[#eef7f3] shadow-xs">
+              <User className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-[13.5px] font-bold tracking-tight text-[#f2f7f4]">
+                Employee Portal
               </div>
-              <div className="truncate text-[11px] text-[var(--app-ink-muted)]">
+              <div className="truncate text-[10.5px] font-medium text-[var(--app-sidebar-muted)]">
                 {data?.schoolHeader.schoolName || 'HR Management Portal'}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {data?.session.hasPassword && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPwdError(null);
-                    setPwdOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/50 hover:text-[var(--app-ink)]"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Password</span>
-                </button>
-              )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-md p-1 text-[var(--app-sidebar-muted)] hover:bg-[var(--app-sidebar-hover)] hover:text-[#f2f7f4] lg:hidden"
+            aria-label="Close navigation"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Logged-in Employee Context Strip */}
+        <button
+          type="button"
+          onClick={() => {
+            setTab('profile');
+            setMobileMenuOpen(false);
+          }}
+          title="View My Profile"
+          className="shrink-0 border-b border-[var(--app-sidebar-border)] bg-black/15 px-4 py-2.5 text-left transition-colors hover:bg-black/25"
+        >
+          <div className="truncate text-[11.5px] font-bold leading-snug text-[#eef7f3]">
+            {loading ? 'Loading profile...' : data?.session.employeeName || 'Employee'}
+          </div>
+          <div className="mt-0.5 truncate text-[11px] text-[var(--app-sidebar-muted)]">
+            {data?.session.department || 'Personnel'}
+            {data?.session.empNo ? ` · ID ${data.session.empNo}` : ''}
+          </div>
+        </button>
+
+        {/* Grouped Navigation Items */}
+        <nav className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+          {navGroups.map((group) => (
+            <div key={group.title}>
+              <div className="mb-1 px-3 text-[10px] font-semibold tracking-wider text-[var(--app-sidebar-muted)] uppercase">
+                {group.title}
+              </div>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-[12.5px] transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--app-sidebar-active)] font-semibold text-[var(--app-sidebar-ink-active)]'
+                          : 'font-medium text-[var(--app-sidebar-ink)] hover:bg-[var(--app-sidebar-hover)] hover:text-[#f2f7f4]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 transition-colors ${
+                            active
+                              ? 'text-[#7fd4b8]'
+                              : 'text-[var(--app-sidebar-muted)] group-hover:text-[#c7ded5]'
+                          }`}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {typeof item.count === 'number' && (
+                        <span
+                          className={`shrink-0 font-mono text-[11px] tabular-nums ${
+                            active ? 'text-[#9ce0ca]' : 'text-[var(--app-sidebar-muted)]'
+                          }`}
+                        >
+                          {item.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        {/* Sidebar Footer Controls */}
+        <div className="shrink-0 space-y-2 border-t border-[var(--app-sidebar-border)] bg-black/15 px-4 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[var(--app-sidebar-muted)]">
+              Appearance
+            </span>
+            <div className="inline-flex items-center rounded-lg bg-black/25 p-0.5">
               <button
                 type="button"
-                onClick={toggleTheme}
-                aria-label="Toggle Day or Dusk theme"
-                className="inline-flex items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-1.5 text-[var(--app-ink-secondary)] hover:border-teal-600/50 hover:text-[var(--app-ink)]"
+                onClick={() => onChangeTheme(switchThemeMode(theme, 'light'))}
+                aria-pressed={!isDark}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  !isDark
+                    ? 'bg-[var(--app-sidebar-active)] text-[#f2f7f4]'
+                    : 'text-[var(--app-sidebar-muted)] hover:text-[#d7e6df]'
+                }`}
               >
-                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <Sun className="h-3 w-3" />
+                Day
               </button>
               <button
                 type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--app-ink)] hover:border-rose-400/70"
+                onClick={() => onChangeTheme(switchThemeMode(theme, 'dark'))}
+                aria-pressed={isDark}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  isDark
+                    ? 'bg-[var(--app-sidebar-active)] text-[#f2f7f4]'
+                    : 'text-[var(--app-sidebar-muted)] hover:text-[#d7e6df]'
+                }`}
               >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Sign Out</span>
+                <Moon className="h-3 w-3" />
+                Dusk
               </button>
             </div>
           </div>
+
+          <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+            {data?.session.hasPassword ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPwdError(null);
+                  setPwdOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-[#dceae3] transition-colors hover:bg-[var(--app-sidebar-hover)] hover:text-white whitespace-nowrap"
+              >
+                <KeyRound className="h-3 w-3" />
+                Password
+              </button>
+            ) : (
+              <span className="truncate text-[11px] text-[var(--app-sidebar-muted)]">
+                Self-Service
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-[#dceae3] transition-colors hover:bg-rose-900/50 hover:text-white whitespace-nowrap"
+            >
+              <LogOut className="h-3 w-3" />
+              Sign out
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Shell */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden print:overflow-visible">
+        {/* Top Bar */}
+        <header className="no-print flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--app-border)] bg-[var(--app-topbar)] px-4 backdrop-blur-md sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-md p-1.5 text-[var(--app-ink-secondary)] hover:bg-slate-200/70 dark:hover:bg-white/10 lg:hidden"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex min-w-0 items-center gap-2 text-sm whitespace-nowrap">
+              <span className="hidden text-[var(--app-ink-muted)] sm:inline">
+                Employee Self-Service
+              </span>
+              <span className="hidden text-[var(--app-ink-muted)] opacity-50 sm:inline">/</span>
+              <h2 className="truncate font-semibold text-[var(--app-ink)]">
+                {activeNavItem.label}
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {data?.session.hasPassword && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPwdError(null);
+                  setPwdOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/50 hover:text-[var(--app-ink)] whitespace-nowrap"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Password</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle Day or Dusk theme"
+              className="inline-flex items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-1.5 text-[var(--app-ink-secondary)] hover:border-teal-600/50 hover:text-[var(--app-ink)]"
+            >
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--app-ink)] hover:border-rose-400/70 whitespace-nowrap"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+          </div>
         </header>
 
-        <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        <main className="min-h-0 flex-1 overflow-y-auto print:overflow-visible">
+          <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6">
           {loadError && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
               <span className="flex items-center gap-2">
@@ -1244,40 +1504,6 @@ export function EmployeeSelfServiceView({
                 {latestCalendarMemo ? latestCalendarMemo.calendarMonth || latestCalendarMemo.title : 'Published circulars'}
               </div>
             </button>
-          </div>
-
-          {/* Navigation Tabs (scrollable cleanly on narrow screens) */}
-          <div className="flex items-center gap-1 overflow-x-auto rounded-xl bg-[var(--app-surface-muted)] p-1">
-            {(
-              [
-                { id: 'vault', label: `201 Files (${data?.documents.length || 0})`, icon: FolderOpen },
-                { id: 'dtr', label: 'My DTR', icon: Clock },
-                { id: 'credits', label: 'Credits & Wellness', icon: Award },
-                { id: 'leaves', label: `Leaves (${data?.leaveApplications.length || 0})`, icon: CalendarPlus },
-                { id: 'travels', label: `Travels (${data?.travelAuthorities.length || 0})`, icon: Plane },
-                { id: 'locators', label: `Locators (${data?.locatorSlips?.length || 0})`, icon: MapPin },
-                { id: 'requests', label: `HR Requests (${data?.hrRequests?.length || 0})`, icon: FileCheck2 },
-                { id: 'memos', label: `Memos (${data?.schoolMemos?.length || 0})`, icon: Megaphone },
-                { id: 'profile', label: 'My Profile', icon: User },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    tab === item.id
-                      ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
-                      : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {item.label}
-                </button>
-              );
-            })}
           </div>
 
           {/* TAB: 201 FILES VAULT */}
@@ -2705,6 +2931,7 @@ export function EmployeeSelfServiceView({
               </form>
             </div>
           )}
+          </div>
         </main>
       </div>
 

@@ -49,6 +49,7 @@ import {
   buildStableHrEmployeeKey,
   mergeHrPersonnelFromDataSetRow,
 } from '../../utils/datasetHrRules';
+import { DEFAULT_CLOUD_PORTAL_URL, validateSyncServerUrl } from '../../utils/hrSyncRules';
 
 interface HrPersonnel201ViewProps {
   employees: SchoolEmployee[];
@@ -311,8 +312,34 @@ export function HrPersonnel201View({
     [portalAccounts, selectedKey]
   );
 
+  const isLocalLoopback =
+    typeof window !== 'undefined' &&
+    /^(127\.0\.0\.1|localhost|::1|\[::1\])$/i.test(window.location.hostname);
+
+  const [hostedPortalOrigin, setHostedPortalOrigin] = useState<string>(() => {
+    if (typeof window === 'undefined') return DEFAULT_CLOUD_PORTAL_URL;
+    try {
+      const saved = localStorage.getItem('hr_portal_remote_sync_url_v1');
+      const check = saved ? validateSyncServerUrl(saved) : null;
+      return check?.ok ? check.origin : DEFAULT_CLOUD_PORTAL_URL;
+    } catch {
+      return DEFAULT_CLOUD_PORTAL_URL;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.desktopApp?.getPortalConfig) return;
+    void window.desktopApp.getPortalConfig().then((cfg) => {
+      if (!cfg?.cloudUrl) return;
+      const check = validateSyncServerUrl(cfg.cloudUrl);
+      if (check.ok) setHostedPortalOrigin(check.origin);
+    });
+  }, []);
+
   const portalShareUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/?portal=employee` : '/?portal=employee';
+    typeof window !== 'undefined'
+      ? `${isLocalLoopback ? hostedPortalOrigin : window.location.origin}/?portal=employee`
+      : '/?portal=employee';
 
   const handleSavePortalAccount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1234,23 +1261,35 @@ export function HrPersonnel201View({
 
               {activeTab === 'access' && (
                 <form onSubmit={handleSavePortalAccount} className="space-y-5 p-5">
-                  <div className="flex flex-col justify-between gap-3 rounded-lg bg-[var(--app-surface-muted)]/60 p-4 sm:flex-row sm:items-center">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[var(--app-ink)]">
-                        Shareable Employee Portal Link
+                  <div className="space-y-2.5">
+                    <div className="flex flex-col justify-between gap-3 rounded-lg bg-[var(--app-surface-muted)]/60 p-4 sm:flex-row sm:items-center">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--app-ink)]">
+                          {isLocalLoopback
+                            ? 'Employee Web Portal Link (Hosted HTTPS URL)'
+                            : 'Shareable Employee Portal Link'}
+                        </div>
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--app-ink-muted)]">
+                          {portalShareUrl}
+                        </div>
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--app-ink-muted)]">
-                        {portalShareUrl}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyPortalLink()}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 whitespace-nowrap"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy Link
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyPortalLink()}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 whitespace-nowrap"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy Link
-                    </button>
+                    {isLocalLoopback && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>
+                          You are currently in Local Offline mode (<span className="font-mono">127.0.0.1</span>). Staff cannot sign in to a local <span className="font-mono">127.0.0.1</span> link on external devices, and local ports stop working when the desktop app closes. Switch to <strong>Live Cloud Portal</strong> in Settings (or create accounts while signed in on the web portal) so staff logins work on the link above.
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {acctError && (

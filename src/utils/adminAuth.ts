@@ -1,3 +1,5 @@
+import { resilientFetch } from './networkError';
+
 // Administrator session token is kept strictly in JS memory (never localStorage/sessionStorage).
 let adminToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
@@ -57,7 +59,7 @@ export async function authFetch(
   if (adminToken) {
     headers.set('Authorization', `Bearer ${adminToken}`);
   }
-  const response = await fetch(input, { ...init, headers });
+  const response = await resilientFetch(input, { ...init, headers });
   if (response.status === 401 && adminToken) {
     adminToken = null;
     unauthorizedHandler?.();
@@ -78,7 +80,7 @@ export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
   if (adminToken) {
     headers.set('Authorization', `Bearer ${adminToken}`);
   }
-  const res = await fetch('/api/auth/status', { headers });
+  const res = await resilientFetch('/api/auth/status', { headers });
   const data = await readJsonSafe<Partial<AuthStatusResponse> & { error?: string }>(res);
   if (!res.ok) {
     throw new Error(data.error || 'Could not check login status.');
@@ -99,7 +101,7 @@ export async function setupAdminAccount(
   password: string,
   securityQuestions: SecurityQuestionInput[]
 ): Promise<AuthSessionResponse> {
-  const res = await fetch('/api/auth/setup', {
+  const res = await resilientFetch('/api/auth/setup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, email, password, securityQuestions }),
@@ -122,7 +124,7 @@ export async function loginAdmin(
   username: string,
   password: string
 ): Promise<AuthSessionResponse> {
-  const res = await fetch('/api/auth/login', {
+  const res = await resilientFetch('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
@@ -201,7 +203,7 @@ export async function updateAdminSecurityQuestions(
 export async function fetchForgotPasswordQuestions(
   username: string
 ): Promise<{ username: string; questions: string[] }> {
-  const res = await fetch('/api/auth/forgot/questions', {
+  const res = await resilientFetch('/api/auth/forgot/questions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username }),
@@ -225,7 +227,7 @@ export async function resetPasswordWithSecurityQuestions(
   answers: string[],
   newPassword: string
 ): Promise<AuthSessionResponse> {
-  const res = await fetch('/api/auth/forgot/reset', {
+  const res = await resilientFetch('/api/auth/forgot/reset', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, answers, newPassword }),

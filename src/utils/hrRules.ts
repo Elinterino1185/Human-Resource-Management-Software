@@ -279,12 +279,30 @@ export function daysUntilDate(targetIsoDate: string, referenceIsoDate?: string):
   return Math.round((targetMs - refMs) / (24 * 60 * 60 * 1000));
 }
 
+export function sanitizeTrackingSchoolId(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, '')
+    .replace(/[^A-Za-z0-9-]/g, '')
+    .replace(/^-+|-+$/g, '')
+    .toUpperCase();
+}
+
 export function formatControlNumber(
-  prefix: 'LA' | 'AT' | 'LS' | 'HR' | 'PU',
+  prefix: 'AL' | 'LA' | 'AT' | 'LS' | 'HR' | 'PU',
   year: number,
-  sequence: number
+  sequence: number,
+  schoolId?: string | null
 ): string {
-  return `${prefix}-${year}-${String(Math.max(1, sequence)).padStart(4, '0')}`;
+  const safeSeq = Math.max(1, Math.floor(sequence) || 1);
+  if (prefix === 'AL' || prefix === 'AT' || prefix === 'LS') {
+    const padded = String(safeSeq).padStart(3, '0');
+    const cleanSchoolId = sanitizeTrackingSchoolId(schoolId);
+    return cleanSchoolId
+      ? `${cleanSchoolId}-${prefix}-${year}-${padded}`
+      : `${prefix}-${year}-${padded}`;
+  }
+  return `${prefix}-${year}-${String(safeSeq).padStart(4, '0')}`;
 }
 
 const SHORT_MONTHS_WITH_PERIOD = [
@@ -572,7 +590,8 @@ export function findOverlappingActiveFilings(params: {
 
 export function hasOfficialTrackingNumber(controlNo: string): boolean {
   const clean = String(controlNo || '').trim();
-  return /^(LA|AT|LS|HR|PU)-\d{4}-\d{4}$/.test(clean);
+  if (!clean || /^(REQ|TMP)-/i.test(clean)) return false;
+  return /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-)?(AL|LA|AT|LS|HR|PU)-\d{4}-\d{3,}$/.test(clean);
 }
 
 export function isApprovedForOfficialForm(status: string): boolean {
@@ -586,9 +605,38 @@ export function nextTrackingSequence(controlNo: string): number {
   return Number.isSafeInteger(num) ? num + 1 : 1;
 }
 
-export function buildPendingFilingRef(prefix: 'LA' | 'AT' | 'LS', seq: number): string {
+export function computeNextYearlySequence(
+  existingControlNos: string[],
+  prefixes: string[],
+  year: number
+): number {
+  const escaped = prefixes
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const rx = new RegExp(`(?:^|-)(?:${escaped})-${year}-(\\d+)$`, 'i');
+  let maxSeq = 0;
+  for (const raw of existingControlNos) {
+    const clean = String(raw || '').trim();
+    if (/^(REQ|TMP)-/i.test(clean)) continue;
+    const match = clean.match(rx);
+    if (!match) continue;
+    const num = Number(match[1]);
+    if (Number.isSafeInteger(num) && num > maxSeq) maxSeq = num;
+  }
+  return maxSeq + 1;
+}
+
+export function buildPendingFilingRef(
+  prefix: 'AL' | 'LA' | 'AT' | 'LS',
+  seq: number,
+  schoolId?: string | null
+): string {
   const year = new Date().getFullYear();
-  return `REQ-${prefix}-${year}-${String(Math.max(1, seq)).padStart(4, '0')}`;
+  const cleanSchoolId = sanitizeTrackingSchoolId(schoolId);
+  const padded = String(Math.max(1, seq)).padStart(3, '0');
+  return cleanSchoolId
+    ? `REQ-${cleanSchoolId}-${prefix}-${year}-${padded}`
+    : `REQ-${prefix}-${year}-${padded}`;
 }
 
 export function validateDecisionPayload(

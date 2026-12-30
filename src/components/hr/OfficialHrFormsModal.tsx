@@ -1383,7 +1383,7 @@ export function OfficialHrFormsModal({
         ? 'Travel Authority for Official Travel'
         : 'Locator Slip';
     lockBannerBody =
-      'This form unlocks for official printing once the School Head approves the request and assigns an official tracking number (LA/AT/LS-YYYY-XXXX).';
+      'This form unlocks for official printing once the School Head approves the request and assigns an official tracking number (School ID-AL/AT/LS-YYYY-nnn).';
     watermarkText = record.data.status === 'Disapproved' ? 'DISAPPROVED' : 'DRAFT · PENDING';
   }
 

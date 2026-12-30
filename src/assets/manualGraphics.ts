@@ -348,11 +348,11 @@ export const manualApprovalFlowImg: string = encodeSvg(`
     <!-- Tracking Number Badges -->
     <g transform="translate(10, 165)">
       <rect width="160" height="32" rx="6" fill="#ecfdf5" stroke="#6ee7b7" />
-      <text x="80" y="20" font-family="monospace" font-size="10.5" font-weight="700" fill="#065f46" text-anchor="middle">LA-2026-0042</text>
+      <text x="80" y="20" font-family="monospace" font-size="9.5" font-weight="700" fill="#065f46" text-anchor="middle">303646-AL-2026-001</text>
       <rect y="38" width="160" height="32" rx="6" fill="#ecfdf5" stroke="#6ee7b7" />
-      <text x="80" y="58" font-family="monospace" font-size="10.5" font-weight="700" fill="#065f46" text-anchor="middle">AT-2026-0018</text>
+      <text x="80" y="58" font-family="monospace" font-size="9.5" font-weight="700" fill="#065f46" text-anchor="middle">303646-AT-2026-001</text>
       <rect y="76" width="160" height="32" rx="6" fill="#ecfdf5" stroke="#6ee7b7" />
-      <text x="80" y="96" font-family="monospace" font-size="10.5" font-weight="700" fill="#065f46" text-anchor="middle">LS-2026-0095</text>
+      <text x="80" y="96" font-family="monospace" font-size="9.5" font-weight="700" fill="#065f46" text-anchor="middle">303646-LS-2026-001</text>
     </g>
 
     <!-- Print Button -->
@@ -399,9 +399,9 @@ export const manualOfficialFormsImg: string = encodeSvg(`
 
     <!-- Tracking Badge -->
     <rect x="15" y="52" width="290" height="26" rx="6" fill="#e0f2fe" stroke="#7dd3fc" />
-    <text x="25" y="69" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#0369a1">TRACKING NO:</text>
-    <text x="110" y="69" font-family="monospace" font-size="12" font-weight="800" fill="#0284c7">LA-2026-0042</text>
-    <text x="245" y="69" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#059669">● APPROVED</text>
+    <text x="23" y="69" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#0369a1">TRACKING:</text>
+    <text x="82" y="69" font-family="monospace" font-size="10.5" font-weight="800" fill="#0284c7">303646-AL-2026-001</text>
+    <text x="230" y="69" font-family="system-ui, sans-serif" font-size="9.2" font-weight="700" fill="#059669">● APPROVED</text>
 
     <!-- Form Content Representation -->
     <g transform="translate(15, 86)">
@@ -448,9 +448,9 @@ export const manualOfficialFormsImg: string = encodeSvg(`
 
     <!-- Tracking Badge -->
     <rect x="15" y="52" width="290" height="26" rx="6" fill="#ccfbf1" stroke="#5eead4" />
-    <text x="25" y="69" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#0f766e">TRACKING NO:</text>
-    <text x="110" y="69" font-family="monospace" font-size="12" font-weight="800" fill="#0f766e">AT-2026-0018</text>
-    <text x="245" y="69" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#059669">● APPROVED</text>
+    <text x="23" y="69" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#0f766e">TRACKING:</text>
+    <text x="82" y="69" font-family="monospace" font-size="10.5" font-weight="800" fill="#0f766e">303646-AT-2026-001</text>
+    <text x="230" y="69" font-family="system-ui, sans-serif" font-size="9.2" font-weight="700" fill="#059669">● APPROVED</text>
 
     <!-- Content -->
     <g transform="translate(15, 86)">
@@ -490,9 +490,9 @@ export const manualOfficialFormsImg: string = encodeSvg(`
 
     <!-- Tracking Badge -->
     <rect x="15" y="52" width="290" height="26" rx="6" fill="#e0e7ff" stroke="#a5b4fc" />
-    <text x="25" y="69" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#3730a3">TRACKING NO:</text>
-    <text x="110" y="69" font-family="monospace" font-size="12" font-weight="800" fill="#4338ca">LS-2026-0095</text>
-    <text x="245" y="69" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#059669">● APPROVED</text>
+    <text x="23" y="69" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#3730a3">TRACKING:</text>
+    <text x="82" y="69" font-family="monospace" font-size="10.5" font-weight="800" fill="#4338ca">303646-LS-2026-001</text>
+    <text x="230" y="69" font-family="system-ui, sans-serif" font-size="9.2" font-weight="700" fill="#059669">● APPROVED</text>
 
     <!-- Content -->
     <g transform="translate(15, 86)">

@@ -1273,20 +1273,30 @@ export function HrPersonnel201View({
                           {portalShareUrl}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyPortalLink()}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 whitespace-nowrap"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy Link
-                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <a
+                          href={portalShareUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 whitespace-nowrap"
+                        >
+                          Open Link
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPortalLink()}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 whitespace-nowrap"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy Link
+                        </button>
+                      </div>
                     </div>
                     {isLocalLoopback && (
                       <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
                         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                         <span>
-                          You are currently in Local Offline mode (<span className="font-mono">127.0.0.1</span>). Staff cannot sign in to a local <span className="font-mono">127.0.0.1</span> link on external devices, and local ports stop working when the desktop app closes. Switch to <strong>Live Cloud Portal</strong> in Settings (or create accounts while signed in on the web portal) so staff logins work on the link above.
+                          You are currently in Local Offline mode (<span className="font-mono">127.0.0.1</span>). Accounts saved offline only exist on this PC. Make sure the web portal is published live first (if the link shows <strong>404</strong>, publish the app so the hosted HTTPS URL is active), then switch to <strong>Live Cloud Portal</strong> in Settings or create accounts on the live web portal.
                         </span>
                       </div>
                     )}

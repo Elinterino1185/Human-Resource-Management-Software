@@ -51,7 +51,7 @@ interface BulkQueueItem {
   issuedDate: string;
   description: string;
   extractedText: string;
-  readMethod: 'pdf-text' | 'ocr' | 'filename';
+  readMethod: 'pdf-text' | 'filename';
   pageCount: number;
   status: 'ready' | 'saving' | 'saved' | 'error';
   error?: string;
@@ -86,7 +86,6 @@ export function HrSchoolIssuancesView({
   const [publishBusy, setPublishBusy] = useState(false);
   const [readingSingle, setReadingSingle] = useState(false);
   const [singleReadStatus, setSingleReadStatus] = useState('');
-  const [enableOcrSingle, setEnableOcrSingle] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [form, setForm] = useState({
     title: '',
@@ -104,7 +103,6 @@ export function HrSchoolIssuancesView({
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkReading, setBulkReading] = useState(false);
   const [bulkReadProgress, setBulkReadProgress] = useState('');
-  const [bulkEnableOcr, setBulkEnableOcr] = useState(false);
   const [bulkUploading, setBulkUploading] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkQueue, setBulkQueue] = useState<BulkQueueItem[]>([]);
@@ -193,7 +191,6 @@ export function HrSchoolIssuancesView({
     setSingleReadStatus('Reading file...');
     try {
       const parsed = await readIssuanceFile(file, kind, {
-        enableOcr: enableOcrSingle,
         onStatus: setSingleReadStatus,
       });
       setForm((prev) => ({
@@ -213,9 +210,7 @@ export function HrSchoolIssuancesView({
       setSingleReadStatus(
         parsed.readMethod === 'pdf-text'
           ? `Read ${parsed.extractedText.length.toLocaleString()} characters from ${parsed.pageCount} page(s).`
-          : parsed.readMethod === 'ocr'
-          ? `Scanned ${parsed.extractedText.length.toLocaleString()} characters via OCR.`
-          : 'Loaded file. No embedded text detected — you can add a summary or enable OCR.'
+          : 'Loaded file. No embedded text detected — you can type or paste a summary below.'
       );
     } catch (err) {
       setPublishError(err instanceof Error ? err.message : 'Unable to read selected file.');
@@ -266,9 +261,7 @@ export function HrSchoolIssuancesView({
       const file = list[i];
       setBulkReadProgress(`Reading ${i + 1} of ${list.length}: ${file.name}`);
       try {
-        const parsed = await readIssuanceFile(file, kind, {
-          enableOcr: bulkEnableOcr,
-        });
+        const parsed = await readIssuanceFile(file, kind);
         const queueItem: BulkQueueItem = {
           localId: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
           fileName: parsed.fileName,
@@ -725,15 +718,6 @@ export function HrSchoolIssuancesView({
                   <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
                     File Attachment (PDF or Image · max 10 MB)
                   </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--app-ink-secondary)]">
-                    <input
-                      type="checkbox"
-                      checked={enableOcrSingle}
-                      onChange={(e) => setEnableOcrSingle(e.target.checked)}
-                      className="rounded border-[var(--app-border)]"
-                    />
-                    Run OCR on image scans
-                  </label>
                 </div>
                 <FileDropzone
                   accept="application/pdf,image/jpeg,image/png,image/webp"
@@ -832,7 +816,7 @@ export function HrSchoolIssuancesView({
                   value={form.extractedText}
                   onChange={(e) => setForm({ ...form, extractedText: e.target.value })}
                   className={`${inputCls} font-mono text-[11px]`}
-                  placeholder="Auto-filled from PDF or OCR scan..."
+                  placeholder="Auto-filled from digital PDF text..."
                 />
               </label>
             </div>
@@ -892,16 +876,6 @@ export function HrSchoolIssuancesView({
                   <span className="font-medium text-[var(--app-ink-secondary)]">
                     Select or drop multiple {isCalendar ? 'calendar' : 'memorandum'} files (max 10 MB each)
                   </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--app-ink-secondary)]">
-                    <input
-                      type="checkbox"
-                      checked={bulkEnableOcr}
-                      disabled={bulkReading || bulkUploading}
-                      onChange={(e) => setBulkEnableOcr(e.target.checked)}
-                      className="rounded border-[var(--app-border)]"
-                    />
-                    Also run OCR on scanned PDFs &amp; images
-                  </label>
                 </div>
 
                 <FileDropzone
@@ -955,8 +929,6 @@ export function HrSchoolIssuancesView({
                               <div className="mt-0.5 text-[10.5px] text-[var(--app-ink-muted)]">
                                 {row.readMethod === 'pdf-text'
                                   ? `PDF read · ${row.extractedText.length.toLocaleString()} chars`
-                                  : row.readMethod === 'ocr'
-                                  ? `OCR read · ${row.extractedText.length.toLocaleString()} chars`
                                   : 'From filename'}
                                 {row.fileSizeBytes > 0 ? ` · ${formatBytes(row.fileSizeBytes)}` : ''}
                               </div>
@@ -1124,7 +1096,7 @@ export function HrSchoolIssuancesView({
                 </pre>
               ) : (
                 <p className="text-xs text-[var(--app-ink-muted)]">
-                  No embedded text was found in this file. Enable OCR before selecting scanned images or PDFs to read text automatically.
+                  No embedded text was found in this file. You can type or paste a summary or readable text directly in the Edit modal.
                 </p>
               )}
             </div>

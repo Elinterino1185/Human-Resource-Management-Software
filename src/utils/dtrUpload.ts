@@ -264,37 +264,13 @@ export async function parseDtrFilesBatch(
         }
       }
 
-      // 3. Keyless built-in local OCR fallback (works offline & on every PC with no API key)
-      try {
-        const { parseDtrFileWithLocalOcr } = await import('./offlineDtrOcrParser');
-        const ocrRecords = await parseDtrFileWithLocalOcr(
-          file,
-          options.defaultMonth,
-          options.defaultYear
-        );
-        const usableOcrRecords = ocrRecords.filter(
-          (rec) => Array.isArray(rec.entries) && rec.entries.length > 0
-        );
-        if (usableOcrRecords.length > 0) {
-          result = {
-            ok: true,
-            fileName: file.name,
-            records: usableOcrRecords.map((rec) => ({ ...rec, sourceFileDataUrl })),
-          };
-          options.onItemComplete?.(result, index);
-          return result;
-        }
-      } catch (ocrErr) {
-        localParseError = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
-      }
-
       result = {
         ok: false,
         fileName: file.name,
         records: [],
         error: localParseError
-          ? `Could not read DTR rows from ${file.name} (${localParseError}).`
-          : `No readable Form 48 punch rows were detected in ${file.name}.`,
+          ? `Could not read DTR rows from ${file.name} (${localParseError}). For scanned PDFs or images, switch to Online Mode.`
+          : `No embedded Form 48 punch rows were detected in ${file.name}. For scanned PDFs or images, switch to Online Mode.`,
       };
     } catch (err) {
       result = {

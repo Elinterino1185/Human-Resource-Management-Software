@@ -1,0 +1,13 @@
+node_modules
+desktop/node_modules
+desktop/release
+dist
+dev-dist
+server.js
+.data
+.aistudio
+.git
+.env
+.env.*
+!.env.example
+*.log

@@ -26,6 +26,7 @@ export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
   schoolName: '',
   regionDivision: '',
   stationCode: '',
+  schoolId: '',
   defaultPeraAca: 2000,
   workingDaysPerMonth: 22,
   minutesPerDay: 480,

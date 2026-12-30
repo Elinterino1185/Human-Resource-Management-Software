@@ -159,6 +159,7 @@ export interface SchoolSettings {
   schoolName: string;
   regionDivision: string;
   stationCode: string;
+  schoolId?: string;
   defaultPeraAca: number;
   workingDaysPerMonth: number; // DepEd standard: 22 days/month
   minutesPerDay: number;       // DepEd standard: 480 minutes (8 hrs) = 1 day

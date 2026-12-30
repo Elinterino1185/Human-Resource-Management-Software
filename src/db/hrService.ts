@@ -10,7 +10,9 @@ import {
 } from './schema.ts';
 import {
   compute201Completeness,
+  computeNextYearlySequence,
   formatControlNumber,
+  sanitizeTrackingSchoolId,
 } from '../utils/hrRules.ts';
 import {
   bulkUpsertHrPersonnelSqlite,
@@ -604,7 +606,7 @@ export async function createHrLeaveApplication(input: {
   try {
     const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
     const updated = await db.transaction(async (tx) => {
-      const tempControl = `TMP-LA-${randomUUID()}`;
+      const tempControl = `TMP-AL-${randomUUID()}`;
       const [inserted] = await tx
         .insert(hrLeaveApplications)
         .values({
@@ -613,7 +615,17 @@ export async function createHrLeaveApplication(input: {
           status: 'Pending',
         })
         .returning();
-      const controlNo = formatControlNumber('LA', year, inserted.id);
+      const existing = await tx
+        .select({ controlNo: hrLeaveApplications.controlNo })
+        .from(hrLeaveApplications)
+        .where(sql`${hrLeaveApplications.id} != ${inserted.id}`);
+      const seq = computeNextYearlySequence(
+        existing.map((r) => r.controlNo),
+        ['AL', 'LA'],
+        year
+      );
+      const schoolId = sanitizeTrackingSchoolId(process.env.SCHOOL_ID || '');
+      const controlNo = formatControlNumber('AL', year, seq, schoolId);
       const [finalized] = await tx
         .update(hrLeaveApplications)
         .set({ controlNo })
@@ -747,7 +759,17 @@ export async function createHrTravelAuthority(input: {
           status: 'Pending',
         })
         .returning();
-      const controlNo = formatControlNumber('AT', year, inserted.id);
+      const existing = await tx
+        .select({ controlNo: hrTravelAuthorities.controlNo })
+        .from(hrTravelAuthorities)
+        .where(sql`${hrTravelAuthorities.id} != ${inserted.id}`);
+      const seq = computeNextYearlySequence(
+        existing.map((r) => r.controlNo),
+        ['AT'],
+        year
+      );
+      const schoolId = sanitizeTrackingSchoolId(process.env.SCHOOL_ID || '');
+      const controlNo = formatControlNumber('AT', year, seq, schoolId);
       const [finalized] = await tx
         .update(hrTravelAuthorities)
         .set({ controlNo })

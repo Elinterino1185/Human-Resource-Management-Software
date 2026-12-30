@@ -3,12 +3,13 @@ import type { Database } from 'sql.js';
 import { commitSqliteChanges, getSqliteDbHandle } from '../../serverSqlite.ts';
 import {
   compute201Completeness,
+  computeNextYearlySequence,
   findOverlappingActiveFilings,
   formatControlNumber,
   hasOfficialTrackingNumber,
   HR_DOC_REQUEST_TYPES,
   isValidIsoDate,
-  nextTrackingSequence,
+  sanitizeTrackingSchoolId,
   sanitizeUploadFileName,
   validate201FileDataUrl,
 } from '../utils/hrRules.ts';
@@ -69,6 +70,22 @@ function allRows(db: Database, sql: string, params: (string | number | null)[] =
   } finally {
     stmt.free();
   }
+}
+
+function getConfiguredSchoolIdSqlite(db: Database): string {
+  try {
+    const row = oneRow(db, "SELECT value_json FROM workspace_kv WHERE key = 'settings' LIMIT 1");
+    if (row && row['value_json']) {
+      const parsed = JSON.parse(String(row['value_json'])) as Record<string, unknown>;
+      const fromSchoolId = sanitizeTrackingSchoolId(String(parsed.schoolId || ''));
+      if (fromSchoolId) return fromSchoolId;
+      const fromStation = sanitizeTrackingSchoolId(String(parsed.stationCode || ''));
+      if (fromStation) return fromStation;
+    }
+  } catch {
+    // ignore malformed settings JSON
+  }
+  return sanitizeTrackingSchoolId(process.env.SCHOOL_ID || '');
 }
 
 function oneRow(db: Database, sql: string, params: (string | number | null)[] = []): SqlRow | null {
@@ -654,7 +671,7 @@ export async function createHrLeaveApplicationSqlite(input: {
          credit_balance_at_filing, status, created_at, updated_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
       [
-        `TMP-LA-${randomUUID()}`,
+        `TMP-AL-${randomUUID()}`,
         input.employeeKey,
         input.employeeName,
         input.empNo,
@@ -677,7 +694,10 @@ export async function createHrLeaveApplicationSqlite(input: {
       ]
     );
     insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
-    const controlNo = formatControlNumber('LA', year, insertedId);
+    const schoolId = getConfiguredSchoolIdSqlite(db);
+    const existingControlNos = allRows(db, 'SELECT control_no FROM hr_leave_applications WHERE id != ?', [insertedId]).map((r) => str(r['control_no']));
+    const seq = computeNextYearlySequence(existingControlNos, ['AL', 'LA'], year);
+    const controlNo = formatControlNumber('AL', year, seq, schoolId);
     runStmt(db, 'UPDATE hr_leave_applications SET control_no = ? WHERE id = ?', [
       controlNo,
       insertedId,
@@ -815,7 +835,10 @@ export async function createHrTravelAuthoritySqlite(input: {
       ]
     );
     insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
-    const controlNo = formatControlNumber('AT', year, insertedId);
+    const schoolId = getConfiguredSchoolIdSqlite(db);
+    const existingControlNos = allRows(db, 'SELECT control_no FROM hr_travel_authorities WHERE id != ?', [insertedId]).map((r) => str(r['control_no']));
+    const seq = computeNextYearlySequence(existingControlNos, ['AT'], year);
+    const controlNo = formatControlNumber('AT', year, seq, schoolId);
     runStmt(db, 'UPDATE hr_travel_authorities SET control_no = ? WHERE id = ?', [
       controlNo,
       insertedId,
@@ -1714,7 +1737,10 @@ export async function createHrLocatorSlipSqlite(input: {
       ]
     );
     insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
-    const controlNo = formatControlNumber('LS', year, insertedId);
+    const schoolId = getConfiguredSchoolIdSqlite(db);
+    const existingControlNos = allRows(db, 'SELECT control_no FROM hr_locator_slips WHERE id != ?', [insertedId]).map((r) => str(r['control_no']));
+    const seq = computeNextYearlySequence(existingControlNos, ['LS'], year);
+    const controlNo = formatControlNumber('LS', year, seq, schoolId);
     runStmt(db, 'UPDATE hr_locator_slips SET control_no = ? WHERE id = ?', [
       controlNo,
       insertedId,
@@ -1756,9 +1782,10 @@ export async function updateHrLocatorStatusSqlite(
     }
     if ((params.status === 'Approved' || params.status === 'Completed') && !hasOfficialTrackingNumber(str(existing['control_no']))) {
       const year = Number(str(existing['date_filed']).slice(0, 4)) || new Date().getFullYear();
-      const existingControlNos = allRows(db, 'SELECT control_no FROM hr_locator_slips').map((r) => str(r['control_no']));
-      const seq = nextTrackingSequence(str(existing['control_no']));
-      const controlNo = formatControlNumber('LS', year, seq);
+      const schoolId = getConfiguredSchoolIdSqlite(db);
+      const existingControlNos = allRows(db, 'SELECT control_no FROM hr_locator_slips WHERE id != ?', [id]).map((r) => str(r['control_no']));
+      const seq = computeNextYearlySequence(existingControlNos, ['LS'], year);
+      const controlNo = formatControlNumber('LS', year, seq, schoolId);
       sets.push('control_no = ?');
       vals.push(controlNo);
     }

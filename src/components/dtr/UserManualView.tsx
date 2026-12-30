@@ -3,6 +3,7 @@ import {
   BellRing,
   BookOpen,
   Calculator,
+  Calendar,
   CheckCircle2,
   Database,
   Download,
@@ -83,7 +84,7 @@ const ILLUSTRATED_GUIDES: Record<string, IllustratedGraphic> = {
       { num: 1, label: 'Submit Request', desc: 'Employee sends a Leave, Travel, or Locator Slip. It starts locked with a "REQ-" reference.' },
       { num: 2, label: 'Pop-Up Alert', desc: 'A floating box pops up on the School Head’s screen right away — no need to search.' },
       { num: 3, label: 'Approve or Disapprove', desc: 'Click Approved to pass it, or Disapproved and type a clear reason so the employee knows why.' },
-      { num: 4, label: 'Unlock & Print', desc: 'Approved requests get an official tracking number (LA/AT/LS-2026-XXXX) and unlock for printing!' },
+      { num: 4, label: 'Unlock & Print', desc: 'Approved requests get an official tracking number (School ID-AL/AT/LS-YYYY-nnn) and unlock for printing!' },
     ],
   },
   'official-forms': {
@@ -93,9 +94,9 @@ const ILLUSTRATED_GUIDES: Record<string, IllustratedGraphic> = {
     caption: 'Once approved, all three DepEd/CSC forms are filled out automatically and ready to print on clean paper.',
     src: manualOfficialFormsImg,
     callouts: [
-      { num: 1, label: 'Leave Form (CS Form No. 6)', desc: 'Auto-checks the leave type, inclusive dates, credits table, and signatories. Tracking: LA-YYYY-XXXX.' },
-      { num: 2, label: 'Authority to Travel', desc: 'Auto-fills destination, venue, purpose, fund source, and approvals. Tracking: AT-YYYY-XXXX.' },
-      { num: 3, label: 'Locator Slip', desc: 'Auto-fills date, time range, Official Business/Time/Personal, and purpose. Tracking: LS-YYYY-XXXX.' },
+      { num: 1, label: 'Leave Form (CS Form No. 6)', desc: 'Auto-checks the leave type, inclusive dates, credits table, and signatories. Tracking: School ID-AL-YYYY-nnn.' },
+      { num: 2, label: 'Authority to Travel', desc: 'Auto-fills destination, venue, purpose, fund source, and approvals. Tracking: School ID-AT-YYYY-nnn.' },
+      { num: 3, label: 'Locator Slip', desc: 'Auto-fills date, time range, Official Business/Time/Personal, and purpose. Tracking: School ID-LS-YYYY-nnn.' },
     ],
   },
   'monthly-dtr': {
@@ -124,9 +125,9 @@ const ROLE_QUICK_STARTS: Record<
     icon: UserCheck,
     intro: 'Use the Employee tab on the login screen to file requests in under 1 minute.',
     steps: [
-      { title: '1. Sign in with your account', desc: 'Use the username/employee number and password given by your Administrative Officer (or Google sign-in if linked).' },
+      { title: '1. Sign in with your account', desc: 'Use the username/employee number and password given by your Administrative Officer (or Google sign-in if linked). Use the left sidebar inside the portal to jump between Overview, Leave, Travel, Locator Slips, School Memos, School Calendars, 201 Files, and Profile.' },
       { title: '2. Click File Leave, Travel, or Locator', desc: 'Pick the dates, type your destination or reason, and click Submit. Your request goes straight to the School Head.' },
-      { title: '3. Print once Approved', desc: 'When the School Head approves it, the lock turns into a green Print button with your official tracking number.' },
+      { title: '3. Print once Approved', desc: 'When the School Head approves it, the lock turns into a green Print button with your official tracking number (School ID-AL/AT/LS-YYYY-nnn).' },
     ],
   },
   school_head: {
@@ -254,12 +255,12 @@ const MANUAL_SECTIONS: ManualSection[] = [
     shortTitle: 'Printable Forms',
     title: 'Official Printable Forms & Tracking Numbers',
     summary:
-      'Learn why forms start locked, what LA/AT/LS tracking numbers mean, and how to print crisp official DepEd forms.',
+      'Learn why forms start locked, what School ID-AL/AT/LS-YYYY-nnn tracking numbers mean, and how to print crisp official DepEd forms.',
     icon: FileCheck2,
     targetSection: 'hr-leave',
     targetLabel: 'Open Leave Applications',
     illustratedGuideId: 'official-forms',
-    keywords: ['print', 'form 6', 'cs form 6', 'authority to travel', 'locator slip', 'tracking number', 'la-', 'at-', 'ls-', 'locked', 'draft'],
+    keywords: ['print', 'form 6', 'cs form 6', 'authority to travel', 'locator slip', 'tracking number', 'school id', 'al-', 'at-', 'ls-', 'locked', 'draft'],
     blocks: [
       {
         heading: 'What the Tracking Numbers Mean',
@@ -269,21 +270,70 @@ const MANUAL_SECTIONS: ManualSection[] = [
             detail: 'Means the request is still Pending and waiting for the School Head. The official printable form shows a "Locked until Approved" badge so unsigned drafts cannot be used by mistake.',
           },
           {
-            lead: 'LA-YYYY-XXXX (Leave Application)',
-            detail: 'Issued automatically once approved. Unlocks Civil Service Form No. 6 (Revised 2020) with all checkboxes, credits, and signatory lines filled in.',
+            lead: 'School ID-AL-YYYY-nnn (Leave Application)',
+            detail: 'Issued sequentially per year (for example, 303646-AL-2026-001). Unlocks Civil Service Form No. 6 (Revised 2020) with all checkboxes, credits, and signatory lines filled in.',
           },
           {
-            lead: 'AT-YYYY-XXXX (Authority to Travel)',
-            detail: 'Issued automatically once approved. Unlocks the official DepEd Authority to Travel with your school letterhead.',
+            lead: 'School ID-AT-YYYY-nnn (Authority to Travel)',
+            detail: 'Issued sequentially per year (for example, 303646-AT-2026-001). Unlocks the official DepEd Authority to Travel with your school letterhead.',
           },
           {
-            lead: 'LS-YYYY-XXXX (Locator Slip)',
-            detail: 'Issued automatically once approved. Unlocks the official DepEd Locator Slip ready for signature and printing.',
+            lead: 'School ID-LS-YYYY-nnn (Locator Slip)',
+            detail: 'Issued sequentially per year (for example, 303646-LS-2026-001). Unlocks the official DepEd Locator Slip ready for signature and printing.',
+          },
+          {
+            lead: 'Where the School ID comes from',
+            detail: 'Set your School ID in School Settings → School ID (Tracking Prefix). If left blank, the app falls back to your Station Code automatically. Older previously approved LA/AT/LS numbers remain valid and printable.',
           },
         ],
       },
     ],
-    tip: 'Fill out your School Address, Email, Phone, and Facebook Page in School Settings → School Profile so they appear neatly on your official printed forms!',
+    tip: 'Fill out your School ID, School Address, Email, Phone, and Facebook Page in School Settings → School Profile so they appear neatly on your official tracking numbers and printed forms!',
+  },
+  {
+    id: 'memos-and-calendars',
+    number: '00D',
+    shortTitle: 'Memos & Calendars',
+    title: 'School Memos & School Calendars (Bulk Import & Reader)',
+    summary:
+      'Keep School Memos and School Calendars in separate sidebar sections, bulk import PDFs or images with automatic text reading, and share them in the Employee Portal.',
+    icon: Calendar,
+    targetSection: 'hr-memos',
+    targetLabel: 'Open School Memos',
+    keywords: ['memo', 'memos', 'calendar', 'calendars', 'bulk import', 'ocr', 'pdf', 'read', 'reader', 'employee portal', 'guidance', 'sidebar'],
+    blocks: [
+      {
+        heading: 'Separate Admin & Employee Sections',
+        points: [
+          {
+            lead: 'School Memos',
+            detail: 'Dedicated sidebar tab in both the Admin Portal and the Employee Portal for DepEd memoranda, advisories, and directives. Filter by series/year and search titles, numbers, or extracted text.',
+          },
+          {
+            lead: 'School Calendars',
+            detail: 'Dedicated sidebar tab for monthly or school-year calendars and schedules of activities. The latest active calendar is highlighted at the top for quick staff guidance.',
+          },
+          {
+            lead: 'Left Sidebar Navigation in Employee Portal',
+            detail: 'Teachers and staff now navigate between Overview, Leave, Travel, Locator Slips, School Memos, School Calendars, 201 Files, and Profile using a clean left sidebar (or slide-out menu on smaller screens).',
+          },
+        ],
+      },
+      {
+        heading: 'Bulk Import, Auto-Reading & Built-In Reader',
+        points: [
+          {
+            lead: 'Bulk Import multiple files at once',
+            detail: 'In School Memos or School Calendars, click Bulk Import to drag and drop multiple PDFs or images. The app reads text directly from digital PDFs, pre-fills the memo number, title, series, and date, and lets you edit every row (including adding a summary or text for scanned images) before publishing.',
+          },
+          {
+            lead: 'Built-in Reader (Original File & Readable Text)',
+            detail: 'Click Read on any memo or calendar in either the Admin Portal or Employee Portal to inspect the original PDF/image or switch to Readable Text mode, copy text, or download the file.',
+          },
+        ],
+      },
+    ],
+    tip: 'Use the searchable Readable Text feature when importing scanned memoranda so employees can quickly find keywords inside long memos and calendars.',
   },
   {
     id: 'getting-started',
@@ -330,7 +380,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           {
             lead: 'Step 2 — Add your school details',
             detail:
-              'All text fields in School Settings start completely blank after installation (only standard DepEd rules like ₱2,000 PERA/ACA and 22 working days/month are pre-set). Open School Settings in the left menu to enter your School Name, Station Code, Region & Division, signatories, and school logo.',
+              'All text fields in School Settings start completely blank after installation (only standard DepEd rules like ₱2,000 PERA/ACA and 22 working days/month are pre-set). Open School Settings in the left menu to enter your School Name, Station Code, School ID (for AL/AT/LS tracking numbers), Region & Division, signatories, and school logo.',
           },
           {
             lead: 'Step 3 — If you ever forget your password',
@@ -510,9 +560,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
         heading: 'What If Your DTR Is a Scanned PDF or Camera Photo?',
         points: [
           {
-            lead: 'Built-in Offline OCR works automatically on any PC',
+            lead: 'Use Online Mode for scanned PDFs or camera photos',
             detail:
-              'If a DTR file is a scanned/image PDF or picture (PNG/JPG) where text cannot be highlighted, the app automatically uses its built-in offline OCR reader—no internet connection or extra API setup required on any PC. Switching to Online Mode is optional for blurry camera photos.',
+              'Digital PDFs are read directly on your computer even in Offline Mode. If a DTR file is a scanned/image PDF or picture (PNG/JPG) with no selectable text, switch to Online Mode to extract the attendance rows automatically.',
           },
           {
             lead: 'Double-check before saving',
@@ -988,11 +1038,20 @@ const MANUAL_SECTIONS: ManualSection[] = [
       'unmatched',
       'reset',
       'blank',
+      '404',
+      'employee portal',
+      'live cloud portal',
+      'publish',
     ],
     blocks: [
       {
         heading: 'Everyday Fixes',
         points: [
+          {
+            lead: 'Employee Web Portal link shows "HTTP ERROR 404"',
+            detail:
+              'Make sure the web app is published live so its hosted HTTPS address is active. After publishing, confirm the Hosted Web Portal URL in School Settings → Desktop Window Portal Mode matches your published link, then switch to Live Cloud Portal (or manage employee logins directly on the live web portal) so staff accounts work on phones and other computers.',
+          },
           {
             lead: 'A scanned PDF or blurry camera photo was skipped',
             detail:

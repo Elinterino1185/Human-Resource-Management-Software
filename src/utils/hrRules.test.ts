@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPendingFilingRef,
   calculateCalendarDaysInclusive,
   calculateTimeDurationLabel,
   calculateWorkingDaysInclusive,
   compute201Completeness,
+  computeNextYearlySequence,
   computeProfileCompleteness,
   daysUntilDate,
   findOverlappingActiveFilings,
@@ -12,6 +14,7 @@ import {
   formatShortDateRange,
   formatShortMonthDate,
   formatTimeRange12h,
+  hasOfficialTrackingNumber,
   listWeekdaysInRange,
   sanitizeUploadFileName,
   validate201FileDataUrl,
@@ -74,11 +77,28 @@ test('daysUntilDate calculates day delta reliably', () => {
   assert.equal(daysUntilDate('invalid', '2026-12-01'), null);
 });
 
-test('formatControlNumber pads sequences cleanly', () => {
-  assert.equal(formatControlNumber('LA', 2026, 7), 'LA-2026-0007');
-  assert.equal(formatControlNumber('AT', 2026, 123), 'AT-2026-0123');
+test('formatControlNumber pads sequences cleanly with School ID convention', () => {
+  assert.equal(formatControlNumber('AL', 2026, 1, '303646'), '303646-AL-2026-001');
+  assert.equal(formatControlNumber('AT', 2026, 12, '303646'), '303646-AT-2026-012');
+  assert.equal(formatControlNumber('LS', 2026, 123, ' 303646 '), '303646-LS-2026-123');
+  assert.equal(formatControlNumber('AL', 2026, 7), 'AL-2026-007');
   assert.equal(formatControlNumber('HR', 2026, 12), 'HR-2026-0012');
   assert.equal(formatControlNumber('PU', 2026, 3), 'PU-2026-0003');
+  assert.equal(buildPendingFilingRef('AL', 5, '303646'), `REQ-303646-AL-${new Date().getFullYear()}-005`);
+  assert.equal(hasOfficialTrackingNumber('303646-AL-2026-001'), true);
+  assert.equal(hasOfficialTrackingNumber('303646-AT-2026-012'), true);
+  assert.equal(hasOfficialTrackingNumber('303646-LS-2026-123'), true);
+  assert.equal(hasOfficialTrackingNumber('LA-2026-0007'), true);
+  assert.equal(hasOfficialTrackingNumber('REQ-303646-AL-2026-001'), false);
+  assert.equal(hasOfficialTrackingNumber('TMP-AL-abc-123'), false);
+  assert.equal(
+    computeNextYearlySequence(
+      ['303646-AL-2026-001', 'LA-2026-0004', '303646-AL-2025-099', 'REQ-303646-AL-2026-050'],
+      ['AL', 'LA'],
+      2026
+    ),
+    5
+  );
 });
 
 test('formatShortMonthDate and formatTimeRange12h match DepEd form date style', () => {

@@ -152,7 +152,7 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
       reason: 'Personal trip',
       creditBalanceAtFiling: 12.5,
     });
-    assert.match(leave.controlNo, /^LA-2026-\d{4}$/);
+    assert.match(leave.controlNo, /^AL-2026-\d{3}$/);
     const approvedLeave = await updateHrLeaveStatusSqlite(leave.id, {
       status: 'Approved',
       approverName: 'Principal Reyes',
@@ -184,7 +184,7 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
       estimatedExpense: 3500,
       itineraryNotes: 'Flight',
     });
-    assert.match(travel.controlNo, /^AT-2026-\d{4}$/);
+    assert.match(travel.controlNo, /^AT-2026-\d{3}$/);
     assert.equal(travel.accompanyingPersonnel.length, 1);
 
     await upsertHrEmployeeAccountSqlite({
@@ -350,6 +350,7 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
     assert.equal(superseded.length, 1);
     const updatedLeaveAfterSupersede = await getHrLeaveByIdSqlite(leave.id);
     assert.equal(updatedLeaveAfterSupersede?.status, 'Disapproved');
+    assert.match(locator.controlNo, /^LS-2026-\d{3}$/);
     assert.match(updatedLeaveAfterSupersede?.approverRemarks || '', /Superseded by LS-/);
 
     assert.equal(fs.existsSync(path.join(tempDir, 'payroll-reports.db')), true);

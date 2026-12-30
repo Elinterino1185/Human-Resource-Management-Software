@@ -1597,6 +1597,23 @@ export function SettingsView({
               className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 font-mono text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
             />
           </div>
+          <div>
+            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">
+              School ID (Tracking Prefix)
+            </label>
+            <input
+              type="text"
+              value={settings.schoolId || ''}
+              placeholder="e.g., 303646"
+              onChange={(e) =>
+                onUpdateSettings((p) => ({ ...p, schoolId: e.target.value }))
+              }
+              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 font-mono text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+            />
+            <p className="mt-1 text-[11px] text-[var(--app-ink-muted)]">
+              Used for AL, AT, and LS tracking numbers (e.g., 303646-AL-2026-001). Falls back to Station Code if left blank.
+            </p>
+          </div>
           <div className="sm:col-span-2">
             <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">Region &amp; Division</label>
             <input

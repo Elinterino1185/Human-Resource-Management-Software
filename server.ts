@@ -2173,6 +2173,7 @@ async function startServer() {
   } else {
     app.use(
       express.static(distDir, {
+        index: false,
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('.mjs')) {
             res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
@@ -2182,11 +2183,19 @@ async function startServer() {
     );
     app.get('*', (_req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
-      } else {
-        res.status(404).send('Build output not found. Run npm run build first.');
-      }
+      fs.readFile(indexHtml, 'utf8', (err, html) => {
+        if (err) {
+          if (err.code === 'ENOENT') {
+            res.status(404).send('Build output not found. Run npm run build first.');
+            return;
+          }
+          console.error('Failed to read index.html:', err);
+          res.status(500).send('Unable to read application entry page.');
+          return;
+        }
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(html);
+      });
     });
   }
 

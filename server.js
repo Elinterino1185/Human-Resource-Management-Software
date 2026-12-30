@@ -13,11 +13,11 @@ var __export = (target, all) => {
 // server.ts
 import dotenv from "dotenv";
 import "dotenv/config";
-import crypto2 from "crypto";
-import express4 from "express";
-import fs3 from "fs";
+import crypto3 from "crypto";
+import express5 from "express";
+import fs4 from "fs";
 import http from "http";
-import path3 from "path";
+import path4 from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
 import { GoogleGenAI } from "@google/genai";
 
@@ -67,7 +67,202 @@ function ensureSchema(db2) {
     );
     CREATE INDEX IF NOT EXISTS idx_report_history_period
       ON report_history(year DESC, month DESC, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_personnel_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_key TEXT NOT NULL UNIQUE,
+      emp_no TEXT NOT NULL DEFAULT '',
+      full_name TEXT NOT NULL,
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      plantilla_item_no TEXT NOT NULL DEFAULT '',
+      employment_status TEXT NOT NULL DEFAULT 'Permanent',
+      salary_grade TEXT NOT NULL DEFAULT '',
+      step_increment TEXT NOT NULL DEFAULT 'Step 1',
+      date_of_original_appointment TEXT NOT NULL DEFAULT '',
+      date_of_last_promotion TEXT NOT NULL DEFAULT '',
+      tin TEXT NOT NULL DEFAULT '',
+      gsis_no TEXT NOT NULL DEFAULT '',
+      philhealth_no TEXT NOT NULL DEFAULT '',
+      pagibig_no TEXT NOT NULL DEFAULT '',
+      prc_license_no TEXT NOT NULL DEFAULT '',
+      prc_expiry_date TEXT NOT NULL DEFAULT '',
+      highest_education TEXT NOT NULL DEFAULT '',
+      eligibility TEXT NOT NULL DEFAULT '',
+      blood_type TEXT NOT NULL DEFAULT '',
+      mobile_number TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      residential_address TEXT NOT NULL DEFAULT '',
+      emergency_contact_name TEXT NOT NULL DEFAULT '',
+      emergency_contact_relation TEXT NOT NULL DEFAULT '',
+      emergency_contact_phone TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_201_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      document_title TEXT NOT NULL,
+      document_number TEXT NOT NULL DEFAULT '',
+      date_issued TEXT NOT NULL DEFAULT '',
+      expiry_date TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT '',
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      file_data_url TEXT NOT NULL DEFAULT '',
+      verification_status TEXT NOT NULL DEFAULT 'Pending',
+      remarks TEXT NOT NULL DEFAULT '',
+      uploaded_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_201_docs_emp
+      ON hr_201_documents(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_leave_applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      monthly_salary REAL NOT NULL DEFAULT 0,
+      leave_type_id TEXT NOT NULL,
+      leave_type_label TEXT NOT NULL,
+      with_pay INTEGER NOT NULL DEFAULT 1,
+      date_filed TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      working_days REAL NOT NULL DEFAULT 1,
+      commutation TEXT NOT NULL DEFAULT 'Not Requested',
+      location_detail TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      credit_balance_at_filing REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Pending',
+      approver_name TEXT NOT NULL DEFAULT '',
+      approver_remarks TEXT NOT NULL DEFAULT '',
+      decided_at TEXT NOT NULL DEFAULT '',
+      posted_to_dtr INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_leaves_emp
+      ON hr_leave_applications(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_travel_authorities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      accompanying_personnel_json TEXT NOT NULL DEFAULT '[]',
+      date_filed TEXT NOT NULL,
+      travel_scope TEXT NOT NULL DEFAULT 'Within Division',
+      travel_type TEXT NOT NULL DEFAULT 'Official Business',
+      destination TEXT NOT NULL,
+      venue TEXT NOT NULL DEFAULT '',
+      purpose TEXT NOT NULL,
+      memo_reference TEXT NOT NULL DEFAULT '',
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      estimated_days REAL NOT NULL DEFAULT 1,
+      fund_source TEXT NOT NULL DEFAULT 'School MOOE',
+      estimated_expense REAL NOT NULL DEFAULT 0,
+      itinerary_notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending',
+      approver_name TEXT NOT NULL DEFAULT '',
+      approver_remarks TEXT NOT NULL DEFAULT '',
+      decided_at TEXT NOT NULL DEFAULT '',
+      posted_to_dtr INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_travels_emp
+      ON hr_travel_authorities(employee_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_employee_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_key TEXT NOT NULL UNIQUE,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL DEFAULT '',
+      google_email TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
+      last_login_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_locator_slips (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      control_no TEXT NOT NULL UNIQUE,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL,
+      emp_no TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT 'JHS',
+      position_title TEXT NOT NULL DEFAULT '',
+      permanent_station TEXT NOT NULL DEFAULT '',
+      date_filed TEXT NOT NULL,
+      locator_date TEXT NOT NULL,
+      time_range TEXT NOT NULL DEFAULT '',
+      locator_type TEXT NOT NULL DEFAULT 'On Official Business',
+      destination TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending',
+      approver_name TEXT NOT NULL DEFAULT '',
+      approver_remarks TEXT NOT NULL DEFAULT '',
+      decided_at TEXT NOT NULL DEFAULT '',
+      posted_to_dtr INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_locators_emp
+      ON hr_locator_slips(employee_key, created_at DESC);
   `);
+  const ensureColumns = (table, columns) => {
+    const stmt = db2.prepare(`PRAGMA table_info(${table})`);
+    const existing = /* @__PURE__ */ new Set();
+    try {
+      while (stmt.step()) {
+        const row = stmt.getAsObject();
+        if (typeof row.name === "string") existing.add(row.name);
+      }
+    } finally {
+      stmt.free();
+    }
+    for (const [col, colDef] of columns) {
+      if (!existing.has(col)) {
+        db2.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${colDef}`);
+      }
+    }
+  };
+  ensureColumns("hr_leave_applications", [
+    ["leave_detail_option", "TEXT NOT NULL DEFAULT ''"],
+    ["sick_illness", "TEXT NOT NULL DEFAULT ''"],
+    ["vl_earned", "REAL NOT NULL DEFAULT 0"],
+    ["vl_less", "REAL NOT NULL DEFAULT 0"],
+    ["sl_earned", "REAL NOT NULL DEFAULT 0"],
+    ["sl_less", "REAL NOT NULL DEFAULT 0"],
+    ["credits_as_of", "TEXT NOT NULL DEFAULT ''"],
+    ["recommended_action", "TEXT NOT NULL DEFAULT 'For approval'"],
+    ["endorsed_by", "TEXT NOT NULL DEFAULT ''"],
+    ["endorsed_at", "TEXT NOT NULL DEFAULT ''"]
+  ]);
+  ensureColumns("hr_travel_authorities", [
+    ["permanent_station", "TEXT NOT NULL DEFAULT ''"],
+    ["host_of_activity", "TEXT NOT NULL DEFAULT ''"],
+    ["recommending_authority", "TEXT NOT NULL DEFAULT ''"],
+    ["recommended_at", "TEXT NOT NULL DEFAULT ''"]
+  ]);
 }
 function persistDbAtomic() {
   if (!dbInstance || !dbFilePath || !dbDataDir) return;
@@ -123,6 +318,14 @@ async function getDb() {
     throw new Error("Failed to open SQLite database.");
   }
   return dbInstance;
+}
+async function getSqliteDbHandle() {
+  const db2 = await getDb();
+  ensureSchema(db2);
+  return db2;
+}
+function commitSqliteChanges() {
+  persistDbAtomic();
 }
 function queryScalarInt(db2, sql2) {
   const stmt = db2.prepare(sql2);
@@ -425,10 +628,10 @@ async function importSqliteDatabaseBuffer(rawBuffer) {
 }
 
 // src/routes/hrRoutes.ts
-import express from "express";
+import express2 from "express";
 
 // src/db/hrService.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 
 // src/db/index.ts
@@ -609,6 +812,9 @@ var createPool = () => {
   }
   return global._postgresPool;
 };
+function isCloudSqlConfigured() {
+  return Boolean(process.env["SQL_HOST"]?.trim() && process.env["SQL_DB_NAME"]?.trim());
+}
 var pool = createPool();
 var db = drizzle(pool, { schema: schema_exports });
 
@@ -764,6 +970,20 @@ function compute201Completeness(docs) {
 function formatControlNumber(prefix, year, sequence) {
   return `${prefix}-${year}-${String(Math.max(1, sequence)).padStart(4, "0")}`;
 }
+function formatShortDateRange(startDate, endDate) {
+  if (!isValidIsoDate(startDate)) return startDate || "\u2014";
+  const fmt = (iso) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC"
+    });
+  };
+  if (!isValidIsoDate(endDate) || startDate === endDate) return fmt(startDate);
+  return `${fmt(startDate)} \u2013 ${fmt(endDate)}`;
+}
 function sanitizeUploadFileName(raw) {
   const base = String(raw || "document").replace(/\\/g, "/").split("/").pop() || "document";
   const cleaned = base.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, "_").trim().slice(0, 140);
@@ -808,6 +1028,1589 @@ function validate201FileDataUrl(dataUrl) {
     };
   }
   return { ok: true, mimeType, approxBytes };
+}
+var HR_LOCATOR_TYPES = [
+  "On Official Business",
+  "On Official Time",
+  "Personal"
+];
+function hasOfficialTrackingNumber(controlNo) {
+  const clean = String(controlNo || "").trim();
+  return /^(LA|AT|LS)-\d{4}-\d{4}$/.test(clean);
+}
+function nextTrackingSequence(controlNo) {
+  const match = String(controlNo || "").match(/-(\d+)$/);
+  if (!match) return 1;
+  const num = Number(match[1]);
+  return Number.isSafeInteger(num) ? num + 1 : 1;
+}
+function validateDecisionPayload(inputOrAction, remarksParam) {
+  let action = "";
+  let remarks = "";
+  if (typeof inputOrAction === "string") {
+    action = inputOrAction.trim();
+    remarks = String(remarksParam || "").trim();
+  } else if (inputOrAction && typeof inputOrAction === "object") {
+    const obj = inputOrAction;
+    action = String(obj.action || obj.decision || "").trim();
+    remarks = String(obj.remarks !== void 0 ? obj.remarks : remarksParam || "").trim();
+  }
+  if (action !== "Approved" && action !== "Disapproved") {
+    return { ok: false, error: "Action must be Approved or Disapproved." };
+  }
+  if (action === "Disapproved" && !remarks) {
+    return { ok: false, error: "Please provide a reason or remarks when disapproving a request." };
+  }
+  return { ok: true, action, remarks };
+}
+
+// src/db/hrSqliteStore.ts
+import { randomUUID } from "node:crypto";
+
+// src/utils/hrSyncRules.ts
+var PRIVATE_HOSTNAME_RE = /^(localhost|.*\.localhost|.*\.local|metadata\.google\.internal|metadata\.internal|0\.0\.0\.0|\[?::1\]?|\[?::\]?)$/i;
+function isPrivateOrLoopbackIpv4(ip) {
+  const parts = ip.split(".").map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+function isPrivateOrLoopbackIpv6(ip) {
+  const lower = ip.toLowerCase().replace(/^\[|\]$/g, "");
+  if (lower === "::1" || lower === "::" || lower === "0:0:0:0:0:0:0:1") return true;
+  if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
+  if (lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) {
+    return true;
+  }
+  if (lower.startsWith("::ffff:")) {
+    const mappedV4 = lower.slice(7);
+    if (isPrivateOrLoopbackIpv4(mappedV4)) return true;
+  }
+  return false;
+}
+function isPrivateOrLoopbackIp(ip) {
+  if (!ip) return true;
+  return ip.includes(":") ? isPrivateOrLoopbackIpv6(ip) : isPrivateOrLoopbackIpv4(ip);
+}
+function validateSyncServerUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) {
+    return { ok: false, origin: "", error: "Enter the hosted web portal URL (starting with https://)." };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, origin: "", error: "Enter a valid web portal URL (for example, https://your-portal.run.app)." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, origin: "", error: "Portal URL must use HTTPS (https://) to protect credentials and employee records." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, origin: "", error: "Remove any embedded username or password from the URL." };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || PRIVATE_HOSTNAME_RE.test(host)) {
+    return { ok: false, origin: "", error: "Localhost or internal network URLs are not allowed for remote portal sync." };
+  }
+  if (isPrivateOrLoopbackIp(host)) {
+    return { ok: false, origin: "", error: "Private or loopback IP addresses are not allowed for remote portal sync." };
+  }
+  return { ok: true, origin: parsed.origin };
+}
+function buildDocumentSyncKey(doc) {
+  return [
+    doc.employeeKey.trim().toLowerCase(),
+    doc.category.trim().toLowerCase(),
+    doc.documentTitle.trim().toLowerCase(),
+    String(doc.documentNumber || "").trim().toLowerCase(),
+    String(doc.createdAt || "").slice(0, 19)
+  ].join("|");
+}
+function validateSyncSnapshotPayload(input) {
+  if (!input || typeof input !== "object") {
+    return { ok: false, error: "Snapshot file must be a JSON object." };
+  }
+  const obj = input;
+  if (obj.schemaVersion !== 1) {
+    return { ok: false, error: "Unsupported HR sync snapshot version." };
+  }
+  const personnel = Array.isArray(obj.personnel) ? obj.personnel : null;
+  const documents = Array.isArray(obj.documents) ? obj.documents : null;
+  const leaves = Array.isArray(obj.leaves) ? obj.leaves : null;
+  const travels = Array.isArray(obj.travels) ? obj.travels : null;
+  const locators = Array.isArray(obj.locators) ? obj.locators : [];
+  const accounts = Array.isArray(obj.accounts) ? obj.accounts : null;
+  if (!personnel || !documents || !leaves || !travels || !accounts) {
+    return { ok: false, error: "Snapshot file is missing required HR record collections." };
+  }
+  return {
+    ok: true,
+    snapshot: {
+      schemaVersion: 1,
+      exportedAt: typeof obj.exportedAt === "string" ? obj.exportedAt : (/* @__PURE__ */ new Date()).toISOString(),
+      sourceUrl: typeof obj.sourceUrl === "string" ? obj.sourceUrl.slice(0, 300) : void 0,
+      personnel,
+      documents,
+      leaves,
+      travels,
+      locators,
+      accounts
+    }
+  };
+}
+
+// src/db/hrSqliteStore.ts
+function allRows(db2, sql2, params = []) {
+  const stmt = db2.prepare(sql2);
+  const rows = [];
+  try {
+    if (params.length > 0) stmt.bind(params);
+    while (stmt.step()) {
+      rows.push(stmt.getAsObject());
+    }
+    return rows;
+  } finally {
+    stmt.free();
+  }
+}
+function oneRow(db2, sql2, params = []) {
+  const stmt = db2.prepare(sql2);
+  try {
+    if (params.length > 0) stmt.bind(params);
+    if (!stmt.step()) return null;
+    return stmt.getAsObject();
+  } finally {
+    stmt.free();
+  }
+}
+function runStmt(db2, sql2, params = []) {
+  const stmt = db2.prepare(sql2);
+  try {
+    stmt.run(params);
+  } finally {
+    stmt.free();
+  }
+}
+function s(v, max = 400) {
+  return String(v ?? "").trim().slice(0, max);
+}
+function str(v) {
+  return typeof v === "string" ? v : v == null ? "" : String(v);
+}
+function mapPersonnel(row) {
+  return {
+    id: Number(row["id"]),
+    employeeKey: str(row["employee_key"]),
+    empNo: str(row["emp_no"]),
+    fullName: str(row["full_name"]),
+    department: str(row["department"]) || "JHS",
+    positionTitle: str(row["position_title"]),
+    plantillaItemNo: str(row["plantilla_item_no"]),
+    employmentStatus: str(row["employment_status"]) || "Permanent",
+    salaryGrade: str(row["salary_grade"]),
+    stepIncrement: str(row["step_increment"]) || "Step 1",
+    dateOfOriginalAppointment: str(row["date_of_original_appointment"]),
+    dateOfLastPromotion: str(row["date_of_last_promotion"]),
+    tin: str(row["tin"]),
+    gsisNo: str(row["gsis_no"]),
+    philhealthNo: str(row["philhealth_no"]),
+    pagibigNo: str(row["pagibig_no"]),
+    prcLicenseNo: str(row["prc_license_no"]),
+    prcExpiryDate: str(row["prc_expiry_date"]),
+    highestEducation: str(row["highest_education"]),
+    eligibility: str(row["eligibility"]),
+    bloodType: str(row["blood_type"]),
+    mobileNumber: str(row["mobile_number"]),
+    email: str(row["email"]),
+    residentialAddress: str(row["residential_address"]),
+    emergencyContactName: str(row["emergency_contact_name"]),
+    emergencyContactRelation: str(row["emergency_contact_relation"]),
+    emergencyContactPhone: str(row["emergency_contact_phone"]),
+    notes: str(row["notes"]),
+    updatedAt: str(row["updated_at"]) || void 0
+  };
+}
+function mapDoc(row) {
+  const status = str(row["verification_status"]);
+  const fileUrl = str(row["file_data_url"]);
+  const hasFileCol = row["has_file"];
+  return {
+    id: Number(row["id"]),
+    employeeKey: str(row["employee_key"]),
+    employeeName: str(row["employee_name"]),
+    category: str(row["category"]),
+    documentTitle: str(row["document_title"]),
+    documentNumber: str(row["document_number"]),
+    dateIssued: str(row["date_issued"]),
+    expiryDate: str(row["expiry_date"]),
+    fileName: str(row["file_name"]),
+    mimeType: str(row["mime_type"]),
+    fileSizeBytes: Number(row["file_size_bytes"] || 0),
+    hasFile: hasFileCol !== void 0 ? Boolean(Number(hasFileCol)) : fileUrl.length > 0,
+    verificationStatus: ["Pending", "Verified", "Needs Renewal"].includes(status) ? status : "Pending",
+    remarks: str(row["remarks"]),
+    uploadedBy: str(row["uploaded_by"]),
+    createdAt: str(row["created_at"]) || (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function mapLeave(row) {
+  return {
+    id: Number(row["id"]),
+    controlNo: str(row["control_no"]),
+    employeeKey: str(row["employee_key"]),
+    employeeName: str(row["employee_name"]),
+    empNo: str(row["emp_no"]),
+    department: str(row["department"]) || "JHS",
+    positionTitle: str(row["position_title"]),
+    monthlySalary: Number(row["monthly_salary"] || 0),
+    leaveTypeId: str(row["leave_type_id"]),
+    leaveTypeLabel: str(row["leave_type_label"]),
+    withPay: Boolean(Number(row["with_pay"])),
+    dateFiled: str(row["date_filed"]),
+    startDate: str(row["start_date"]),
+    endDate: str(row["end_date"]),
+    workingDays: Number(row["working_days"] || 1),
+    commutation: str(row["commutation"]) === "Requested" ? "Requested" : "Not Requested",
+    locationDetail: str(row["location_detail"]),
+    leaveDetailOption: str(row["leave_detail_option"]),
+    sickIllness: str(row["sick_illness"]),
+    reason: str(row["reason"]),
+    creditBalanceAtFiling: Number(row["credit_balance_at_filing"] || 0),
+    creditsAsOf: str(row["credits_as_of"]),
+    endorsedBy: str(row["endorsed_by"]),
+    endorsedAt: str(row["endorsed_at"]),
+    status: str(row["status"]),
+    approverName: str(row["approver_name"]),
+    approverRemarks: str(row["approver_remarks"]),
+    decidedAt: str(row["decided_at"]),
+    postedToDtr: Boolean(Number(row["posted_to_dtr"])),
+    createdAt: str(row["created_at"]) || (/* @__PURE__ */ new Date()).toISOString(),
+    updatedAt: str(row["updated_at"]) || (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function mapTravel(row) {
+  let accompanying = [];
+  try {
+    const parsed = JSON.parse(str(row["accompanying_personnel_json"]) || "[]");
+    if (Array.isArray(parsed)) accompanying = parsed;
+  } catch {
+    accompanying = [];
+  }
+  return {
+    id: Number(row["id"]),
+    controlNo: str(row["control_no"]),
+    employeeKey: str(row["employee_key"]),
+    employeeName: str(row["employee_name"]),
+    empNo: str(row["emp_no"]),
+    department: str(row["department"]) || "JHS",
+    positionTitle: str(row["position_title"]),
+    permanentStation: str(row["permanent_station"]),
+    accompanyingPersonnel: accompanying,
+    dateFiled: str(row["date_filed"]),
+    travelScope: str(row["travel_scope"]),
+    travelType: str(row["travel_type"]),
+    destination: str(row["destination"]),
+    venue: str(row["venue"]),
+    hostOfActivity: str(row["host_of_activity"]),
+    purpose: str(row["purpose"]),
+    memoReference: str(row["memo_reference"]),
+    startDate: str(row["start_date"]),
+    endDate: str(row["end_date"]),
+    estimatedDays: Number(row["estimated_days"] || 1),
+    fundSource: str(row["fund_source"]),
+    estimatedExpense: Number(row["estimated_expense"] || 0),
+    itineraryNotes: str(row["itinerary_notes"]),
+    recommendingAuthority: str(row["recommending_authority"]),
+    recommendedAt: str(row["recommended_at"]),
+    status: str(row["status"]),
+    approverName: str(row["approver_name"]),
+    approverRemarks: str(row["approver_remarks"]),
+    decidedAt: str(row["decided_at"]),
+    postedToDtr: Boolean(Number(row["posted_to_dtr"])),
+    createdAt: str(row["created_at"]) || (/* @__PURE__ */ new Date()).toISOString(),
+    updatedAt: str(row["updated_at"]) || (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function mapLocator(row) {
+  const rawType = str(row["locator_type"]);
+  const locatorType = rawType === "On Official Time" || rawType === "Personal" ? rawType : "On Official Business";
+  return {
+    id: Number(row["id"]),
+    controlNo: str(row["control_no"]),
+    employeeKey: str(row["employee_key"]),
+    employeeName: str(row["employee_name"]),
+    empNo: str(row["emp_no"]),
+    department: str(row["department"]) || "JHS",
+    positionTitle: str(row["position_title"]),
+    permanentStation: str(row["permanent_station"]),
+    dateFiled: str(row["date_filed"]),
+    locatorDate: str(row["locator_date"]),
+    timeRange: str(row["time_range"]),
+    locatorType,
+    destination: str(row["destination"]),
+    purpose: str(row["purpose"]),
+    status: str(row["status"]),
+    approverName: str(row["approver_name"]),
+    approverRemarks: str(row["approver_remarks"]),
+    decidedAt: str(row["decided_at"]),
+    postedToDtr: Boolean(Number(row["posted_to_dtr"])),
+    createdAt: str(row["created_at"]) || (/* @__PURE__ */ new Date()).toISOString(),
+    updatedAt: str(row["updated_at"]) || (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function mapInternalAccount(row) {
+  const createdStr = str(row["created_at"]) || (/* @__PURE__ */ new Date()).toISOString();
+  const updatedStr = str(row["updated_at"]) || (/* @__PURE__ */ new Date()).toISOString();
+  return {
+    id: Number(row["id"]),
+    employeeKey: str(row["employee_key"]),
+    employeeName: str(row["employee_name"]),
+    empNo: str(row["emp_no"]),
+    department: str(row["department"]) || "JHS",
+    positionTitle: str(row["position_title"]),
+    username: str(row["username"]),
+    passwordHash: str(row["password_hash"]),
+    googleEmail: str(row["google_email"]),
+    active: Boolean(Number(row["active"])),
+    mustChangePassword: Boolean(Number(row["must_change_password"])),
+    lastLoginAt: str(row["last_login_at"]),
+    createdAt: new Date(createdStr),
+    updatedAt: new Date(updatedStr)
+  };
+}
+function mapPublicAccount(row) {
+  const passwordHash = str(row["password_hash"]);
+  return {
+    id: Number(row["id"]),
+    employeeKey: str(row["employee_key"]),
+    employeeName: str(row["employee_name"]),
+    empNo: str(row["emp_no"]),
+    department: str(row["department"]) || "JHS",
+    positionTitle: str(row["position_title"]),
+    username: str(row["username"]),
+    hasPassword: passwordHash.length > 0,
+    googleEmail: str(row["google_email"]),
+    active: Boolean(Number(row["active"])),
+    mustChangePassword: Boolean(Number(row["must_change_password"])),
+    lastLoginAt: str(row["last_login_at"]),
+    createdAt: str(row["created_at"]) || (/* @__PURE__ */ new Date()).toISOString(),
+    updatedAt: str(row["updated_at"]) || (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function upsertPersonnelStmt(db2, record, nowIso) {
+  runStmt(
+    db2,
+    `INSERT INTO hr_personnel_records (
+       employee_key, emp_no, full_name, department, position_title,
+       plantilla_item_no, employment_status, salary_grade, step_increment,
+       date_of_original_appointment, date_of_last_promotion,
+       tin, gsis_no, philhealth_no, pagibig_no,
+       prc_license_no, prc_expiry_date, highest_education, eligibility,
+       blood_type, mobile_number, email, residential_address,
+       emergency_contact_name, emergency_contact_relation, emergency_contact_phone,
+       notes, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(employee_key) DO UPDATE SET
+       emp_no = excluded.emp_no,
+       full_name = excluded.full_name,
+       department = excluded.department,
+       position_title = excluded.position_title,
+       plantilla_item_no = excluded.plantilla_item_no,
+       employment_status = excluded.employment_status,
+       salary_grade = excluded.salary_grade,
+       step_increment = excluded.step_increment,
+       date_of_original_appointment = excluded.date_of_original_appointment,
+       date_of_last_promotion = excluded.date_of_last_promotion,
+       tin = excluded.tin,
+       gsis_no = excluded.gsis_no,
+       philhealth_no = excluded.philhealth_no,
+       pagibig_no = excluded.pagibig_no,
+       prc_license_no = excluded.prc_license_no,
+       prc_expiry_date = excluded.prc_expiry_date,
+       highest_education = excluded.highest_education,
+       eligibility = excluded.eligibility,
+       blood_type = excluded.blood_type,
+       mobile_number = excluded.mobile_number,
+       email = excluded.email,
+       residential_address = excluded.residential_address,
+       emergency_contact_name = excluded.emergency_contact_name,
+       emergency_contact_relation = excluded.emergency_contact_relation,
+       emergency_contact_phone = excluded.emergency_contact_phone,
+       notes = excluded.notes,
+       updated_at = excluded.updated_at`,
+    [
+      record.employeeKey,
+      record.empNo,
+      record.fullName,
+      record.department || "JHS",
+      record.positionTitle,
+      record.plantillaItemNo,
+      record.employmentStatus || "Permanent",
+      record.salaryGrade,
+      record.stepIncrement || "Step 1",
+      record.dateOfOriginalAppointment,
+      record.dateOfLastPromotion,
+      record.tin,
+      record.gsisNo,
+      record.philhealthNo,
+      record.pagibigNo,
+      record.prcLicenseNo,
+      record.prcExpiryDate,
+      record.highestEducation,
+      record.eligibility,
+      record.bloodType,
+      record.mobileNumber,
+      record.email,
+      record.residentialAddress,
+      record.emergencyContactName,
+      record.emergencyContactRelation,
+      record.emergencyContactPhone,
+      record.notes,
+      nowIso
+    ]
+  );
+  const saved = oneRow(db2, "SELECT * FROM hr_personnel_records WHERE employee_key = ?", [
+    record.employeeKey
+  ]);
+  if (!saved) throw new Error("Failed to persist personnel record in SQLite.");
+  return mapPersonnel(saved);
+}
+async function getHrSummarySqlite() {
+  const db2 = await getSqliteDbHandle();
+  const personnelRows = allRows(db2, "SELECT employee_key FROM hr_personnel_records");
+  const docCats = allRows(
+    db2,
+    "SELECT employee_key, category, verification_status FROM hr_201_documents"
+  );
+  const leaves = allRows(db2, "SELECT status FROM hr_leave_applications");
+  const travels = allRows(db2, "SELECT status FROM hr_travel_authorities");
+  const docsByEmp = /* @__PURE__ */ new Map();
+  let verifiedDocuments = 0;
+  for (const d of docCats) {
+    if (str(d["verification_status"]) === "Verified") verifiedDocuments += 1;
+    const key = str(d["employee_key"]);
+    const list = docsByEmp.get(key) || [];
+    list.push({ category: str(d["category"]) });
+    docsByEmp.set(key, list);
+  }
+  const allKeys = /* @__PURE__ */ new Set([
+    ...personnelRows.map((p) => str(p["employee_key"])),
+    ...docsByEmp.keys()
+  ]);
+  let complete201Count = 0;
+  for (const key of allKeys) {
+    const comp = compute201Completeness(docsByEmp.get(key) || []);
+    if (comp.percentage === 100) complete201Count += 1;
+  }
+  return {
+    personnelCount: personnelRows.length,
+    complete201Count,
+    totalDocuments: docCats.length,
+    verifiedDocuments,
+    pendingLeaves: leaves.filter((l) => {
+      const st = str(l["status"]);
+      return st === "Pending" || st === "Endorsed";
+    }).length,
+    approvedLeaves: leaves.filter((l) => str(l["status"]) === "Approved").length,
+    pendingTravels: travels.filter((t) => {
+      const st = str(t["status"]);
+      return st === "Pending" || st === "Endorsed";
+    }).length,
+    approvedTravels: travels.filter((t) => {
+      const st = str(t["status"]);
+      return st === "Approved" || st === "Completed";
+    }).length
+  };
+}
+async function listHrPersonnelSqlite() {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(db2, "SELECT * FROM hr_personnel_records ORDER BY full_name ASC");
+  return rows.map(mapPersonnel);
+}
+async function upsertHrPersonnelSqlite(record) {
+  const db2 = await getSqliteDbHandle();
+  const saved = upsertPersonnelStmt(db2, record, (/* @__PURE__ */ new Date()).toISOString());
+  commitSqliteChanges();
+  return saved;
+}
+async function bulkUpsertHrPersonnelSqlite(records) {
+  if (records.length === 0) return [];
+  const db2 = await getSqliteDbHandle();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const savedItems = [];
+  db2.run("BEGIN TRANSACTION");
+  try {
+    for (const record of records) {
+      savedItems.push(upsertPersonnelStmt(db2, record, nowIso));
+    }
+    db2.run("COMMIT");
+  } catch (err) {
+    db2.run("ROLLBACK");
+    throw err;
+  }
+  commitSqliteChanges();
+  return savedItems;
+}
+async function listHr201DocumentsSqlite(employeeKey) {
+  const db2 = await getSqliteDbHandle();
+  const baseSql = `SELECT id, employee_key, employee_name, category, document_title,
+       document_number, date_issued, expiry_date, file_name, mime_type,
+       file_size_bytes, (length(file_data_url) > 0) AS has_file,
+       verification_status, remarks, uploaded_by, created_at
+     FROM hr_201_documents`;
+  const rows = employeeKey ? allRows(db2, `${baseSql} WHERE employee_key = ? ORDER BY created_at DESC, id DESC`, [
+    employeeKey
+  ]) : allRows(db2, `${baseSql} ORDER BY created_at DESC, id DESC`);
+  return rows.map(mapDoc);
+}
+async function createHr201DocumentSqlite(input) {
+  const db2 = await getSqliteDbHandle();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  db2.run("BEGIN TRANSACTION");
+  let newId = 0;
+  try {
+    runStmt(
+      db2,
+      `INSERT INTO hr_201_documents (
+         employee_key, employee_name, category, document_title, document_number,
+         date_issued, expiry_date, file_name, mime_type, file_size_bytes,
+         file_data_url, verification_status, remarks, uploaded_by, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)`,
+      [
+        input.employeeKey,
+        input.employeeName,
+        input.category,
+        input.documentTitle,
+        input.documentNumber,
+        input.dateIssued,
+        input.expiryDate,
+        input.fileName,
+        input.mimeType,
+        input.fileSizeBytes,
+        input.fileDataUrl,
+        input.remarks,
+        input.uploadedBy,
+        nowIso
+      ]
+    );
+    newId = Number(oneRow(db2, "SELECT last_insert_rowid() AS id")?.["id"] || 0);
+    db2.run("COMMIT");
+  } catch (err) {
+    db2.run("ROLLBACK");
+    throw err;
+  }
+  commitSqliteChanges();
+  const row = oneRow(db2, "SELECT * FROM hr_201_documents WHERE id = ?", [newId]);
+  if (!row) throw new Error("Failed to load created 201 document.");
+  return mapDoc(row);
+}
+async function getHr201DocumentFileSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(
+    db2,
+    "SELECT file_name, mime_type, file_data_url FROM hr_201_documents WHERE id = ? LIMIT 1",
+    [id]
+  );
+  if (!row) return null;
+  return {
+    fileName: str(row["file_name"]),
+    mimeType: str(row["mime_type"]),
+    fileDataUrl: str(row["file_data_url"])
+  };
+}
+async function updateHr201DocumentStatusSqlite(id, verificationStatus, remarks) {
+  const db2 = await getSqliteDbHandle();
+  if (remarks !== void 0) {
+    runStmt(
+      db2,
+      "UPDATE hr_201_documents SET verification_status = ?, remarks = ? WHERE id = ?",
+      [verificationStatus, remarks, id]
+    );
+  } else {
+    runStmt(db2, "UPDATE hr_201_documents SET verification_status = ? WHERE id = ?", [
+      verificationStatus,
+      id
+    ]);
+  }
+  const updated = oneRow(db2, "SELECT * FROM hr_201_documents WHERE id = ?", [id]);
+  if (!updated) return null;
+  commitSqliteChanges();
+  return mapDoc(updated);
+}
+async function deleteHr201DocumentSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_201_documents WHERE id = ?", [id]);
+  if (!existing) return false;
+  runStmt(db2, "DELETE FROM hr_201_documents WHERE id = ?", [id]);
+  commitSqliteChanges();
+  return true;
+}
+async function listHrLeaveApplicationsSqlite() {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(db2, "SELECT * FROM hr_leave_applications ORDER BY created_at DESC, id DESC");
+  return rows.map(mapLeave);
+}
+async function createHrLeaveApplicationSqlite(input) {
+  const db2 = await getSqliteDbHandle();
+  const year = Number(input.dateFiled.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  let insertedId = 0;
+  db2.run("BEGIN TRANSACTION");
+  try {
+    runStmt(
+      db2,
+      `INSERT INTO hr_leave_applications (
+         control_no, employee_key, employee_name, emp_no, department, position_title,
+         monthly_salary, leave_type_id, leave_type_label, with_pay, date_filed,
+         start_date, end_date, working_days, commutation, location_detail, reason,
+         credit_balance_at_filing, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-LA-${randomUUID()}`,
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || "JHS",
+        input.positionTitle,
+        input.monthlySalary,
+        input.leaveTypeId,
+        input.leaveTypeLabel,
+        input.withPay ? 1 : 0,
+        input.dateFiled,
+        input.startDate,
+        input.endDate,
+        input.workingDays,
+        input.commutation,
+        input.locationDetail,
+        input.reason,
+        input.creditBalanceAtFiling,
+        nowIso,
+        nowIso
+      ]
+    );
+    insertedId = Number(oneRow(db2, "SELECT last_insert_rowid() AS id")?.["id"] || 0);
+    const controlNo = formatControlNumber("LA", year, insertedId);
+    runStmt(db2, "UPDATE hr_leave_applications SET control_no = ? WHERE id = ?", [
+      controlNo,
+      insertedId
+    ]);
+    db2.run("COMMIT");
+  } catch (err) {
+    db2.run("ROLLBACK");
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db2, "SELECT * FROM hr_leave_applications WHERE id = ?", [insertedId]);
+  if (!saved) throw new Error("Failed to load created leave application.");
+  return mapLeave(saved);
+}
+async function updateHrLeaveStatusSqlite(id, params) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_leave_applications WHERE id = ?", [id]);
+  if (!existing) return null;
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const sets = ["updated_at = ?"];
+  const vals = [nowIso];
+  if (params.status) {
+    sets.push("status = ?");
+    vals.push(params.status);
+    if (params.status !== "Pending") {
+      sets.push("decided_at = ?");
+      vals.push(nowIso);
+    }
+  }
+  if (params.approverName !== void 0) {
+    sets.push("approver_name = ?");
+    vals.push(params.approverName);
+  }
+  if (params.approverRemarks !== void 0) {
+    sets.push("approver_remarks = ?");
+    vals.push(params.approverRemarks);
+  }
+  if (params.postedToDtr !== void 0) {
+    sets.push("posted_to_dtr = ?");
+    vals.push(params.postedToDtr ? 1 : 0);
+  }
+  vals.push(id);
+  runStmt(db2, `UPDATE hr_leave_applications SET ${sets.join(", ")} WHERE id = ?`, vals);
+  commitSqliteChanges();
+  const updated = oneRow(db2, "SELECT * FROM hr_leave_applications WHERE id = ?", [id]);
+  return updated ? mapLeave(updated) : null;
+}
+async function deleteHrLeaveApplicationSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_leave_applications WHERE id = ?", [id]);
+  if (!existing) return false;
+  runStmt(db2, "DELETE FROM hr_leave_applications WHERE id = ?", [id]);
+  commitSqliteChanges();
+  return true;
+}
+async function listHrTravelAuthoritiesSqlite() {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(db2, "SELECT * FROM hr_travel_authorities ORDER BY created_at DESC, id DESC");
+  return rows.map(mapTravel);
+}
+async function createHrTravelAuthoritySqlite(input) {
+  const db2 = await getSqliteDbHandle();
+  const year = Number(input.dateFiled.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  let insertedId = 0;
+  db2.run("BEGIN TRANSACTION");
+  try {
+    runStmt(
+      db2,
+      `INSERT INTO hr_travel_authorities (
+         control_no, employee_key, employee_name, emp_no, department, position_title,
+         accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
+         venue, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
+         estimated_expense, itinerary_notes, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-AT-${randomUUID()}`,
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || "JHS",
+        input.positionTitle,
+        JSON.stringify(input.accompanyingPersonnel || []),
+        input.dateFiled,
+        input.travelScope,
+        input.travelType,
+        input.destination,
+        input.venue,
+        input.purpose,
+        input.memoReference,
+        input.startDate,
+        input.endDate,
+        input.estimatedDays,
+        input.fundSource,
+        input.estimatedExpense,
+        input.itineraryNotes,
+        nowIso,
+        nowIso
+      ]
+    );
+    insertedId = Number(oneRow(db2, "SELECT last_insert_rowid() AS id")?.["id"] || 0);
+    const controlNo = formatControlNumber("AT", year, insertedId);
+    runStmt(db2, "UPDATE hr_travel_authorities SET control_no = ? WHERE id = ?", [
+      controlNo,
+      insertedId
+    ]);
+    db2.run("COMMIT");
+  } catch (err) {
+    db2.run("ROLLBACK");
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db2, "SELECT * FROM hr_travel_authorities WHERE id = ?", [insertedId]);
+  if (!saved) throw new Error("Failed to load created travel authority.");
+  return mapTravel(saved);
+}
+async function updateHrTravelStatusSqlite(id, params) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_travel_authorities WHERE id = ?", [id]);
+  if (!existing) return null;
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const sets = ["updated_at = ?"];
+  const vals = [nowIso];
+  if (params.status) {
+    sets.push("status = ?");
+    vals.push(params.status);
+    if (params.status !== "Pending") {
+      sets.push("decided_at = ?");
+      vals.push(nowIso);
+    }
+  }
+  if (params.approverName !== void 0) {
+    sets.push("approver_name = ?");
+    vals.push(params.approverName);
+  }
+  if (params.approverRemarks !== void 0) {
+    sets.push("approver_remarks = ?");
+    vals.push(params.approverRemarks);
+  }
+  if (params.postedToDtr !== void 0) {
+    sets.push("posted_to_dtr = ?");
+    vals.push(params.postedToDtr ? 1 : 0);
+  }
+  vals.push(id);
+  runStmt(db2, `UPDATE hr_travel_authorities SET ${sets.join(", ")} WHERE id = ?`, vals);
+  commitSqliteChanges();
+  const updated = oneRow(db2, "SELECT * FROM hr_travel_authorities WHERE id = ?", [id]);
+  return updated ? mapTravel(updated) : null;
+}
+async function deleteHrTravelAuthoritySqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_travel_authorities WHERE id = ?", [id]);
+  if (!existing) return false;
+  runStmt(db2, "DELETE FROM hr_travel_authorities WHERE id = ?", [id]);
+  commitSqliteChanges();
+  return true;
+}
+async function getHrPersonnelByKeySqlite(employeeKey) {
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(db2, "SELECT * FROM hr_personnel_records WHERE employee_key = ? LIMIT 1", [
+    employeeKey
+  ]);
+  return row ? mapPersonnel(row) : null;
+}
+async function findHrPersonnelByEmailSqlite(email) {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return [];
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(db2, "SELECT * FROM hr_personnel_records WHERE lower(email) = ?", [clean]);
+  return rows.map(mapPersonnel);
+}
+async function updateHrPersonnelSelfServiceSqlite(employeeKey, fallbackMeta, updates) {
+  const db2 = await getSqliteDbHandle();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const existing = oneRow(db2, "SELECT * FROM hr_personnel_records WHERE employee_key = ? LIMIT 1", [
+    employeeKey
+  ]);
+  if (existing) {
+    const sets = ["updated_at = ?"];
+    const vals = [nowIso];
+    const mapField = [
+      ["bloodType", "blood_type"],
+      ["mobileNumber", "mobile_number"],
+      ["email", "email"],
+      ["residentialAddress", "residential_address"],
+      ["emergencyContactName", "emergency_contact_name"],
+      ["emergencyContactRelation", "emergency_contact_relation"],
+      ["emergencyContactPhone", "emergency_contact_phone"]
+    ];
+    for (const [prop, col] of mapField) {
+      if (updates[prop] !== void 0) {
+        sets.push(`${col} = ?`);
+        vals.push(updates[prop] ?? "");
+      }
+    }
+    vals.push(employeeKey);
+    runStmt(
+      db2,
+      `UPDATE hr_personnel_records SET ${sets.join(", ")} WHERE employee_key = ?`,
+      vals
+    );
+    commitSqliteChanges();
+    const saved = oneRow(db2, "SELECT * FROM hr_personnel_records WHERE employee_key = ?", [
+      employeeKey
+    ]);
+    if (!saved) throw new Error("Failed to load updated personnel record.");
+    return mapPersonnel(saved);
+  }
+  runStmt(
+    db2,
+    `INSERT INTO hr_personnel_records (
+       employee_key, emp_no, full_name, department, position_title,
+       blood_type, mobile_number, email, residential_address,
+       emergency_contact_name, emergency_contact_relation, emergency_contact_phone,
+       updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      employeeKey,
+      fallbackMeta.empNo,
+      fallbackMeta.fullName,
+      fallbackMeta.department || "JHS",
+      fallbackMeta.positionTitle,
+      updates.bloodType ?? "",
+      updates.mobileNumber ?? "",
+      updates.email ?? "",
+      updates.residentialAddress ?? "",
+      updates.emergencyContactName ?? "",
+      updates.emergencyContactRelation ?? "",
+      updates.emergencyContactPhone ?? "",
+      nowIso
+    ]
+  );
+  commitSqliteChanges();
+  const inserted = oneRow(db2, "SELECT * FROM hr_personnel_records WHERE employee_key = ?", [
+    employeeKey
+  ]);
+  if (!inserted) throw new Error("Failed to insert personnel record.");
+  return mapPersonnel(inserted);
+}
+async function getHr201DocumentByIdSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(
+    db2,
+    `SELECT id, employee_key, file_name, mime_type, file_data_url, verification_status
+     FROM hr_201_documents WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  if (!row) return null;
+  return {
+    id: Number(row["id"]),
+    employeeKey: str(row["employee_key"]),
+    fileName: str(row["file_name"]),
+    mimeType: str(row["mime_type"]),
+    fileDataUrl: str(row["file_data_url"]),
+    verificationStatus: str(row["verification_status"])
+  };
+}
+async function listHrLeaveApplicationsForEmployeeSqlite(employeeKey) {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(
+    db2,
+    "SELECT * FROM hr_leave_applications WHERE employee_key = ? ORDER BY created_at DESC, id DESC",
+    [employeeKey]
+  );
+  return rows.map(mapLeave);
+}
+async function getHrLeaveByIdSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(db2, "SELECT * FROM hr_leave_applications WHERE id = ? LIMIT 1", [id]);
+  return row ? mapLeave(row) : null;
+}
+async function listHrTravelAuthoritiesForEmployeeSqlite(employeeKey) {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(
+    db2,
+    "SELECT * FROM hr_travel_authorities WHERE employee_key = ? ORDER BY created_at DESC, id DESC",
+    [employeeKey]
+  );
+  return rows.map(mapTravel);
+}
+async function getHrTravelByIdSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(db2, "SELECT * FROM hr_travel_authorities WHERE id = ? LIMIT 1", [id]);
+  return row ? mapTravel(row) : null;
+}
+async function listHrEmployeeAccountsSqlite() {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(db2, "SELECT * FROM hr_employee_accounts ORDER BY employee_name ASC");
+  return rows.map(mapPublicAccount);
+}
+async function getHrEmployeeAccountByKeySqlite(employeeKey) {
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(db2, "SELECT * FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1", [
+    employeeKey
+  ]);
+  return row ? mapInternalAccount(row) : null;
+}
+async function getHrEmployeeAccountByLoginSqlite(identifier) {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return null;
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(
+    db2,
+    `SELECT * FROM hr_employee_accounts
+     WHERE lower(username) = ?
+        OR (length(emp_no) > 0 AND lower(emp_no) = ?)
+     LIMIT 1`,
+    [clean, clean]
+  );
+  return row ? mapInternalAccount(row) : null;
+}
+async function getHrEmployeeAccountByGoogleEmailSqlite(email) {
+  const clean = email.trim().toLowerCase();
+  if (!clean) return null;
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(
+    db2,
+    `SELECT * FROM hr_employee_accounts
+     WHERE length(google_email) > 0 AND lower(google_email) = ?
+     LIMIT 1`,
+    [clean]
+  );
+  return row ? mapInternalAccount(row) : null;
+}
+async function upsertHrEmployeeAccountSqlite(input) {
+  const db2 = await getSqliteDbHandle();
+  const cleanUsername = input.username.toLowerCase();
+  const conflict = oneRow(
+    db2,
+    "SELECT employee_key FROM hr_employee_accounts WHERE lower(username) = ? AND employee_key != ? LIMIT 1",
+    [cleanUsername, input.employeeKey]
+  );
+  if (conflict) {
+    throw new Error("That login username is already assigned to another employee.");
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const existing = oneRow(db2, "SELECT * FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1", [
+    input.employeeKey
+  ]);
+  if (existing) {
+    const sets = [
+      "employee_name = ?",
+      "emp_no = ?",
+      "department = ?",
+      "position_title = ?",
+      "username = ?",
+      "google_email = ?",
+      "active = ?",
+      "updated_at = ?"
+    ];
+    const vals = [
+      input.employeeName,
+      input.empNo,
+      input.department || "JHS",
+      input.positionTitle,
+      cleanUsername,
+      input.googleEmail.toLowerCase(),
+      input.active ? 1 : 0,
+      nowIso
+    ];
+    if (input.passwordHash !== void 0) {
+      sets.push("password_hash = ?");
+      vals.push(input.passwordHash);
+    }
+    if (input.mustChangePassword !== void 0) {
+      sets.push("must_change_password = ?");
+      vals.push(input.mustChangePassword ? 1 : 0);
+    }
+    vals.push(input.employeeKey);
+    runStmt(
+      db2,
+      `UPDATE hr_employee_accounts SET ${sets.join(", ")} WHERE employee_key = ?`,
+      vals
+    );
+  } else {
+    runStmt(
+      db2,
+      `INSERT INTO hr_employee_accounts (
+         employee_key, employee_name, emp_no, department, position_title,
+         username, password_hash, google_email, active, must_change_password,
+         last_login_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+      [
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || "JHS",
+        input.positionTitle,
+        cleanUsername,
+        input.passwordHash || "",
+        input.googleEmail.toLowerCase(),
+        input.active ? 1 : 0,
+        input.mustChangePassword ? 1 : 0,
+        nowIso,
+        nowIso
+      ]
+    );
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db2, "SELECT * FROM hr_employee_accounts WHERE employee_key = ?", [
+    input.employeeKey
+  ]);
+  if (!saved) throw new Error("Failed to load saved employee portal account.");
+  return mapPublicAccount(saved);
+}
+async function updateHrEmployeePasswordSqlite(employeeKey, passwordHash, mustChangePassword = false) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1", [
+    employeeKey
+  ]);
+  if (!existing) return false;
+  runStmt(
+    db2,
+    `UPDATE hr_employee_accounts
+     SET password_hash = ?, must_change_password = ?, updated_at = ?
+     WHERE employee_key = ?`,
+    [passwordHash, mustChangePassword ? 1 : 0, (/* @__PURE__ */ new Date()).toISOString(), employeeKey]
+  );
+  commitSqliteChanges();
+  return true;
+}
+async function touchHrEmployeeLastLoginSqlite(employeeKey) {
+  try {
+    const db2 = await getSqliteDbHandle();
+    runStmt(db2, "UPDATE hr_employee_accounts SET last_login_at = ? WHERE employee_key = ?", [
+      (/* @__PURE__ */ new Date()).toISOString(),
+      employeeKey
+    ]);
+    commitSqliteChanges();
+  } catch (err) {
+    console.error("Unable to update employee last login (SQLite):", err);
+  }
+}
+async function deleteHrEmployeeAccountSqlite(employeeKey) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1", [
+    employeeKey
+  ]);
+  if (!existing) return false;
+  runStmt(db2, "DELETE FROM hr_employee_accounts WHERE employee_key = ?", [employeeKey]);
+  commitSqliteChanges();
+  return true;
+}
+var VALID_REQUEST_STATUSES = /* @__PURE__ */ new Set([
+  "Pending",
+  "Endorsed",
+  "Approved",
+  "Disapproved",
+  "Cancelled",
+  "Completed"
+]);
+var VALID_DOC_STATUSES = /* @__PURE__ */ new Set(["Pending", "Verified", "Needs Renewal"]);
+async function applySyncSnapshotToSqlite(payload) {
+  const db2 = await getSqliteDbHandle();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  let personnelUpserted = 0;
+  let documentsUpserted = 0;
+  let leavesUpserted = 0;
+  let travelsUpserted = 0;
+  let accountsUpserted = 0;
+  db2.run("BEGIN TRANSACTION");
+  try {
+    for (const p of payload.personnel) {
+      const key = s(p.employeeKey, 160);
+      const fullName = s(p.fullName, 180);
+      if (!key || !fullName) continue;
+      upsertPersonnelStmt(
+        db2,
+        {
+          employeeKey: key,
+          empNo: s(p.empNo, 80),
+          fullName,
+          department: s(p.department, 40) || "JHS",
+          positionTitle: s(p.positionTitle, 140),
+          plantillaItemNo: s(p.plantillaItemNo, 100),
+          employmentStatus: s(p.employmentStatus, 60) || "Permanent",
+          salaryGrade: s(p.salaryGrade, 40),
+          stepIncrement: s(p.stepIncrement, 30) || "Step 1",
+          dateOfOriginalAppointment: isValidIsoDate(s(p.dateOfOriginalAppointment, 20)) ? s(p.dateOfOriginalAppointment, 20) : "",
+          dateOfLastPromotion: isValidIsoDate(s(p.dateOfLastPromotion, 20)) ? s(p.dateOfLastPromotion, 20) : "",
+          tin: s(p.tin, 60),
+          gsisNo: s(p.gsisNo, 60),
+          philhealthNo: s(p.philhealthNo, 60),
+          pagibigNo: s(p.pagibigNo, 60),
+          prcLicenseNo: s(p.prcLicenseNo, 60),
+          prcExpiryDate: isValidIsoDate(s(p.prcExpiryDate, 20)) ? s(p.prcExpiryDate, 20) : "",
+          highestEducation: s(p.highestEducation, 160),
+          eligibility: s(p.eligibility, 160),
+          bloodType: s(p.bloodType, 20),
+          mobileNumber: s(p.mobileNumber, 40),
+          email: s(p.email, 160),
+          residentialAddress: s(p.residentialAddress, 300),
+          emergencyContactName: s(p.emergencyContactName, 140),
+          emergencyContactRelation: s(p.emergencyContactRelation, 80),
+          emergencyContactPhone: s(p.emergencyContactPhone, 40),
+          notes: s(p.notes, 1e3)
+        },
+        nowIso
+      );
+      personnelUpserted += 1;
+    }
+    const existingDocs = allRows(
+      db2,
+      "SELECT id, employee_key, category, document_title, document_number, created_at FROM hr_201_documents"
+    );
+    const existingDocByKey = /* @__PURE__ */ new Map();
+    for (const row of existingDocs) {
+      existingDocByKey.set(
+        buildDocumentSyncKey({
+          employeeKey: str(row["employee_key"]),
+          category: str(row["category"]),
+          documentTitle: str(row["document_title"]),
+          documentNumber: str(row["document_number"]),
+          createdAt: str(row["created_at"])
+        }),
+        Number(row["id"])
+      );
+    }
+    for (const d of payload.documents) {
+      const employeeKey = s(d.employeeKey, 160);
+      const employeeName = s(d.employeeName, 180);
+      const documentTitle = s(d.documentTitle, 180);
+      if (!employeeKey || !employeeName || !documentTitle) continue;
+      const rawDataUrl = typeof d.fileDataUrl === "string" ? d.fileDataUrl.trim() : "";
+      const validFile = rawDataUrl ? validate201FileDataUrl(rawDataUrl) : { ok: true, mimeType: s(d.mimeType, 80), approxBytes: Number(d.fileSizeBytes) || 0 };
+      const safeDataUrl = validFile.ok ? rawDataUrl : "";
+      const status = VALID_DOC_STATUSES.has(s(d.verificationStatus, 40)) ? s(d.verificationStatus, 40) : "Pending";
+      const syncKey = buildDocumentSyncKey({
+        employeeKey,
+        category: s(d.category, 60),
+        documentTitle,
+        documentNumber: s(d.documentNumber, 100),
+        createdAt: s(d.createdAt, 40)
+      });
+      const existingId = existingDocByKey.get(syncKey);
+      if (existingId) {
+        if (safeDataUrl) {
+          runStmt(
+            db2,
+            `UPDATE hr_201_documents
+             SET verification_status = ?, remarks = ?, file_data_url = ?, mime_type = ?, file_size_bytes = ?
+             WHERE id = ?`,
+            [
+              status,
+              s(d.remarks, 500),
+              safeDataUrl,
+              validFile.mimeType || s(d.mimeType, 80),
+              validFile.approxBytes || Number(d.fileSizeBytes) || 0,
+              existingId
+            ]
+          );
+        } else {
+          runStmt(
+            db2,
+            "UPDATE hr_201_documents SET verification_status = ?, remarks = ? WHERE id = ?",
+            [status, s(d.remarks, 500), existingId]
+          );
+        }
+      } else {
+        const createdIso = d.createdAt && !Number.isNaN(Date.parse(d.createdAt)) ? new Date(d.createdAt).toISOString() : nowIso;
+        runStmt(
+          db2,
+          `INSERT INTO hr_201_documents (
+             employee_key, employee_name, category, document_title, document_number,
+             date_issued, expiry_date, file_name, mime_type, file_size_bytes,
+             file_data_url, verification_status, remarks, uploaded_by, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            employeeKey,
+            employeeName,
+            s(d.category, 60) || "other",
+            documentTitle,
+            s(d.documentNumber, 100),
+            isValidIsoDate(s(d.dateIssued, 20)) ? s(d.dateIssued, 20) : "",
+            isValidIsoDate(s(d.expiryDate, 20)) ? s(d.expiryDate, 20) : "",
+            sanitizeUploadFileName(s(d.fileName, 140)),
+            validFile.mimeType || s(d.mimeType, 80),
+            safeDataUrl ? validFile.approxBytes : Number(d.fileSizeBytes) || 0,
+            safeDataUrl,
+            status,
+            s(d.remarks, 500),
+            s(d.uploadedBy, 100) || "Cloud Sync",
+            createdIso
+          ]
+        );
+        const insertedId = Number(oneRow(db2, "SELECT last_insert_rowid() AS id")?.["id"] || 0);
+        existingDocByKey.set(syncKey, insertedId);
+      }
+      documentsUpserted += 1;
+    }
+    for (const l of payload.leaves) {
+      const controlNo = s(l.controlNo, 60);
+      const employeeKey = s(l.employeeKey, 160);
+      if (!controlNo || !employeeKey) continue;
+      const status = VALID_REQUEST_STATUSES.has(s(l.status, 40)) ? s(l.status, 40) : "Pending";
+      const updatedIso = l.updatedAt && !Number.isNaN(Date.parse(l.updatedAt)) ? new Date(l.updatedAt).toISOString() : nowIso;
+      const existing = oneRow(db2, "SELECT id FROM hr_leave_applications WHERE control_no = ? LIMIT 1", [
+        controlNo
+      ]);
+      if (existing) {
+        runStmt(
+          db2,
+          `UPDATE hr_leave_applications
+           SET status = ?, approver_name = ?, approver_remarks = ?, decided_at = ?, posted_to_dtr = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            status,
+            s(l.approverName, 140),
+            s(l.approverRemarks, 500),
+            s(l.decidedAt, 40),
+            l.postedToDtr ? 1 : 0,
+            updatedIso,
+            Number(existing["id"])
+          ]
+        );
+      } else {
+        const createdIso = l.createdAt && !Number.isNaN(Date.parse(l.createdAt)) ? new Date(l.createdAt).toISOString() : updatedIso;
+        runStmt(
+          db2,
+          `INSERT INTO hr_leave_applications (
+             control_no, employee_key, employee_name, emp_no, department, position_title,
+             monthly_salary, leave_type_id, leave_type_label, with_pay, date_filed,
+             start_date, end_date, working_days, commutation, location_detail, reason,
+             credit_balance_at_filing, status, approver_name, approver_remarks,
+             decided_at, posted_to_dtr, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            controlNo,
+            employeeKey,
+            s(l.employeeName, 180) || employeeKey,
+            s(l.empNo, 80),
+            s(l.department, 40) || "JHS",
+            s(l.positionTitle, 140),
+            Number(l.monthlySalary) || 0,
+            s(l.leaveTypeId, 60) || "sl_paid",
+            s(l.leaveTypeLabel, 120) || "Leave",
+            l.withPay ? 1 : 0,
+            isValidIsoDate(s(l.dateFiled, 20)) ? s(l.dateFiled, 20) : nowIso.slice(0, 10),
+            isValidIsoDate(s(l.startDate, 20)) ? s(l.startDate, 20) : nowIso.slice(0, 10),
+            isValidIsoDate(s(l.endDate, 20)) ? s(l.endDate, 20) : nowIso.slice(0, 10),
+            Number(l.workingDays) || 1,
+            l.commutation === "Requested" ? "Requested" : "Not Requested",
+            s(l.locationDetail, 200),
+            s(l.reason, 800),
+            Number(l.creditBalanceAtFiling) || 0,
+            status,
+            s(l.approverName, 140),
+            s(l.approverRemarks, 500),
+            s(l.decidedAt, 40),
+            l.postedToDtr ? 1 : 0,
+            createdIso,
+            updatedIso
+          ]
+        );
+      }
+      leavesUpserted += 1;
+    }
+    for (const t of payload.travels) {
+      const controlNo = s(t.controlNo, 60);
+      const employeeKey = s(t.employeeKey, 160);
+      if (!controlNo || !employeeKey) continue;
+      const status = VALID_REQUEST_STATUSES.has(s(t.status, 40)) ? s(t.status, 40) : "Pending";
+      const updatedIso = t.updatedAt && !Number.isNaN(Date.parse(t.updatedAt)) ? new Date(t.updatedAt).toISOString() : nowIso;
+      const existing = oneRow(db2, "SELECT id FROM hr_travel_authorities WHERE control_no = ? LIMIT 1", [
+        controlNo
+      ]);
+      if (existing) {
+        runStmt(
+          db2,
+          `UPDATE hr_travel_authorities
+           SET status = ?, approver_name = ?, approver_remarks = ?, decided_at = ?, posted_to_dtr = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            status,
+            s(t.approverName, 140),
+            s(t.approverRemarks, 500),
+            s(t.decidedAt, 40),
+            t.postedToDtr ? 1 : 0,
+            updatedIso,
+            Number(existing["id"])
+          ]
+        );
+      } else {
+        const accompanying = Array.isArray(t.accompanyingPersonnel) ? t.accompanyingPersonnel.slice(0, 50).map((p) => ({
+          employeeKey: s(p?.employeeKey, 160),
+          name: s(p?.name, 180),
+          positionTitle: s(p?.positionTitle, 140)
+        })) : [];
+        const createdIso = t.createdAt && !Number.isNaN(Date.parse(t.createdAt)) ? new Date(t.createdAt).toISOString() : updatedIso;
+        runStmt(
+          db2,
+          `INSERT INTO hr_travel_authorities (
+             control_no, employee_key, employee_name, emp_no, department, position_title,
+             accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
+             venue, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
+             estimated_expense, itinerary_notes, status, approver_name, approver_remarks,
+             decided_at, posted_to_dtr, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            controlNo,
+            employeeKey,
+            s(t.employeeName, 180) || employeeKey,
+            s(t.empNo, 80),
+            s(t.department, 40) || "JHS",
+            s(t.positionTitle, 140),
+            JSON.stringify(accompanying),
+            isValidIsoDate(s(t.dateFiled, 20)) ? s(t.dateFiled, 20) : nowIso.slice(0, 10),
+            s(t.travelScope, 60) || "Within Division",
+            s(t.travelType, 60) || "Official Business",
+            s(t.destination, 200),
+            s(t.venue, 200),
+            s(t.purpose, 800),
+            s(t.memoReference, 140),
+            isValidIsoDate(s(t.startDate, 20)) ? s(t.startDate, 20) : nowIso.slice(0, 10),
+            isValidIsoDate(s(t.endDate, 20)) ? s(t.endDate, 20) : nowIso.slice(0, 10),
+            Number(t.estimatedDays) || 1,
+            s(t.fundSource, 80) || "School MOOE",
+            Number(t.estimatedExpense) || 0,
+            s(t.itineraryNotes, 600),
+            status,
+            s(t.approverName, 140),
+            s(t.approverRemarks, 500),
+            s(t.decidedAt, 40),
+            t.postedToDtr ? 1 : 0,
+            createdIso,
+            updatedIso
+          ]
+        );
+      }
+      travelsUpserted += 1;
+    }
+    for (const a of payload.accounts) {
+      const employeeKey = s(a.employeeKey, 160);
+      const username = s(a.username, 60).toLowerCase();
+      if (!employeeKey || !username) continue;
+      const existing = oneRow(db2, "SELECT id FROM hr_employee_accounts WHERE employee_key = ? LIMIT 1", [
+        employeeKey
+      ]);
+      if (existing) {
+        runStmt(
+          db2,
+          `UPDATE hr_employee_accounts
+           SET employee_name = ?, emp_no = ?, department = ?, position_title = ?,
+               google_email = ?, active = ?, last_login_at = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            s(a.employeeName, 180) || employeeKey,
+            s(a.empNo, 80),
+            s(a.department, 40) || "JHS",
+            s(a.positionTitle, 140),
+            s(a.googleEmail, 180).toLowerCase(),
+            a.active ? 1 : 0,
+            s(a.lastLoginAt, 40),
+            nowIso,
+            Number(existing["id"])
+          ]
+        );
+      } else {
+        const taken = oneRow(db2, "SELECT id FROM hr_employee_accounts WHERE lower(username) = ? LIMIT 1", [
+          username
+        ]);
+        if (!taken) {
+          runStmt(
+            db2,
+            `INSERT INTO hr_employee_accounts (
+               employee_key, employee_name, emp_no, department, position_title,
+               username, password_hash, google_email, active, must_change_password,
+               last_login_at, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+            [
+              employeeKey,
+              s(a.employeeName, 180) || employeeKey,
+              s(a.empNo, 80),
+              s(a.department, 40) || "JHS",
+              s(a.positionTitle, 140),
+              username,
+              s(a.googleEmail, 180).toLowerCase(),
+              a.active ? 1 : 0,
+              a.mustChangePassword ? 1 : 0,
+              s(a.lastLoginAt, 40),
+              nowIso,
+              nowIso
+            ]
+          );
+        }
+      }
+      accountsUpserted += 1;
+    }
+    db2.run("COMMIT");
+  } catch (err) {
+    db2.run("ROLLBACK");
+    throw err;
+  }
+  commitSqliteChanges();
+  return {
+    personnelUpserted,
+    documentsUpserted,
+    leavesUpserted,
+    travelsUpserted,
+    accountsUpserted
+  };
+}
+async function listHrLocatorSlipsSqlite() {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(db2, "SELECT * FROM hr_locator_slips ORDER BY created_at DESC, id DESC");
+  return rows.map(mapLocator);
+}
+async function listHrLocatorSlipsForEmployeeSqlite(employeeKey) {
+  const db2 = await getSqliteDbHandle();
+  const rows = allRows(db2, "SELECT * FROM hr_locator_slips WHERE employee_key = ? ORDER BY created_at DESC, id DESC", [employeeKey]);
+  return rows.map(mapLocator);
+}
+async function getHrLocatorByIdSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const row = oneRow(db2, "SELECT * FROM hr_locator_slips WHERE id = ? LIMIT 1", [id]);
+  return row ? mapLocator(row) : null;
+}
+async function createHrLocatorSlipSqlite(input) {
+  const db2 = await getSqliteDbHandle();
+  const year = Number(input.dateFiled.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  let insertedId = 0;
+  db2.run("BEGIN TRANSACTION");
+  try {
+    runStmt(
+      db2,
+      `INSERT INTO hr_locator_slips (
+         control_no, employee_key, employee_name, emp_no, department, position_title,
+         permanent_station, date_filed, locator_date, time_range, locator_type,
+         destination, purpose, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+      [
+        `TMP-LS-${randomUUID()}`,
+        input.employeeKey,
+        input.employeeName,
+        input.empNo,
+        input.department || "JHS",
+        input.positionTitle,
+        input.permanentStation,
+        input.dateFiled,
+        input.locatorDate,
+        input.timeRange,
+        input.locatorType,
+        input.destination,
+        input.purpose,
+        nowIso,
+        nowIso
+      ]
+    );
+    insertedId = Number(oneRow(db2, "SELECT last_insert_rowid() AS id")?.["id"] || 0);
+    const controlNo = formatControlNumber("LS", year, insertedId);
+    runStmt(db2, "UPDATE hr_locator_slips SET control_no = ? WHERE id = ?", [
+      controlNo,
+      insertedId
+    ]);
+    db2.run("COMMIT");
+  } catch (err) {
+    db2.run("ROLLBACK");
+    throw err;
+  }
+  commitSqliteChanges();
+  const saved = oneRow(db2, "SELECT * FROM hr_locator_slips WHERE id = ?", [insertedId]);
+  if (!saved) throw new Error("Failed to load created locator slip.");
+  return mapLocator(saved);
+}
+async function updateHrLocatorStatusSqlite(id, params) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id, control_no, date_filed FROM hr_locator_slips WHERE id = ?", [id]);
+  if (!existing) return null;
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const sets = ["updated_at = ?"];
+  const vals = [nowIso];
+  if (params.status) {
+    sets.push("status = ?");
+    vals.push(params.status);
+    if (params.status !== "Pending" && params.status !== "Endorsed") {
+      sets.push("decided_at = ?");
+      vals.push(nowIso);
+    }
+    if ((params.status === "Approved" || params.status === "Completed") && !hasOfficialTrackingNumber(str(existing["control_no"]))) {
+      const year = Number(str(existing["date_filed"]).slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
+      const existingControlNos = allRows(db2, "SELECT control_no FROM hr_locator_slips").map((r) => str(r["control_no"]));
+      const seq = nextTrackingSequence(str(existing["control_no"]));
+      const controlNo = formatControlNumber("LS", year, seq);
+      sets.push("control_no = ?");
+      vals.push(controlNo);
+    }
+  }
+  if (params.approverName !== void 0) {
+    sets.push("approver_name = ?");
+    vals.push(params.approverName);
+  }
+  if (params.approverRemarks !== void 0) {
+    sets.push("approver_remarks = ?");
+    vals.push(params.approverRemarks);
+  }
+  if (params.postedToDtr !== void 0) {
+    sets.push("posted_to_dtr = ?");
+    vals.push(params.postedToDtr ? 1 : 0);
+  }
+  vals.push(id);
+  runStmt(db2, `UPDATE hr_locator_slips SET ${sets.join(", ")} WHERE id = ?`, vals);
+  commitSqliteChanges();
+  const updated = oneRow(db2, "SELECT * FROM hr_locator_slips WHERE id = ?", [id]);
+  return updated ? mapLocator(updated) : null;
+}
+async function deleteHrLocatorSlipSqlite(id) {
+  const db2 = await getSqliteDbHandle();
+  const existing = oneRow(db2, "SELECT id FROM hr_locator_slips WHERE id = ?", [id]);
+  if (!existing) return false;
+  runStmt(db2, "DELETE FROM hr_locator_slips WHERE id = ?", [id]);
+  commitSqliteChanges();
+  return true;
 }
 
 // src/db/hrService.ts
@@ -899,6 +2702,13 @@ function mapTravelRow(row) {
   };
 }
 async function getHrSummary() {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrSummarySqlite();
+    } catch (err) {
+      wrapDbError("getHrSummary:sqlite", err);
+    }
+  }
   try {
     const [personnelRows, docCats, leaves, travels] = await Promise.all([
       db.select({ employeeKey: hrPersonnelRecords.employeeKey }).from(hrPersonnelRecords),
@@ -942,6 +2752,13 @@ async function getHrSummary() {
   }
 }
 async function listHrPersonnel() {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrPersonnelSqlite();
+    } catch (err) {
+      wrapDbError("listHrPersonnel:sqlite", err);
+    }
+  }
   try {
     const rows = await db.select().from(hrPersonnelRecords).orderBy(hrPersonnelRecords.fullName);
     return rows.map((r) => ({
@@ -953,6 +2770,13 @@ async function listHrPersonnel() {
   }
 }
 async function upsertHrPersonnel(record) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await upsertHrPersonnelSqlite(record);
+    } catch (err) {
+      wrapDbError("upsertHrPersonnel:sqlite", err);
+    }
+  }
   try {
     const now = /* @__PURE__ */ new Date();
     const [saved] = await db.insert(hrPersonnelRecords).values({
@@ -1026,6 +2850,13 @@ async function upsertHrPersonnel(record) {
 }
 async function bulkUpsertHrPersonnel(records) {
   if (records.length === 0) return [];
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await bulkUpsertHrPersonnelSqlite(records);
+    } catch (err) {
+      wrapDbError("bulkUpsertHrPersonnel:sqlite", err);
+    }
+  }
   try {
     const savedItems = [];
     for (const record of records) {
@@ -1038,6 +2869,13 @@ async function bulkUpsertHrPersonnel(records) {
   }
 }
 async function listHr201Documents(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHr201DocumentsSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError("listHr201Documents:sqlite", err);
+    }
+  }
   try {
     const query = db.select({
       id: hr201Documents.id,
@@ -1064,6 +2902,13 @@ async function listHr201Documents(employeeKey) {
   }
 }
 async function createHr201Document(input) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHr201DocumentSqlite(input);
+    } catch (err) {
+      wrapDbError("createHr201Document:sqlite", err);
+    }
+  }
   try {
     const [inserted] = await db.insert(hr201Documents).values({
       employeeKey: input.employeeKey,
@@ -1087,6 +2932,13 @@ async function createHr201Document(input) {
   }
 }
 async function getHr201DocumentFile(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHr201DocumentFileSqlite(id);
+    } catch (err) {
+      wrapDbError("getHr201DocumentFile:sqlite", err);
+    }
+  }
   try {
     const [row] = await db.select({
       fileName: hr201Documents.fileName,
@@ -1099,6 +2951,13 @@ async function getHr201DocumentFile(id) {
   }
 }
 async function updateHr201DocumentStatus(id, verificationStatus, remarks) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHr201DocumentStatusSqlite(id, verificationStatus, remarks);
+    } catch (err) {
+      wrapDbError("updateHr201DocumentStatus:sqlite", err);
+    }
+  }
   try {
     const [updated] = await db.update(hr201Documents).set({
       verificationStatus,
@@ -1110,6 +2969,13 @@ async function updateHr201DocumentStatus(id, verificationStatus, remarks) {
   }
 }
 async function deleteHr201Document(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHr201DocumentSqlite(id);
+    } catch (err) {
+      wrapDbError("deleteHr201Document:sqlite", err);
+    }
+  }
   try {
     const deleted = await db.delete(hr201Documents).where(eq(hr201Documents.id, id)).returning({ id: hr201Documents.id });
     return deleted.length > 0;
@@ -1118,6 +2984,13 @@ async function deleteHr201Document(id) {
   }
 }
 async function listHrLeaveApplications() {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLeaveApplicationsSqlite();
+    } catch (err) {
+      wrapDbError("listHrLeaveApplications:sqlite", err);
+    }
+  }
   try {
     const rows = await db.select().from(hrLeaveApplications).orderBy(desc(hrLeaveApplications.createdAt));
     return rows.map(mapLeaveRow);
@@ -1126,10 +2999,17 @@ async function listHrLeaveApplications() {
   }
 }
 async function createHrLeaveApplication(input) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHrLeaveApplicationSqlite(input);
+    } catch (err) {
+      wrapDbError("createHrLeaveApplication:sqlite", err);
+    }
+  }
   try {
     const year = Number(input.dateFiled.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
     const updated = await db.transaction(async (tx) => {
-      const tempControl = `TMP-LA-${randomUUID()}`;
+      const tempControl = `TMP-LA-${randomUUID2()}`;
       const [inserted] = await tx.insert(hrLeaveApplications).values({
         controlNo: tempControl,
         ...input,
@@ -1145,6 +3025,13 @@ async function createHrLeaveApplication(input) {
   }
 }
 async function updateHrLeaveStatus(id, params) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrLeaveStatusSqlite(id, params);
+    } catch (err) {
+      wrapDbError("updateHrLeaveStatus:sqlite", err);
+    }
+  }
   try {
     const now = /* @__PURE__ */ new Date();
     const updates = {
@@ -1166,6 +3053,13 @@ async function updateHrLeaveStatus(id, params) {
   }
 }
 async function deleteHrLeaveApplication(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrLeaveApplicationSqlite(id);
+    } catch (err) {
+      wrapDbError("deleteHrLeaveApplication:sqlite", err);
+    }
+  }
   try {
     const deleted = await db.delete(hrLeaveApplications).where(eq(hrLeaveApplications.id, id)).returning({ id: hrLeaveApplications.id });
     return deleted.length > 0;
@@ -1174,6 +3068,13 @@ async function deleteHrLeaveApplication(id) {
   }
 }
 async function listHrTravelAuthorities() {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrTravelAuthoritiesSqlite();
+    } catch (err) {
+      wrapDbError("listHrTravelAuthorities:sqlite", err);
+    }
+  }
   try {
     const rows = await db.select().from(hrTravelAuthorities).orderBy(desc(hrTravelAuthorities.createdAt));
     return rows.map(mapTravelRow);
@@ -1182,10 +3083,17 @@ async function listHrTravelAuthorities() {
   }
 }
 async function createHrTravelAuthority(input) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHrTravelAuthoritySqlite(input);
+    } catch (err) {
+      wrapDbError("createHrTravelAuthority:sqlite", err);
+    }
+  }
   try {
     const year = Number(input.dateFiled.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
     const updated = await db.transaction(async (tx) => {
-      const tempControl = `TMP-AT-${randomUUID()}`;
+      const tempControl = `TMP-AT-${randomUUID2()}`;
       const [inserted] = await tx.insert(hrTravelAuthorities).values({
         controlNo: tempControl,
         ...input,
@@ -1201,6 +3109,13 @@ async function createHrTravelAuthority(input) {
   }
 }
 async function updateHrTravelStatus(id, params) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrTravelStatusSqlite(id, params);
+    } catch (err) {
+      wrapDbError("updateHrTravelStatus:sqlite", err);
+    }
+  }
   try {
     const now = /* @__PURE__ */ new Date();
     const updates = {
@@ -1222,6 +3137,13 @@ async function updateHrTravelStatus(id, params) {
   }
 }
 async function deleteHrTravelAuthority(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrTravelAuthoritySqlite(id);
+    } catch (err) {
+      wrapDbError("deleteHrTravelAuthority:sqlite", err);
+    }
+  }
   try {
     const deleted = await db.delete(hrTravelAuthorities).where(eq(hrTravelAuthorities.id, id)).returning({ id: hrTravelAuthorities.id });
     return deleted.length > 0;
@@ -1248,6 +3170,13 @@ function mapAccountRow(row) {
   };
 }
 async function getHrPersonnelByKey(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrPersonnelByKeySqlite(employeeKey);
+    } catch (err) {
+      wrapDbError("getHrPersonnelByKey:sqlite", err);
+    }
+  }
   try {
     const [row] = await db.select().from(hrPersonnelRecords).where(eq(hrPersonnelRecords.employeeKey, employeeKey)).limit(1);
     if (!row) return null;
@@ -1260,6 +3189,13 @@ async function getHrPersonnelByKey(employeeKey) {
   }
 }
 async function findHrPersonnelByEmail(email) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await findHrPersonnelByEmailSqlite(email);
+    } catch (err) {
+      wrapDbError("findHrPersonnelByEmail:sqlite", err);
+    }
+  }
   try {
     const clean = email.trim().toLowerCase();
     if (!clean) return [];
@@ -1273,6 +3209,13 @@ async function findHrPersonnelByEmail(email) {
   }
 }
 async function updateHrPersonnelSelfService(employeeKey, fallbackMeta, updates) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrPersonnelSelfServiceSqlite(employeeKey, fallbackMeta, updates);
+    } catch (err) {
+      wrapDbError("updateHrPersonnelSelfService:sqlite", err);
+    }
+  }
   try {
     const now = /* @__PURE__ */ new Date();
     const existing = await getHrPersonnelByKey(employeeKey);
@@ -1301,6 +3244,13 @@ async function updateHrPersonnelSelfService(employeeKey, fallbackMeta, updates) 
   }
 }
 async function getHr201DocumentById(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHr201DocumentByIdSqlite(id);
+    } catch (err) {
+      wrapDbError("getHr201DocumentById:sqlite", err);
+    }
+  }
   try {
     const [row] = await db.select({
       id: hr201Documents.id,
@@ -1316,6 +3266,13 @@ async function getHr201DocumentById(id) {
   }
 }
 async function listHrLeaveApplicationsForEmployee(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLeaveApplicationsForEmployeeSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError("listHrLeaveApplicationsForEmployee:sqlite", err);
+    }
+  }
   try {
     const rows = await db.select().from(hrLeaveApplications).where(eq(hrLeaveApplications.employeeKey, employeeKey)).orderBy(desc(hrLeaveApplications.createdAt));
     return rows.map(mapLeaveRow);
@@ -1324,6 +3281,13 @@ async function listHrLeaveApplicationsForEmployee(employeeKey) {
   }
 }
 async function getHrLeaveById(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrLeaveByIdSqlite(id);
+    } catch (err) {
+      wrapDbError("getHrLeaveById:sqlite", err);
+    }
+  }
   try {
     const [row] = await db.select().from(hrLeaveApplications).where(eq(hrLeaveApplications.id, id)).limit(1);
     return row ? mapLeaveRow(row) : null;
@@ -1332,6 +3296,13 @@ async function getHrLeaveById(id) {
   }
 }
 async function listHrTravelAuthoritiesForEmployee(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrTravelAuthoritiesForEmployeeSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError("listHrTravelAuthoritiesForEmployee:sqlite", err);
+    }
+  }
   try {
     const rows = await db.select().from(hrTravelAuthorities).where(eq(hrTravelAuthorities.employeeKey, employeeKey)).orderBy(desc(hrTravelAuthorities.createdAt));
     return rows.map(mapTravelRow);
@@ -1340,6 +3311,13 @@ async function listHrTravelAuthoritiesForEmployee(employeeKey) {
   }
 }
 async function getHrTravelById(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrTravelByIdSqlite(id);
+    } catch (err) {
+      wrapDbError("getHrTravelById:sqlite", err);
+    }
+  }
   try {
     const [row] = await db.select().from(hrTravelAuthorities).where(eq(hrTravelAuthorities.id, id)).limit(1);
     return row ? mapTravelRow(row) : null;
@@ -1348,6 +3326,13 @@ async function getHrTravelById(id) {
   }
 }
 async function listHrEmployeeAccounts() {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrEmployeeAccountsSqlite();
+    } catch (err) {
+      wrapDbError("listHrEmployeeAccounts:sqlite", err);
+    }
+  }
   try {
     const rows = await db.select().from(hrEmployeeAccounts).orderBy(hrEmployeeAccounts.employeeName);
     return rows.map(mapAccountRow);
@@ -1356,6 +3341,13 @@ async function listHrEmployeeAccounts() {
   }
 }
 async function getHrEmployeeAccountByKey(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrEmployeeAccountByKeySqlite(employeeKey);
+    } catch (err) {
+      wrapDbError("getHrEmployeeAccountByKey:sqlite", err);
+    }
+  }
   try {
     const [row] = await db.select().from(hrEmployeeAccounts).where(eq(hrEmployeeAccounts.employeeKey, employeeKey)).limit(1);
     return row || null;
@@ -1364,6 +3356,13 @@ async function getHrEmployeeAccountByKey(employeeKey) {
   }
 }
 async function getHrEmployeeAccountByLogin(identifier) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrEmployeeAccountByLoginSqlite(identifier);
+    } catch (err) {
+      wrapDbError("getHrEmployeeAccountByLogin:sqlite", err);
+    }
+  }
   try {
     const clean = identifier.trim().toLowerCase();
     if (!clean) return null;
@@ -1382,6 +3381,13 @@ async function getHrEmployeeAccountByLogin(identifier) {
   }
 }
 async function getHrEmployeeAccountByGoogleEmail(email) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrEmployeeAccountByGoogleEmailSqlite(email);
+    } catch (err) {
+      wrapDbError("getHrEmployeeAccountByGoogleEmail:sqlite", err);
+    }
+  }
   try {
     const clean = email.trim().toLowerCase();
     if (!clean) return null;
@@ -1397,6 +3403,16 @@ async function getHrEmployeeAccountByGoogleEmail(email) {
   }
 }
 async function upsertHrEmployeeAccount(input) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await upsertHrEmployeeAccountSqlite(input);
+    } catch (err) {
+      if (err instanceof Error && /already assigned/i.test(err.message)) {
+        throw err;
+      }
+      wrapDbError("upsertHrEmployeeAccount:sqlite", err);
+    }
+  }
   try {
     const now = /* @__PURE__ */ new Date();
     const existing = await getHrEmployeeAccountByKey(input.employeeKey);
@@ -1439,6 +3455,13 @@ async function upsertHrEmployeeAccount(input) {
   }
 }
 async function updateHrEmployeePassword(employeeKey, passwordHash, mustChangePassword = false) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrEmployeePasswordSqlite(employeeKey, passwordHash, mustChangePassword);
+    } catch (err) {
+      wrapDbError("updateHrEmployeePassword:sqlite", err);
+    }
+  }
   try {
     const updated = await db.update(hrEmployeeAccounts).set({
       passwordHash,
@@ -1451,6 +3474,10 @@ async function updateHrEmployeePassword(employeeKey, passwordHash, mustChangePas
   }
 }
 async function touchHrEmployeeLastLogin(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    await touchHrEmployeeLastLoginSqlite(employeeKey);
+    return;
+  }
   try {
     await db.update(hrEmployeeAccounts).set({ lastLoginAt: (/* @__PURE__ */ new Date()).toISOString() }).where(eq(hrEmployeeAccounts.employeeKey, employeeKey));
   } catch (err) {
@@ -1458,6 +3485,13 @@ async function touchHrEmployeeLastLogin(employeeKey) {
   }
 }
 async function deleteHrEmployeeAccount(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrEmployeeAccountSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError("deleteHrEmployeeAccount:sqlite", err);
+    }
+  }
   try {
     const deleted = await db.delete(hrEmployeeAccounts).where(eq(hrEmployeeAccounts.employeeKey, employeeKey)).returning({ id: hrEmployeeAccounts.id });
     return deleted.length > 0;
@@ -1465,11 +3499,684 @@ async function deleteHrEmployeeAccount(employeeKey) {
     wrapDbError("deleteHrEmployeeAccount", err);
   }
 }
+async function listHrLocatorSlips() {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLocatorSlipsSqlite();
+    } catch (err) {
+      wrapDbError("listHrLocatorSlips:sqlite", err);
+    }
+  }
+  return await listHrLocatorSlipsSqlite();
+}
+async function listHrLocatorSlipsForEmployee(employeeKey) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await listHrLocatorSlipsForEmployeeSqlite(employeeKey);
+    } catch (err) {
+      wrapDbError("listHrLocatorSlipsForEmployee:sqlite", err);
+    }
+  }
+  return await listHrLocatorSlipsForEmployeeSqlite(employeeKey);
+}
+async function getHrLocatorById(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await getHrLocatorByIdSqlite(id);
+    } catch (err) {
+      wrapDbError("getHrLocatorById:sqlite", err);
+    }
+  }
+  return await getHrLocatorByIdSqlite(id);
+}
+async function createHrLocatorSlip(input) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await createHrLocatorSlipSqlite(input);
+    } catch (err) {
+      wrapDbError("createHrLocatorSlip:sqlite", err);
+    }
+  }
+  return await createHrLocatorSlipSqlite(input);
+}
+async function updateHrLocatorStatus(id, payload) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHrLocatorStatusSqlite(id, payload);
+    } catch (err) {
+      wrapDbError("updateHrLocatorStatus:sqlite", err);
+    }
+  }
+  return await updateHrLocatorStatusSqlite(id, payload);
+}
+async function deleteHrLocatorSlip(id) {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await deleteHrLocatorSlipSqlite(id);
+    } catch (err) {
+      wrapDbError("deleteHrLocatorSlip:sqlite", err);
+    }
+  }
+  return await deleteHrLocatorSlipSqlite(id);
+}
 
-// src/utils/employeeAuthServer.ts
+// src/routes/schoolHeadRoutes.ts
 import crypto from "node:crypto";
 import fs2 from "node:fs";
 import path2 from "node:path";
+import express from "express";
+var SESSION_TTL_MS = 12 * 60 * 60 * 1e3;
+var LOGIN_WINDOW_MS = 10 * 60 * 1e3;
+var MAX_LOGIN_ATTEMPTS = 6;
+var SCRYPT_KEYLEN = 64;
+var schoolHeadSessions = /* @__PURE__ */ new Map();
+var loginAttempts = /* @__PURE__ */ new Map();
+var sseClients = /* @__PURE__ */ new Set();
+function emitSchoolHeadFilingEvent(event) {
+  const payload = JSON.stringify({
+    ...event,
+    timestamp: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  for (const client of sseClients) {
+    try {
+      client.write(`data: ${payload}
+
+`);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+function str2(val, maxLen = 400) {
+  return String(val ?? "").trim().slice(0, maxLen);
+}
+function parsePositiveInt(raw) {
+  const s3 = String(raw ?? "").trim();
+  if (!/^\d+$/.test(s3)) return null;
+  const n = Number(s3);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+function extractBearer(req) {
+  const authHeader = String(req.headers.authorization || "");
+  if (!authHeader.startsWith("Bearer ")) return "";
+  return authHeader.slice(7).trim();
+}
+function hashPasswordScrypt(password, saltHex) {
+  const salt = saltHex ? Buffer.from(saltHex, "hex") : crypto.randomBytes(16);
+  const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+  return { salt: salt.toString("hex"), hash: derived.toString("hex") };
+}
+function verifyPasswordScrypt(password, saltHex, expectedHashHex) {
+  try {
+    const { hash } = hashPasswordScrypt(password, saltHex);
+    const actual = Buffer.from(hash, "hex");
+    const expected = Buffer.from(expectedHashHex, "hex");
+    if (actual.length !== expected.length) return false;
+    return crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
+function safeEqualStrings(a, b) {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) {
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+function normalizeAnswer(answer) {
+  return String(answer || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+function cleanupExpiredSessions() {
+  const now = Date.now();
+  for (const [token, rec] of schoolHeadSessions.entries()) {
+    if (rec.expiresAt <= now) schoolHeadSessions.delete(token);
+  }
+}
+function checkRateLimit(key) {
+  const now = Date.now();
+  const entry = loginAttempts.get(key);
+  if (!entry || entry.resetAt <= now) {
+    loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= MAX_LOGIN_ATTEMPTS) return false;
+  entry.count += 1;
+  return true;
+}
+function clearRateLimit(key) {
+  loginAttempts.delete(key);
+}
+function buildPendingItems(leaves, travels, locators) {
+  const items = [];
+  for (const l of leaves) {
+    if (l.status !== "Pending" && l.status !== "Endorsed") continue;
+    items.push({
+      kind: "leave",
+      id: l.id,
+      controlNo: l.controlNo,
+      employeeKey: l.employeeKey,
+      employeeName: l.employeeName,
+      empNo: l.empNo,
+      department: l.department,
+      positionTitle: l.positionTitle,
+      dateFiled: l.dateFiled,
+      summary: `${l.leaveTypeLabel} \u2022 ${l.workingDays} working day${l.workingDays === 1 ? "" : "s"}${l.withPay ? " (With Pay)" : ""}`,
+      dateLabel: formatShortDateRange(l.startDate, l.endDate),
+      startDate: l.startDate,
+      endDate: l.endDate,
+      status: l.status,
+      createdAt: l.createdAt,
+      raw: l,
+      rawItem: l
+    });
+  }
+  for (const t of travels) {
+    if (t.status !== "Pending" && t.status !== "Endorsed") continue;
+    items.push({
+      kind: "travel",
+      id: t.id,
+      controlNo: t.controlNo,
+      employeeKey: t.employeeKey,
+      employeeName: t.employeeName,
+      empNo: t.empNo,
+      department: t.department,
+      positionTitle: t.positionTitle,
+      dateFiled: t.dateFiled,
+      summary: `Travel Authority (${t.travelType}) \u2014 ${t.destination}`,
+      dateLabel: formatShortDateRange(t.startDate, t.endDate),
+      startDate: t.startDate,
+      endDate: t.endDate,
+      status: t.status,
+      createdAt: t.createdAt,
+      raw: t,
+      rawItem: t
+    });
+  }
+  for (const loc of locators) {
+    if (loc.status !== "Pending" && loc.status !== "Endorsed") continue;
+    items.push({
+      kind: "locator",
+      id: loc.id,
+      controlNo: loc.controlNo,
+      employeeKey: loc.employeeKey,
+      employeeName: loc.employeeName,
+      empNo: loc.empNo,
+      department: loc.department,
+      positionTitle: loc.positionTitle,
+      dateFiled: loc.dateFiled,
+      summary: `Locator Slip (${loc.locatorType}) \u2014 ${loc.destination}`,
+      dateLabel: `${loc.locatorDate}${loc.timeRange ? ` (${loc.timeRange})` : ""}`,
+      startDate: loc.locatorDate,
+      endDate: loc.locatorDate,
+      status: loc.status,
+      createdAt: loc.createdAt,
+      raw: loc,
+      rawItem: loc
+    });
+  }
+  items.sort((a, b) => (b.createdAt || b.dateFiled).localeCompare(a.createdAt || a.dateFiled));
+  return items;
+}
+function createSchoolHeadRouter(dataDir, getSchoolHeader) {
+  const router = express.Router();
+  const authFile = path2.join(dataDir, "school-head-auth.json");
+  const loadCred = () => {
+    try {
+      if (!fs2.existsSync(authFile)) return null;
+      const parsed = JSON.parse(fs2.readFileSync(authFile, "utf8"));
+      if (!parsed?.username || !parsed?.salt || !parsed?.hash) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+  const saveCred = (cred) => {
+    fs2.mkdirSync(dataDir, { recursive: true });
+    fs2.writeFileSync(authFile, JSON.stringify(cred, null, 2), "utf8");
+  };
+  const getEnvCred = () => {
+    const pw = (process.env.SCHOOL_HEAD_PASSWORD || "").trim();
+    if (!pw) return null;
+    return {
+      username: (process.env.SCHOOL_HEAD_USERNAME || "principal").trim(),
+      password: pw,
+      displayName: (process.env.SCHOOL_HEAD_NAME || "").trim(),
+      title: (process.env.SCHOOL_HEAD_TITLE || "School Principal").trim()
+    };
+  };
+  const requireSchoolHeadAuth = (req, res, next) => {
+    cleanupExpiredSessions();
+    const token = extractBearer(req);
+    if (!token) {
+      res.status(401).json({ error: "School Head sign-in required." });
+      return;
+    }
+    const session = schoolHeadSessions.get(token);
+    if (!session || session.expiresAt <= Date.now()) {
+      res.status(401).json({ error: "Your School Head session has expired. Please sign in again." });
+      return;
+    }
+    req.schoolHeadSession = session;
+    next();
+  };
+  router.get("/auth/status", async (req, res) => {
+    cleanupExpiredSessions();
+    const envCred = getEnvCred();
+    const stored = loadCred();
+    const header = await getSchoolHeader().catch(() => null);
+    const token = extractBearer(req);
+    const session = token ? schoolHeadSessions.get(token) : void 0;
+    const isAuth = Boolean(session && session.expiresAt > Date.now());
+    res.json({
+      needsSetup: !envCred && !stored,
+      configuredViaEnv: Boolean(envCred),
+      hasSecurityQuestions: Boolean(stored?.securityQuestions?.length === 2),
+      authenticated: isAuth,
+      username: isAuth ? session.username : "",
+      displayName: isAuth ? session.displayName : "",
+      title: isAuth ? session.title : "",
+      defaultSignatoryName: stored?.displayName || envCred?.displayName || header?.approvedByName || "",
+      defaultSignatoryTitle: stored?.title || envCred?.title || header?.approvedByTitle || "School Principal"
+    });
+  });
+  router.post("/auth/setup", (req, res) => {
+    const envCred = getEnvCred();
+    if (envCred || loadCred()) {
+      res.status(409).json({ error: "School Head account is already configured." });
+      return;
+    }
+    const b = req.body || {};
+    const username = str2(b.username, 60);
+    const displayName = str2(b.displayName, 140);
+    const title = str2(b.title, 120) || "School Principal";
+    const password = String(b.password || "");
+    const rawQuestions = b.securityQuestions;
+    if (username.length < 3 || !/^[a-zA-Z0-9._-]+$/.test(username)) {
+      res.status(400).json({ error: "Username must be at least 3 letters, numbers, dots, or underscores." });
+      return;
+    }
+    if (!displayName) {
+      res.status(400).json({ error: "Full name of the School Head is required." });
+      return;
+    }
+    if (password.length < 8) {
+      res.status(400).json({ error: "Password must be at least 8 characters long." });
+      return;
+    }
+    if (!Array.isArray(rawQuestions) || rawQuestions.length !== 2) {
+      res.status(400).json({ error: "Please provide 2 distinct security questions and answers." });
+      return;
+    }
+    const questions = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const q of rawQuestions) {
+      const qText = str2(q?.question, 220);
+      const aNorm = normalizeAnswer(str2(q?.answer, 200));
+      if (qText.length < 5 || aNorm.length < 2) {
+        res.status(400).json({ error: "Each security question and answer must be filled in." });
+        return;
+      }
+      if (seen.has(qText.toLowerCase())) {
+        res.status(400).json({ error: "Please pick 2 different security questions." });
+        return;
+      }
+      seen.add(qText.toLowerCase());
+      const hashedAns = hashPasswordScrypt(aNorm);
+      questions.push({ question: qText, salt: hashedAns.salt, hash: hashedAns.hash });
+    }
+    const hashedPw = hashPasswordScrypt(password);
+    const cred = {
+      username,
+      displayName,
+      title,
+      salt: hashedPw.salt,
+      hash: hashedPw.hash,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      securityQuestions: questions
+    };
+    saveCred(cred);
+    const token = crypto.randomBytes(32).toString("hex");
+    const session = {
+      token,
+      username,
+      displayName,
+      title,
+      role: "school_head",
+      expiresAt: Date.now() + SESSION_TTL_MS
+    };
+    schoolHeadSessions.set(token, session);
+    const { token: _t, expiresAt: _e, ...publicSession } = session;
+    res.status(201).json({ token, session: publicSession });
+  });
+  router.post("/auth/login", async (req, res) => {
+    const ipKey = req.ip || "local";
+    if (!checkRateLimit(ipKey)) {
+      res.status(429).json({ error: "Too many sign-in attempts. Please wait a few minutes." });
+      return;
+    }
+    const b = req.body || {};
+    const username = str2(b.username, 60);
+    const password = String(b.password || "");
+    if (!username || !password) {
+      res.status(400).json({ error: "Username and password are required." });
+      return;
+    }
+    const envCred = getEnvCred();
+    const stored = loadCred();
+    const header = await getSchoolHeader().catch(() => null);
+    let matched = null;
+    if (envCred && safeEqualStrings(username.toLowerCase(), envCred.username.toLowerCase())) {
+      if (safeEqualStrings(password, envCred.password)) {
+        matched = {
+          username: envCred.username,
+          displayName: envCred.displayName || header?.approvedByName || "School Head",
+          title: envCred.title || header?.approvedByTitle || "School Principal",
+          role: "school_head"
+        };
+      }
+    } else if (stored && safeEqualStrings(username.toLowerCase(), stored.username.toLowerCase())) {
+      if (verifyPasswordScrypt(password, stored.salt, stored.hash)) {
+        matched = {
+          username: stored.username,
+          displayName: stored.displayName || header?.approvedByName || "School Head",
+          title: stored.title || header?.approvedByTitle || "School Principal",
+          role: "school_head"
+        };
+      }
+    }
+    if (!matched) {
+      res.status(401).json({ error: "Invalid School Head username or password." });
+      return;
+    }
+    clearRateLimit(ipKey);
+    const token = crypto.randomBytes(32).toString("hex");
+    const session = {
+      ...matched,
+      token,
+      expiresAt: Date.now() + SESSION_TTL_MS
+    };
+    schoolHeadSessions.set(token, session);
+    const { token: _t, expiresAt: _e, ...publicSession } = session;
+    res.json({ token, session: publicSession });
+  });
+  router.post("/auth/logout", (req, res) => {
+    const token = extractBearer(req);
+    if (token) schoolHeadSessions.delete(token);
+    res.json({ ok: true });
+  });
+  router.post("/auth/forgot-password/questions", (req, res) => {
+    const stored = loadCred();
+    if (!stored || !stored.securityQuestions || stored.securityQuestions.length !== 2) {
+      res.status(404).json({ error: "Password recovery is not configured for this School Head account." });
+      return;
+    }
+    const username = str2(req.body?.username, 60);
+    if (!username || username.toLowerCase() !== stored.username.toLowerCase()) {
+      res.status(404).json({ error: "School Head username not found." });
+      return;
+    }
+    res.json({
+      username: stored.username,
+      questions: stored.securityQuestions.map((q) => q.question)
+    });
+  });
+  router.post("/auth/forgot-password/reset", (req, res) => {
+    const stored = loadCred();
+    if (!stored || !stored.securityQuestions || stored.securityQuestions.length !== 2) {
+      res.status(404).json({ error: "Password recovery is not configured." });
+      return;
+    }
+    const b = req.body || {};
+    const username = str2(b.username, 60);
+    const answers = Array.isArray(b.answers) ? b.answers : [];
+    const newPassword = String(b.newPassword || "");
+    if (username.toLowerCase() !== stored.username.toLowerCase()) {
+      res.status(400).json({ error: "Invalid School Head username." });
+      return;
+    }
+    if (answers.length !== 2 || newPassword.length < 8) {
+      res.status(400).json({ error: "Answer both questions and provide a password of at least 8 characters." });
+      return;
+    }
+    for (let i = 0; i < 2; i += 1) {
+      const q = stored.securityQuestions[i];
+      if (!verifyPasswordScrypt(normalizeAnswer(String(answers[i] || "")), q.salt, q.hash)) {
+        res.status(401).json({ error: "One or more security answers are incorrect." });
+        return;
+      }
+    }
+    const hashedPw = hashPasswordScrypt(newPassword);
+    saveCred({
+      ...stored,
+      salt: hashedPw.salt,
+      hash: hashedPw.hash,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    res.json({ ok: true });
+  });
+  router.get("/events", requireSchoolHeadAuth, (req, res) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+    sseClients.add(res);
+    res.write(`data: ${JSON.stringify({ type: "heartbeat", timestamp: (/* @__PURE__ */ new Date()).toISOString() })}
+
+`);
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(`data: ${JSON.stringify({ type: "heartbeat", timestamp: (/* @__PURE__ */ new Date()).toISOString() })}
+
+`);
+      } catch {
+        clearInterval(keepAlive);
+        sseClients.delete(res);
+      }
+    }, 25e3);
+    req.on("close", () => {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    });
+  });
+  router.get("/pending", requireSchoolHeadAuth, async (_req, res) => {
+    try {
+      const [leaves, travels, locators] = await Promise.all([
+        listHrLeaveApplications(),
+        listHrTravelAuthorities(),
+        listHrLocatorSlips()
+      ]);
+      const pendingItems = buildPendingItems(leaves, travels, locators);
+      res.json({ pendingItems, pendingCount: pendingItems.length });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to load pending requests."
+      });
+    }
+  });
+  router.get("/dashboard", requireSchoolHeadAuth, async (req, res) => {
+    try {
+      const [leaves, travels, locators, personnel, schoolHeader] = await Promise.all([
+        listHrLeaveApplications(),
+        listHrTravelAuthorities(),
+        listHrLocatorSlips(),
+        listHrPersonnel(),
+        getSchoolHeader()
+      ]);
+      const pendingItems = buildPendingItems(leaves, travels, locators);
+      const recentHistory = [
+        ...leaves.filter((l) => l.status !== "Pending" && l.status !== "Endorsed").map((l) => ({
+          kind: "leave",
+          id: l.id,
+          controlNo: l.controlNo,
+          employeeKey: l.employeeKey,
+          employeeName: l.employeeName,
+          empNo: l.empNo,
+          department: l.department,
+          positionTitle: l.positionTitle,
+          dateFiled: l.dateFiled,
+          summary: l.leaveTypeLabel,
+          dateLabel: formatShortDateRange(l.startDate, l.endDate),
+          status: l.status,
+          createdAt: l.decidedAt || l.updatedAt,
+          raw: l,
+          rawItem: l
+        })),
+        ...travels.filter((t) => t.status !== "Pending" && t.status !== "Endorsed").map((t) => ({
+          kind: "travel",
+          id: t.id,
+          controlNo: t.controlNo,
+          employeeKey: t.employeeKey,
+          employeeName: t.employeeName,
+          empNo: t.empNo,
+          department: t.department,
+          positionTitle: t.positionTitle,
+          dateFiled: t.dateFiled,
+          summary: t.destination,
+          dateLabel: formatShortDateRange(t.startDate, t.endDate),
+          status: t.status,
+          createdAt: t.decidedAt || t.updatedAt,
+          raw: t,
+          rawItem: t
+        })),
+        ...locators.filter((loc) => loc.status !== "Pending" && loc.status !== "Endorsed").map((loc) => ({
+          kind: "locator",
+          id: loc.id,
+          controlNo: loc.controlNo,
+          employeeKey: loc.employeeKey,
+          employeeName: loc.employeeName,
+          empNo: loc.empNo,
+          department: loc.department,
+          positionTitle: loc.positionTitle,
+          dateFiled: loc.dateFiled,
+          summary: loc.destination,
+          dateLabel: loc.locatorDate,
+          status: loc.status,
+          createdAt: loc.decidedAt || loc.updatedAt,
+          raw: loc,
+          rawItem: loc
+        }))
+      ].sort((a, b) => (b.createdAt || b.dateFiled).localeCompare(a.createdAt || a.dateFiled)).slice(0, 30);
+      const { token: _t, expiresAt: _e, ...publicSession } = req.schoolHeadSession;
+      const payload = {
+        session: publicSession,
+        pendingItems,
+        recentHistory,
+        leaves,
+        travels,
+        locators,
+        personnel,
+        schoolHeader,
+        pendingCount: pendingItems.length,
+        counts: {
+          pendingLeaves: pendingItems.filter((i) => i.kind === "leave").length,
+          pendingTravels: pendingItems.filter((i) => i.kind === "travel").length,
+          pendingLocators: pendingItems.filter((i) => i.kind === "locator").length,
+          totalPending: pendingItems.length
+        }
+      };
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to load School Head dashboard."
+      });
+    }
+  });
+  router.post("/decide", requireSchoolHeadAuth, async (req, res) => {
+    try {
+      const b = req.body || {};
+      const kind = str2(b.kind, 20);
+      const id = parsePositiveInt(b.id);
+      if (kind !== "leave" && kind !== "travel" && kind !== "locator" || !id) {
+        res.status(400).json({ error: "Valid request kind and ID are required." });
+        return;
+      }
+      const decision = str2(b.decision, 30);
+      if (decision !== "Approved" && decision !== "Disapproved") {
+        res.status(400).json({ error: "Decision must be Approved or Disapproved." });
+        return;
+      }
+      const remarksCheck = validateDecisionPayload(decision, str2(b.remarks, 600));
+      if (!remarksCheck.ok) {
+        res.status(400).json({ error: remarksCheck.error });
+        return;
+      }
+      const schoolHeader = await getSchoolHeader().catch(() => null);
+      const session = req.schoolHeadSession;
+      const approverName = session.displayName && session.displayName !== "School Head" ? session.displayName : schoolHeader?.approvedByName || session.displayName || "School Head";
+      let updated = null;
+      if (kind === "leave") {
+        const existing = await getHrLeaveById(id);
+        if (!existing) {
+          res.status(404).json({ error: "Leave application not found." });
+          return;
+        }
+        updated = await updateHrLeaveStatus(id, {
+          status: decision,
+          approverName,
+          approverRemarks: remarksCheck.remarks || ""
+        });
+      } else if (kind === "travel") {
+        const existing = await getHrTravelById(id);
+        if (!existing) {
+          res.status(404).json({ error: "Travel authority not found." });
+          return;
+        }
+        updated = await updateHrTravelStatus(id, {
+          status: decision,
+          approverName,
+          approverRemarks: remarksCheck.remarks || ""
+        });
+      } else {
+        const existing = await getHrLocatorById(id);
+        if (!existing) {
+          res.status(404).json({ error: "Locator slip not found." });
+          return;
+        }
+        updated = await updateHrLocatorStatus(id, {
+          status: decision,
+          approverName,
+          approverRemarks: remarksCheck.remarks || ""
+        });
+      }
+      if (!updated) {
+        res.status(404).json({ error: "Request could not be updated." });
+        return;
+      }
+      emitSchoolHeadFilingEvent({
+        type: "filing_updated",
+        kind,
+        id: updated.id,
+        controlNo: updated.controlNo,
+        employeeName: updated.employeeName,
+        status: updated.status
+      });
+      const [leaves, travels, locators] = await Promise.all([
+        listHrLeaveApplications(),
+        listHrTravelAuthorities(),
+        listHrLocatorSlips()
+      ]);
+      const pendingItems = buildPendingItems(leaves, travels, locators);
+      res.json({
+        item: updated,
+        pendingItems,
+        pendingCount: pendingItems.length
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to save decision."
+      });
+    }
+  });
+  return router;
+}
+
+// src/utils/employeeAuthServer.ts
+import crypto2 from "node:crypto";
+import fs3 from "node:fs";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 var SCRYPT_KEY_LEN = 64;
 var FIREBASE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
@@ -1479,15 +4186,15 @@ function getFirebaseProjectId() {
   if (cachedFirebaseProjectId) return cachedFirebaseProjectId;
   try {
     const currentFile2 = typeof __filename === "string" && __filename ? __filename : fileURLToPath(import.meta.url);
-    const currentDir2 = path2.dirname(currentFile2);
+    const currentDir2 = path3.dirname(currentFile2);
     const candidates = [
-      path2.resolve(process.cwd(), "firebase-applet-config.json"),
-      path2.resolve(currentDir2, "../../firebase-applet-config.json"),
-      path2.resolve(currentDir2, "../firebase-applet-config.json")
+      path3.resolve(process.cwd(), "firebase-applet-config.json"),
+      path3.resolve(currentDir2, "../../firebase-applet-config.json"),
+      path3.resolve(currentDir2, "../firebase-applet-config.json")
     ];
     for (const file of candidates) {
-      if (fs2.existsSync(file)) {
-        const parsed = JSON.parse(fs2.readFileSync(file, "utf8"));
+      if (fs3.existsSync(file)) {
+        const parsed = JSON.parse(fs3.readFileSync(file, "utf8"));
         if (parsed.projectId) {
           cachedFirebaseProjectId = parsed.projectId;
           return parsed.projectId;
@@ -1499,8 +4206,8 @@ function getFirebaseProjectId() {
   return process.env.FIREBASE_PROJECT_ID || "";
 }
 function hashEmployeePassword(password) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, SCRYPT_KEY_LEN).toString("hex");
+  const salt = crypto2.randomBytes(16).toString("hex");
+  const derived = crypto2.scryptSync(password, salt, SCRYPT_KEY_LEN).toString("hex");
   return `scrypt:${salt}:${derived}`;
 }
 function verifyEmployeePassword(password, storedHash) {
@@ -1511,15 +4218,15 @@ function verifyEmployeePassword(password, storedHash) {
   if (!salt || !hexHash) return false;
   try {
     const expected = Buffer.from(hexHash, "hex");
-    const actual = crypto.scryptSync(password, salt, expected.length);
+    const actual = crypto2.scryptSync(password, salt, expected.length);
     if (expected.length !== actual.length) return false;
-    return crypto.timingSafeEqual(expected, actual);
+    return crypto2.timingSafeEqual(expected, actual);
   } catch {
     return false;
   }
 }
 function generateOpaqueSessionToken() {
-  return crypto.randomBytes(32).toString("base64url");
+  return crypto2.randomBytes(32).toString("base64url");
 }
 async function fetchGooglePublicCerts() {
   const now = Date.now();
@@ -1561,7 +4268,7 @@ async function verifyFirebaseIdToken(idToken) {
   if (!certPem) {
     throw new Error("Google sign-in certificate not recognized.");
   }
-  const verifier = crypto.createVerify("RSA-SHA256");
+  const verifier = crypto2.createVerify("RSA-SHA256");
   verifier.update(`${headerB64}.${payloadB64}`);
   verifier.end();
   const sigNorm = signatureB64.replace(/-/g, "+").replace(/_/g, "/");
@@ -1656,8 +4363,8 @@ function pickSelfServiceProfileFields(input) {
 
 // src/routes/hrRoutes.ts
 var VALID_201_CATEGORIES = new Set(HR_201_CHECKLIST.map((c) => c.id));
-var VALID_DOC_STATUSES = /* @__PURE__ */ new Set(["Pending", "Verified", "Needs Renewal"]);
-var VALID_REQUEST_STATUSES = /* @__PURE__ */ new Set([
+var VALID_DOC_STATUSES2 = /* @__PURE__ */ new Set(["Pending", "Verified", "Needs Renewal"]);
+var VALID_REQUEST_STATUSES2 = /* @__PURE__ */ new Set([
   "Pending",
   "Endorsed",
   "Approved",
@@ -1665,16 +4372,16 @@ var VALID_REQUEST_STATUSES = /* @__PURE__ */ new Set([
   "Cancelled",
   "Completed"
 ]);
-function str(val, maxLen = 400) {
+function str3(val, maxLen = 400) {
   return String(val ?? "").trim().slice(0, maxLen);
 }
-function parsePositiveInt(raw) {
+function parsePositiveInt2(raw) {
   if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessions2) {
-  const router = express.Router();
+  const router = express2.Router();
   router.use(requireAdminAuth2);
   router.get("/summary", async (_req, res) => {
     try {
@@ -1698,32 +4405,32 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   const sanitizePersonnelPayload = (employeeKey, b) => ({
     employeeKey,
-    empNo: str(b.empNo, 80),
-    fullName: str(b.fullName, 180),
-    department: str(b.department, 40) || "JHS",
-    positionTitle: str(b.positionTitle, 140),
-    plantillaItemNo: str(b.plantillaItemNo, 100),
-    employmentStatus: str(b.employmentStatus, 60) || "Permanent",
-    salaryGrade: str(b.salaryGrade, 40),
-    stepIncrement: str(b.stepIncrement, 30) || "Step 1",
-    dateOfOriginalAppointment: isValidIsoDate(str(b.dateOfOriginalAppointment, 20)) ? str(b.dateOfOriginalAppointment, 20) : "",
-    dateOfLastPromotion: isValidIsoDate(str(b.dateOfLastPromotion, 20)) ? str(b.dateOfLastPromotion, 20) : "",
-    tin: str(b.tin, 60),
-    gsisNo: str(b.gsisNo, 60),
-    philhealthNo: str(b.philhealthNo, 60),
-    pagibigNo: str(b.pagibigNo, 60),
-    prcLicenseNo: str(b.prcLicenseNo, 60),
-    prcExpiryDate: isValidIsoDate(str(b.prcExpiryDate, 20)) ? str(b.prcExpiryDate, 20) : "",
-    highestEducation: str(b.highestEducation, 160),
-    eligibility: str(b.eligibility, 160),
-    bloodType: str(b.bloodType, 20),
-    mobileNumber: str(b.mobileNumber, 40),
-    email: str(b.email, 160),
-    residentialAddress: str(b.residentialAddress, 300),
-    emergencyContactName: str(b.emergencyContactName, 140),
-    emergencyContactRelation: str(b.emergencyContactRelation, 80),
-    emergencyContactPhone: str(b.emergencyContactPhone, 40),
-    notes: str(b.notes, 1e3)
+    empNo: str3(b.empNo, 80),
+    fullName: str3(b.fullName, 180),
+    department: str3(b.department, 40) || "JHS",
+    positionTitle: str3(b.positionTitle, 140),
+    plantillaItemNo: str3(b.plantillaItemNo, 100),
+    employmentStatus: str3(b.employmentStatus, 60) || "Permanent",
+    salaryGrade: str3(b.salaryGrade, 40),
+    stepIncrement: str3(b.stepIncrement, 30) || "Step 1",
+    dateOfOriginalAppointment: isValidIsoDate(str3(b.dateOfOriginalAppointment, 20)) ? str3(b.dateOfOriginalAppointment, 20) : "",
+    dateOfLastPromotion: isValidIsoDate(str3(b.dateOfLastPromotion, 20)) ? str3(b.dateOfLastPromotion, 20) : "",
+    tin: str3(b.tin, 60),
+    gsisNo: str3(b.gsisNo, 60),
+    philhealthNo: str3(b.philhealthNo, 60),
+    pagibigNo: str3(b.pagibigNo, 60),
+    prcLicenseNo: str3(b.prcLicenseNo, 60),
+    prcExpiryDate: isValidIsoDate(str3(b.prcExpiryDate, 20)) ? str3(b.prcExpiryDate, 20) : "",
+    highestEducation: str3(b.highestEducation, 160),
+    eligibility: str3(b.eligibility, 160),
+    bloodType: str3(b.bloodType, 20),
+    mobileNumber: str3(b.mobileNumber, 40),
+    email: str3(b.email, 160),
+    residentialAddress: str3(b.residentialAddress, 300),
+    emergencyContactName: str3(b.emergencyContactName, 140),
+    emergencyContactRelation: str3(b.emergencyContactRelation, 80),
+    emergencyContactPhone: str3(b.emergencyContactPhone, 40),
+    notes: str3(b.notes, 1e3)
   });
   router.post("/personnel/bulk", async (req, res) => {
     try {
@@ -1739,8 +4446,8 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
       const sanitized = [];
       for (const entry of rawItems) {
         const b = entry || {};
-        const employeeKey = str(b.employeeKey, 160);
-        const fullName = str(b.fullName, 180);
+        const employeeKey = str3(b.employeeKey, 160);
+        const fullName = str3(b.fullName, 180);
         if (!employeeKey || !fullName) continue;
         sanitized.push(sanitizePersonnelPayload(employeeKey, b));
       }
@@ -1758,13 +4465,13 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.put("/personnel/:employeeKey", async (req, res) => {
     try {
-      const employeeKey = str(req.params.employeeKey, 160);
+      const employeeKey = str3(req.params.employeeKey, 160);
       if (!employeeKey) {
         res.status(400).json({ error: "Employee key is required." });
         return;
       }
       const b = req.body || {};
-      const fullName = str(b.fullName, 180);
+      const fullName = str3(b.fullName, 180);
       if (!fullName) {
         res.status(400).json({ error: "Full name is required." });
         return;
@@ -1779,7 +4486,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.get("/documents", async (req, res) => {
     try {
-      const empKey = typeof req.query.employeeKey === "string" ? str(req.query.employeeKey, 160) : void 0;
+      const empKey = typeof req.query.employeeKey === "string" ? str3(req.query.employeeKey, 160) : void 0;
       const items = await listHr201Documents(empKey || void 0);
       res.json({ items });
     } catch (err) {
@@ -1791,10 +4498,10 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   router.post("/documents", largeJsonParser2, async (req, res) => {
     try {
       const b = req.body || {};
-      const employeeKey = str(b.employeeKey, 160);
-      const employeeName = str(b.employeeName, 180);
-      const category = str(b.category, 60);
-      const documentTitle = str(b.documentTitle, 180);
+      const employeeKey = str3(b.employeeKey, 160);
+      const employeeName = str3(b.employeeName, 180);
+      const category = str3(b.category, 60);
+      const documentTitle = str3(b.documentTitle, 180);
       if (!employeeKey || !employeeName) {
         res.status(400).json({ error: "Employee is required." });
         return;
@@ -1818,15 +4525,15 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
         employeeName,
         category,
         documentTitle,
-        documentNumber: str(b.documentNumber, 100),
-        dateIssued: isValidIsoDate(str(b.dateIssued, 20)) ? str(b.dateIssued, 20) : "",
-        expiryDate: isValidIsoDate(str(b.expiryDate, 20)) ? str(b.expiryDate, 20) : "",
-        fileName: rawDataUrl ? sanitizeUploadFileName(str(b.fileName, 140)) : "",
+        documentNumber: str3(b.documentNumber, 100),
+        dateIssued: isValidIsoDate(str3(b.dateIssued, 20)) ? str3(b.dateIssued, 20) : "",
+        expiryDate: isValidIsoDate(str3(b.expiryDate, 20)) ? str3(b.expiryDate, 20) : "",
+        fileName: rawDataUrl ? sanitizeUploadFileName(str3(b.fileName, 140)) : "",
         mimeType: fileCheck.mimeType,
         fileSizeBytes: fileCheck.approxBytes,
         fileDataUrl: rawDataUrl,
-        remarks: str(b.remarks, 500),
-        uploadedBy: str(b.uploadedBy, 100) || "HR Administrator"
+        remarks: str3(b.remarks, 500),
+        uploadedBy: str3(b.uploadedBy, 100) || "HR Administrator"
       });
       res.status(201).json({ item: created });
     } catch (err) {
@@ -1837,7 +4544,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.get("/documents/:id/download", async (req, res) => {
     try {
-      const id = parsePositiveInt(String(req.params.id || ""));
+      const id = parsePositiveInt2(String(req.params.id || ""));
       if (!id) {
         res.status(400).json({ error: "Invalid document ID." });
         return;
@@ -1868,21 +4575,21 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.patch("/documents/:id/verify", async (req, res) => {
     try {
-      const id = parsePositiveInt(String(req.params.id || ""));
+      const id = parsePositiveInt2(String(req.params.id || ""));
       if (!id) {
         res.status(400).json({ error: "Invalid document ID." });
         return;
       }
       const b = req.body || {};
-      const status = str(b.verificationStatus, 40);
-      if (!VALID_DOC_STATUSES.has(status)) {
+      const status = str3(b.verificationStatus, 40);
+      if (!VALID_DOC_STATUSES2.has(status)) {
         res.status(400).json({ error: "Invalid verification status." });
         return;
       }
       const updated = await updateHr201DocumentStatus(
         id,
         status,
-        b.remarks !== void 0 ? str(b.remarks, 500) : void 0
+        b.remarks !== void 0 ? str3(b.remarks, 500) : void 0
       );
       if (!updated) {
         res.status(404).json({ error: "201 document not found." });
@@ -1897,7 +4604,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.delete("/documents/:id", async (req, res) => {
     try {
-      const id = parsePositiveInt(String(req.params.id || ""));
+      const id = parsePositiveInt2(String(req.params.id || ""));
       if (!id) {
         res.status(400).json({ error: "Invalid document ID." });
         return;
@@ -1927,13 +4634,13 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   router.post("/leaves", async (req, res) => {
     try {
       const b = req.body || {};
-      const employeeKey = str(b.employeeKey, 160);
-      const employeeName = str(b.employeeName, 180);
-      const leaveTypeId = str(b.leaveTypeId, 60);
-      const leaveTypeLabel = str(b.leaveTypeLabel, 140);
-      const startDate = str(b.startDate, 20);
-      const endDate = str(b.endDate, 20);
-      const dateFiled = isValidIsoDate(str(b.dateFiled, 20)) ? str(b.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const employeeKey = str3(b.employeeKey, 160);
+      const employeeName = str3(b.employeeName, 180);
+      const leaveTypeId = str3(b.leaveTypeId, 60);
+      const leaveTypeLabel = str3(b.leaveTypeLabel, 140);
+      const startDate = str3(b.startDate, 20);
+      const endDate = str3(b.endDate, 20);
+      const dateFiled = isValidIsoDate(str3(b.dateFiled, 20)) ? str3(b.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
       const workingDays = Number(b.workingDays);
       const monthlySalary = Number(b.monthlySalary || 0);
       const creditBalanceAtFiling = Number(b.creditBalanceAtFiling || 0);
@@ -1956,9 +4663,9 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
       const created = await createHrLeaveApplication({
         employeeKey,
         employeeName,
-        empNo: str(b.empNo, 80),
-        department: str(b.department, 40) || "JHS",
-        positionTitle: str(b.positionTitle, 140),
+        empNo: str3(b.empNo, 80),
+        department: str3(b.department, 40) || "JHS",
+        positionTitle: str3(b.positionTitle, 140),
         monthlySalary: Number.isFinite(monthlySalary) && monthlySalary >= 0 ? monthlySalary : 0,
         leaveTypeId,
         leaveTypeLabel,
@@ -1968,9 +4675,17 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
         endDate,
         workingDays,
         commutation: b.commutation === "Requested" ? "Requested" : "Not Requested",
-        locationDetail: str(b.locationDetail, 240),
-        reason: str(b.reason, 800),
+        locationDetail: str3(b.locationDetail, 240),
+        reason: str3(b.reason, 800),
         creditBalanceAtFiling: Number.isFinite(creditBalanceAtFiling) && creditBalanceAtFiling >= 0 ? creditBalanceAtFiling : 0
+      });
+      emitSchoolHeadFilingEvent({
+        type: "filing_created",
+        kind: "leave",
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status
       });
       res.status(201).json({ item: created });
     } catch (err) {
@@ -1981,7 +4696,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.patch("/leaves/:id/status", async (req, res) => {
     try {
-      const id = parsePositiveInt(String(req.params.id || ""));
+      const id = parsePositiveInt2(String(req.params.id || ""));
       if (!id) {
         res.status(400).json({ error: "Invalid leave application ID." });
         return;
@@ -1989,23 +4704,31 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
       const b = req.body || {};
       let nextStatus;
       if (b.status !== void 0) {
-        const s2 = str(b.status, 40);
-        if (!VALID_REQUEST_STATUSES.has(s2)) {
+        const s3 = str3(b.status, 40);
+        if (!VALID_REQUEST_STATUSES2.has(s3)) {
           res.status(400).json({ error: "Invalid status value." });
           return;
         }
-        nextStatus = s2;
+        nextStatus = s3;
       }
       const updated = await updateHrLeaveStatus(id, {
         status: nextStatus,
-        approverName: b.approverName !== void 0 ? str(b.approverName, 140) : void 0,
-        approverRemarks: b.approverRemarks !== void 0 ? str(b.approverRemarks, 600) : void 0,
+        approverName: b.approverName !== void 0 ? str3(b.approverName, 140) : void 0,
+        approverRemarks: b.approverRemarks !== void 0 ? str3(b.approverRemarks, 600) : void 0,
         postedToDtr: typeof b.postedToDtr === "boolean" ? b.postedToDtr : void 0
       });
       if (!updated) {
         res.status(404).json({ error: "Leave application not found." });
         return;
       }
+      emitSchoolHeadFilingEvent({
+        type: "filing_updated",
+        kind: "leave",
+        id: updated.id,
+        controlNo: updated.controlNo,
+        employeeName: updated.employeeName,
+        status: updated.status
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -2015,7 +4738,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.delete("/leaves/:id", async (req, res) => {
     try {
-      const id = parsePositiveInt(String(req.params.id || ""));
+      const id = parsePositiveInt2(String(req.params.id || ""));
       if (!id) {
         res.status(400).json({ error: "Invalid leave application ID." });
         return;
@@ -2045,13 +4768,13 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   router.post("/travels", async (req, res) => {
     try {
       const b = req.body || {};
-      const employeeKey = str(b.employeeKey, 160);
-      const employeeName = str(b.employeeName, 180);
-      const destination = str(b.destination, 200);
-      const purpose = str(b.purpose, 800);
-      const startDate = str(b.startDate, 20);
-      const endDate = str(b.endDate, 20);
-      const dateFiled = isValidIsoDate(str(b.dateFiled, 20)) ? str(b.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const employeeKey = str3(b.employeeKey, 160);
+      const employeeName = str3(b.employeeName, 180);
+      const destination = str3(b.destination, 200);
+      const purpose = str3(b.purpose, 800);
+      const startDate = str3(b.startDate, 20);
+      const endDate = str3(b.endDate, 20);
+      const dateFiled = isValidIsoDate(str3(b.dateFiled, 20)) ? str3(b.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
       const estimatedDays = Number(b.estimatedDays);
       const estimatedExpense = Number(b.estimatedExpense || 0);
       if (!employeeKey || !employeeName) {
@@ -2070,40 +4793,48 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
         res.status(400).json({ error: "Travel duration must be between 1 and 365 days." });
         return;
       }
-      const rawScope = str(b.travelScope, 60);
+      const rawScope = str3(b.travelScope, 60);
       const travelScope = HR_TRAVEL_SCOPES.includes(rawScope) ? rawScope : "Within Division";
-      const rawType = str(b.travelType, 60);
+      const rawType = str3(b.travelType, 60);
       const travelType = HR_TRAVEL_TYPES.includes(rawType) ? rawType : "Official Business";
-      const rawFund = str(b.fundSource, 60);
+      const rawFund = str3(b.fundSource, 60);
       const fundSource = HR_TRAVEL_FUND_SOURCES.includes(rawFund) ? rawFund : "School MOOE";
       const accompanyingPersonnel = Array.isArray(b.accompanyingPersonnel) ? b.accompanyingPersonnel.slice(0, 50).map((p) => {
         const obj = p || {};
         return {
-          employeeKey: str(obj.employeeKey, 160),
-          name: str(obj.name, 180),
-          positionTitle: str(obj.positionTitle, 140)
+          employeeKey: str3(obj.employeeKey, 160),
+          name: str3(obj.name, 180),
+          positionTitle: str3(obj.positionTitle, 140)
         };
       }).filter((p) => p.name.length > 0) : [];
       const created = await createHrTravelAuthority({
         employeeKey,
         employeeName,
-        empNo: str(b.empNo, 80),
-        department: str(b.department, 40) || "JHS",
-        positionTitle: str(b.positionTitle, 140),
+        empNo: str3(b.empNo, 80),
+        department: str3(b.department, 40) || "JHS",
+        positionTitle: str3(b.positionTitle, 140),
         accompanyingPersonnel,
         dateFiled,
         travelScope,
         travelType,
         destination,
-        venue: str(b.venue, 200),
+        venue: str3(b.venue, 200),
         purpose,
-        memoReference: str(b.memoReference, 180),
+        memoReference: str3(b.memoReference, 180),
         startDate,
         endDate,
         estimatedDays,
         fundSource,
         estimatedExpense: Number.isFinite(estimatedExpense) && estimatedExpense >= 0 ? estimatedExpense : 0,
-        itineraryNotes: str(b.itineraryNotes, 1e3)
+        itineraryNotes: str3(b.itineraryNotes, 1e3)
+      });
+      emitSchoolHeadFilingEvent({
+        type: "filing_created",
+        kind: "travel",
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status
       });
       res.status(201).json({ item: created });
     } catch (err) {
@@ -2114,7 +4845,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.patch("/travels/:id/status", async (req, res) => {
     try {
-      const id = parsePositiveInt(String(req.params.id || ""));
+      const id = parsePositiveInt2(String(req.params.id || ""));
       if (!id) {
         res.status(400).json({ error: "Invalid travel authority ID." });
         return;
@@ -2122,23 +4853,31 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
       const b = req.body || {};
       let nextStatus;
       if (b.status !== void 0) {
-        const s2 = str(b.status, 40);
-        if (!VALID_REQUEST_STATUSES.has(s2)) {
+        const s3 = str3(b.status, 40);
+        if (!VALID_REQUEST_STATUSES2.has(s3)) {
           res.status(400).json({ error: "Invalid status value." });
           return;
         }
-        nextStatus = s2;
+        nextStatus = s3;
       }
       const updated = await updateHrTravelStatus(id, {
         status: nextStatus,
-        approverName: b.approverName !== void 0 ? str(b.approverName, 140) : void 0,
-        approverRemarks: b.approverRemarks !== void 0 ? str(b.approverRemarks, 600) : void 0,
+        approverName: b.approverName !== void 0 ? str3(b.approverName, 140) : void 0,
+        approverRemarks: b.approverRemarks !== void 0 ? str3(b.approverRemarks, 600) : void 0,
         postedToDtr: typeof b.postedToDtr === "boolean" ? b.postedToDtr : void 0
       });
       if (!updated) {
         res.status(404).json({ error: "Authority to travel not found." });
         return;
       }
+      emitSchoolHeadFilingEvent({
+        type: "filing_updated",
+        kind: "travel",
+        id: updated.id,
+        controlNo: updated.controlNo,
+        employeeName: updated.employeeName,
+        status: updated.status
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -2148,7 +4887,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.delete("/travels/:id", async (req, res) => {
     try {
-      const id = parsePositiveInt(String(req.params.id || ""));
+      const id = parsePositiveInt2(String(req.params.id || ""));
       if (!id) {
         res.status(400).json({ error: "Invalid travel authority ID." });
         return;
@@ -2165,6 +4904,124 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
       });
     }
   });
+  router.get("/locators", async (_req, res) => {
+    try {
+      const items = await listHrLocatorSlips();
+      res.json({ items });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to load locator slips."
+      });
+    }
+  });
+  router.post("/locators", async (req, res) => {
+    try {
+      const b = req.body || {};
+      const employeeKey = str3(b.employeeKey, 160);
+      const employeeName = str3(b.employeeName, 180);
+      const destination = str3(b.destination, 240);
+      const purpose = str3(b.purpose, 600);
+      const locatorDate = str3(b.locatorDate, 20);
+      if (!employeeKey || !employeeName) {
+        res.status(400).json({ error: "Select an employee first." });
+        return;
+      }
+      if (!destination || !purpose || !isValidIsoDate(locatorDate)) {
+        res.status(400).json({ error: "Valid date, destination, and purpose are required." });
+        return;
+      }
+      const rawType = str3(b.locatorType, 40);
+      const locatorType = HR_LOCATOR_TYPES.includes(rawType) ? rawType : "On Official Business";
+      const created = await createHrLocatorSlip({
+        employeeKey,
+        employeeName,
+        empNo: str3(b.empNo, 80),
+        department: str3(b.department, 40) || "JHS",
+        positionTitle: str3(b.positionTitle, 140),
+        permanentStation: str3(b.permanentStation, 180),
+        dateFiled: isValidIsoDate(str3(b.dateFiled, 20)) ? str3(b.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        locatorDate,
+        timeRange: str3(b.timeRange, 100),
+        locatorType,
+        destination,
+        purpose
+      });
+      emitSchoolHeadFilingEvent({
+        type: "filing_created",
+        kind: "locator",
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status
+      });
+      res.status(201).json({ item: created });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to create locator slip."
+      });
+    }
+  });
+  router.patch("/locators/:id/status", async (req, res) => {
+    try {
+      const id = parsePositiveInt2(String(req.params.id || ""));
+      if (!id) {
+        res.status(400).json({ error: "Invalid locator slip ID." });
+        return;
+      }
+      const b = req.body || {};
+      let nextStatus;
+      if (b.status !== void 0) {
+        const s3 = str3(b.status, 40);
+        if (!VALID_REQUEST_STATUSES2.has(s3)) {
+          res.status(400).json({ error: "Invalid status value." });
+          return;
+        }
+        nextStatus = s3;
+      }
+      const updated = await updateHrLocatorStatus(id, {
+        status: nextStatus,
+        approverName: b.approverName !== void 0 ? str3(b.approverName, 140) : void 0,
+        approverRemarks: b.approverRemarks !== void 0 ? str3(b.approverRemarks, 600) : void 0,
+        postedToDtr: typeof b.postedToDtr === "boolean" ? b.postedToDtr : void 0
+      });
+      if (!updated) {
+        res.status(404).json({ error: "Locator slip not found." });
+        return;
+      }
+      emitSchoolHeadFilingEvent({
+        type: "filing_updated",
+        kind: "locator",
+        id: updated.id,
+        controlNo: updated.controlNo,
+        employeeName: updated.employeeName,
+        status: updated.status
+      });
+      res.json({ item: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to update locator slip."
+      });
+    }
+  });
+  router.delete("/locators/:id", async (req, res) => {
+    try {
+      const id = parsePositiveInt2(String(req.params.id || ""));
+      if (!id) {
+        res.status(400).json({ error: "Invalid locator slip ID." });
+        return;
+      }
+      const ok = await deleteHrLocatorSlip(id);
+      if (!ok) {
+        res.status(404).json({ error: "Locator slip not found." });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to delete locator slip."
+      });
+    }
+  });
   router.get("/accounts", async (_req, res) => {
     try {
       const items = await listHrEmployeeAccounts();
@@ -2177,23 +5034,23 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.put("/accounts/:employeeKey", async (req, res) => {
     try {
-      const employeeKey = str(req.params.employeeKey, 160);
+      const employeeKey = str3(req.params.employeeKey, 160);
       if (!employeeKey) {
         res.status(400).json({ error: "Employee key is required." });
         return;
       }
       const b = req.body || {};
-      const employeeName = str(b.employeeName, 180);
+      const employeeName = str3(b.employeeName, 180);
       if (!employeeName) {
         res.status(400).json({ error: "Employee name is required." });
         return;
       }
-      const userCheck = validateEmployeeUsername(str(b.username, 60));
+      const userCheck = validateEmployeeUsername(str3(b.username, 60));
       if (!userCheck.ok) {
         res.status(400).json({ error: userCheck.error });
         return;
       }
-      const rawGoogle = str(b.googleEmail, 180);
+      const rawGoogle = str3(b.googleEmail, 180);
       const googleEmail = rawGoogle ? normalizeEmail(rawGoogle) : "";
       if (rawGoogle && !googleEmail) {
         res.status(400).json({ error: "Enter a valid Google email address." });
@@ -2215,9 +5072,9 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
       const saved = await upsertHrEmployeeAccount({
         employeeKey,
         employeeName,
-        empNo: str(b.empNo, 80),
-        department: str(b.department, 40) || "JHS",
-        positionTitle: str(b.positionTitle, 140),
+        empNo: str3(b.empNo, 80),
+        department: str3(b.department, 40) || "JHS",
+        positionTitle: str3(b.positionTitle, 140),
         username: userCheck.value,
         passwordHash,
         googleEmail,
@@ -2236,7 +5093,7 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
   });
   router.delete("/accounts/:employeeKey", async (req, res) => {
     try {
-      const employeeKey = str(req.params.employeeKey, 160);
+      const employeeKey = str3(req.params.employeeKey, 160);
       if (!employeeKey) {
         res.status(400).json({ error: "Employee key is required." });
         return;
@@ -2259,111 +5116,11 @@ function createHrRouter(requireAdminAuth2, largeJsonParser2, revokeEmployeeSessi
 
 // src/routes/hrSyncRoutes.ts
 import dns from "node:dns/promises";
-import express2 from "express";
+import express3 from "express";
 
 // src/db/hrSyncHelpers.ts
 import { and as and2, eq as eq2 } from "drizzle-orm";
-
-// src/utils/hrSyncRules.ts
-var PRIVATE_HOSTNAME_RE = /^(localhost|.*\.localhost|.*\.local|metadata\.google\.internal|metadata\.internal|0\.0\.0\.0|\[?::1\]?|\[?::\]?)$/i;
-function isPrivateOrLoopbackIpv4(ip) {
-  const parts = ip.split(".").map((p) => Number(p));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return false;
-  }
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  return false;
-}
-function isPrivateOrLoopbackIpv6(ip) {
-  const lower = ip.toLowerCase().replace(/^\[|\]$/g, "");
-  if (lower === "::1" || lower === "::" || lower === "0:0:0:0:0:0:0:1") return true;
-  if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
-  if (lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) {
-    return true;
-  }
-  if (lower.startsWith("::ffff:")) {
-    const mappedV4 = lower.slice(7);
-    if (isPrivateOrLoopbackIpv4(mappedV4)) return true;
-  }
-  return false;
-}
-function isPrivateOrLoopbackIp(ip) {
-  if (!ip) return true;
-  return ip.includes(":") ? isPrivateOrLoopbackIpv6(ip) : isPrivateOrLoopbackIpv4(ip);
-}
-function validateSyncServerUrl(raw) {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) {
-    return { ok: false, origin: "", error: "Enter the hosted web portal URL (starting with https://)." };
-  }
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return { ok: false, origin: "", error: "Enter a valid web portal URL (for example, https://your-portal.run.app)." };
-  }
-  if (parsed.protocol !== "https:") {
-    return { ok: false, origin: "", error: "Portal URL must use HTTPS (https://) to protect credentials and employee records." };
-  }
-  if (parsed.username || parsed.password) {
-    return { ok: false, origin: "", error: "Remove any embedded username or password from the URL." };
-  }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (!host || PRIVATE_HOSTNAME_RE.test(host)) {
-    return { ok: false, origin: "", error: "Localhost or internal network URLs are not allowed for remote portal sync." };
-  }
-  if (isPrivateOrLoopbackIp(host)) {
-    return { ok: false, origin: "", error: "Private or loopback IP addresses are not allowed for remote portal sync." };
-  }
-  return { ok: true, origin: parsed.origin };
-}
-function buildDocumentSyncKey(doc) {
-  return [
-    doc.employeeKey.trim().toLowerCase(),
-    doc.category.trim().toLowerCase(),
-    doc.documentTitle.trim().toLowerCase(),
-    String(doc.documentNumber || "").trim().toLowerCase(),
-    String(doc.createdAt || "").slice(0, 19)
-  ].join("|");
-}
-function validateSyncSnapshotPayload(input) {
-  if (!input || typeof input !== "object") {
-    return { ok: false, error: "Snapshot file must be a JSON object." };
-  }
-  const obj = input;
-  if (obj.schemaVersion !== 1) {
-    return { ok: false, error: "Unsupported HR sync snapshot version." };
-  }
-  const personnel = Array.isArray(obj.personnel) ? obj.personnel : null;
-  const documents = Array.isArray(obj.documents) ? obj.documents : null;
-  const leaves = Array.isArray(obj.leaves) ? obj.leaves : null;
-  const travels = Array.isArray(obj.travels) ? obj.travels : null;
-  const accounts = Array.isArray(obj.accounts) ? obj.accounts : null;
-  if (!personnel || !documents || !leaves || !travels || !accounts) {
-    return { ok: false, error: "Snapshot file is missing required HR record collections." };
-  }
-  return {
-    ok: true,
-    snapshot: {
-      schemaVersion: 1,
-      exportedAt: typeof obj.exportedAt === "string" ? obj.exportedAt : (/* @__PURE__ */ new Date()).toISOString(),
-      sourceUrl: typeof obj.sourceUrl === "string" ? obj.sourceUrl.slice(0, 300) : void 0,
-      personnel,
-      documents,
-      leaves,
-      travels,
-      accounts
-    }
-  };
-}
-
-// src/db/hrSyncHelpers.ts
-var VALID_REQUEST_STATUSES2 = /* @__PURE__ */ new Set([
+var VALID_REQUEST_STATUSES3 = /* @__PURE__ */ new Set([
   "Pending",
   "Endorsed",
   "Approved",
@@ -2371,44 +5128,47 @@ var VALID_REQUEST_STATUSES2 = /* @__PURE__ */ new Set([
   "Cancelled",
   "Completed"
 ]);
-var VALID_DOC_STATUSES2 = /* @__PURE__ */ new Set(["Pending", "Verified", "Needs Renewal"]);
-function s(v, max = 400) {
+var VALID_DOC_STATUSES3 = /* @__PURE__ */ new Set(["Pending", "Verified", "Needs Renewal"]);
+function s2(v, max = 400) {
   return String(v ?? "").trim().slice(0, max);
 }
 async function applySyncSnapshotToDb(payload) {
+  if (!isCloudSqlConfigured()) {
+    return applySyncSnapshotToSqlite(payload);
+  }
   let personnelUpserted = 0;
   for (const p of payload.personnel) {
-    const key = s(p.employeeKey, 160);
-    const fullName = s(p.fullName, 180);
+    const key = s2(p.employeeKey, 160);
+    const fullName = s2(p.fullName, 180);
     if (!key || !fullName) continue;
     await upsertHrPersonnel({
       employeeKey: key,
-      empNo: s(p.empNo, 80),
+      empNo: s2(p.empNo, 80),
       fullName,
-      department: s(p.department, 40) || "JHS",
-      positionTitle: s(p.positionTitle, 140),
-      plantillaItemNo: s(p.plantillaItemNo, 100),
-      employmentStatus: s(p.employmentStatus, 60) || "Permanent",
-      salaryGrade: s(p.salaryGrade, 40),
-      stepIncrement: s(p.stepIncrement, 30) || "Step 1",
-      dateOfOriginalAppointment: isValidIsoDate(s(p.dateOfOriginalAppointment, 20)) ? s(p.dateOfOriginalAppointment, 20) : "",
-      dateOfLastPromotion: isValidIsoDate(s(p.dateOfLastPromotion, 20)) ? s(p.dateOfLastPromotion, 20) : "",
-      tin: s(p.tin, 60),
-      gsisNo: s(p.gsisNo, 60),
-      philhealthNo: s(p.philhealthNo, 60),
-      pagibigNo: s(p.pagibigNo, 60),
-      prcLicenseNo: s(p.prcLicenseNo, 60),
-      prcExpiryDate: isValidIsoDate(s(p.prcExpiryDate, 20)) ? s(p.prcExpiryDate, 20) : "",
-      highestEducation: s(p.highestEducation, 160),
-      eligibility: s(p.eligibility, 160),
-      bloodType: s(p.bloodType, 20),
-      mobileNumber: s(p.mobileNumber, 40),
-      email: s(p.email, 160),
-      residentialAddress: s(p.residentialAddress, 300),
-      emergencyContactName: s(p.emergencyContactName, 140),
-      emergencyContactRelation: s(p.emergencyContactRelation, 80),
-      emergencyContactPhone: s(p.emergencyContactPhone, 40),
-      notes: s(p.notes, 1e3)
+      department: s2(p.department, 40) || "JHS",
+      positionTitle: s2(p.positionTitle, 140),
+      plantillaItemNo: s2(p.plantillaItemNo, 100),
+      employmentStatus: s2(p.employmentStatus, 60) || "Permanent",
+      salaryGrade: s2(p.salaryGrade, 40),
+      stepIncrement: s2(p.stepIncrement, 30) || "Step 1",
+      dateOfOriginalAppointment: isValidIsoDate(s2(p.dateOfOriginalAppointment, 20)) ? s2(p.dateOfOriginalAppointment, 20) : "",
+      dateOfLastPromotion: isValidIsoDate(s2(p.dateOfLastPromotion, 20)) ? s2(p.dateOfLastPromotion, 20) : "",
+      tin: s2(p.tin, 60),
+      gsisNo: s2(p.gsisNo, 60),
+      philhealthNo: s2(p.philhealthNo, 60),
+      pagibigNo: s2(p.pagibigNo, 60),
+      prcLicenseNo: s2(p.prcLicenseNo, 60),
+      prcExpiryDate: isValidIsoDate(s2(p.prcExpiryDate, 20)) ? s2(p.prcExpiryDate, 20) : "",
+      highestEducation: s2(p.highestEducation, 160),
+      eligibility: s2(p.eligibility, 160),
+      bloodType: s2(p.bloodType, 20),
+      mobileNumber: s2(p.mobileNumber, 40),
+      email: s2(p.email, 160),
+      residentialAddress: s2(p.residentialAddress, 300),
+      emergencyContactName: s2(p.emergencyContactName, 140),
+      emergencyContactRelation: s2(p.emergencyContactRelation, 80),
+      emergencyContactPhone: s2(p.emergencyContactPhone, 40),
+      notes: s2(p.notes, 1e3)
     });
     personnelUpserted += 1;
   }
@@ -2435,29 +5195,29 @@ async function applySyncSnapshotToDb(payload) {
   }
   let documentsUpserted = 0;
   for (const d of payload.documents) {
-    const employeeKey = s(d.employeeKey, 160);
-    const employeeName = s(d.employeeName, 180);
-    const documentTitle = s(d.documentTitle, 180);
+    const employeeKey = s2(d.employeeKey, 160);
+    const employeeName = s2(d.employeeName, 180);
+    const documentTitle = s2(d.documentTitle, 180);
     if (!employeeKey || !employeeName || !documentTitle) continue;
     const rawDataUrl = typeof d.fileDataUrl === "string" ? d.fileDataUrl.trim() : "";
-    const validFile = rawDataUrl ? validate201FileDataUrl(rawDataUrl) : { ok: true, mimeType: s(d.mimeType, 80), approxBytes: Number(d.fileSizeBytes) || 0 };
+    const validFile = rawDataUrl ? validate201FileDataUrl(rawDataUrl) : { ok: true, mimeType: s2(d.mimeType, 80), approxBytes: Number(d.fileSizeBytes) || 0 };
     const safeDataUrl = validFile.ok ? rawDataUrl : "";
-    const status = VALID_DOC_STATUSES2.has(s(d.verificationStatus, 40)) ? s(d.verificationStatus, 40) : "Pending";
+    const status = VALID_DOC_STATUSES3.has(s2(d.verificationStatus, 40)) ? s2(d.verificationStatus, 40) : "Pending";
     const syncKey = buildDocumentSyncKey({
       employeeKey,
-      category: s(d.category, 60),
+      category: s2(d.category, 60),
       documentTitle,
-      documentNumber: s(d.documentNumber, 100),
-      createdAt: s(d.createdAt, 40)
+      documentNumber: s2(d.documentNumber, 100),
+      createdAt: s2(d.createdAt, 40)
     });
     const existingId = existingDocByKey.get(syncKey);
     if (existingId) {
       await db.update(hr201Documents).set({
         verificationStatus: status,
-        remarks: s(d.remarks, 500),
+        remarks: s2(d.remarks, 500),
         ...safeDataUrl ? {
           fileDataUrl: safeDataUrl,
-          mimeType: validFile.mimeType || s(d.mimeType, 80),
+          mimeType: validFile.mimeType || s2(d.mimeType, 80),
           fileSizeBytes: validFile.approxBytes || Number(d.fileSizeBytes) || 0
         } : {}
       }).where(eq2(hr201Documents.id, existingId));
@@ -2466,18 +5226,18 @@ async function applySyncSnapshotToDb(payload) {
       const [inserted] = await db.insert(hr201Documents).values({
         employeeKey,
         employeeName,
-        category: s(d.category, 60) || "other",
+        category: s2(d.category, 60) || "other",
         documentTitle,
-        documentNumber: s(d.documentNumber, 100),
-        dateIssued: isValidIsoDate(s(d.dateIssued, 20)) ? s(d.dateIssued, 20) : "",
-        expiryDate: isValidIsoDate(s(d.expiryDate, 20)) ? s(d.expiryDate, 20) : "",
-        fileName: sanitizeUploadFileName(s(d.fileName, 140)),
-        mimeType: validFile.mimeType || s(d.mimeType, 80),
+        documentNumber: s2(d.documentNumber, 100),
+        dateIssued: isValidIsoDate(s2(d.dateIssued, 20)) ? s2(d.dateIssued, 20) : "",
+        expiryDate: isValidIsoDate(s2(d.expiryDate, 20)) ? s2(d.expiryDate, 20) : "",
+        fileName: sanitizeUploadFileName(s2(d.fileName, 140)),
+        mimeType: validFile.mimeType || s2(d.mimeType, 80),
         fileSizeBytes: safeDataUrl ? validFile.approxBytes : Number(d.fileSizeBytes) || 0,
         fileDataUrl: safeDataUrl,
         verificationStatus: status,
-        remarks: s(d.remarks, 500),
-        uploadedBy: s(d.uploadedBy, 100) || "Cloud Sync",
+        remarks: s2(d.remarks, 500),
+        uploadedBy: s2(d.uploadedBy, 100) || "Cloud Sync",
         createdAt: createdAtDate
       }).returning({ id: hr201Documents.id });
       existingDocByKey.set(syncKey, inserted.id);
@@ -2486,18 +5246,18 @@ async function applySyncSnapshotToDb(payload) {
   }
   let leavesUpserted = 0;
   for (const l of payload.leaves) {
-    const controlNo = s(l.controlNo, 60);
-    const employeeKey = s(l.employeeKey, 160);
+    const controlNo = s2(l.controlNo, 60);
+    const employeeKey = s2(l.employeeKey, 160);
     if (!controlNo || !employeeKey) continue;
-    const status = VALID_REQUEST_STATUSES2.has(s(l.status, 40)) ? s(l.status, 40) : "Pending";
+    const status = VALID_REQUEST_STATUSES3.has(s2(l.status, 40)) ? s2(l.status, 40) : "Pending";
     const now = l.updatedAt && !Number.isNaN(Date.parse(l.updatedAt)) ? new Date(l.updatedAt) : /* @__PURE__ */ new Date();
     const existing = await db.select({ id: hrLeaveApplications.id }).from(hrLeaveApplications).where(eq2(hrLeaveApplications.controlNo, controlNo)).limit(1);
     if (existing.length > 0) {
       await db.update(hrLeaveApplications).set({
         status,
-        approverName: s(l.approverName, 140),
-        approverRemarks: s(l.approverRemarks, 500),
-        decidedAt: s(l.decidedAt, 40),
+        approverName: s2(l.approverName, 140),
+        approverRemarks: s2(l.approverRemarks, 500),
+        decidedAt: s2(l.decidedAt, 40),
         postedToDtr: Boolean(l.postedToDtr),
         updatedAt: now
       }).where(eq2(hrLeaveApplications.id, existing[0].id));
@@ -2505,26 +5265,26 @@ async function applySyncSnapshotToDb(payload) {
       await db.insert(hrLeaveApplications).values({
         controlNo,
         employeeKey,
-        employeeName: s(l.employeeName, 180) || employeeKey,
-        empNo: s(l.empNo, 80),
-        department: s(l.department, 40) || "JHS",
-        positionTitle: s(l.positionTitle, 140),
+        employeeName: s2(l.employeeName, 180) || employeeKey,
+        empNo: s2(l.empNo, 80),
+        department: s2(l.department, 40) || "JHS",
+        positionTitle: s2(l.positionTitle, 140),
         monthlySalary: Number(l.monthlySalary) || 0,
-        leaveTypeId: s(l.leaveTypeId, 60) || "sl_paid",
-        leaveTypeLabel: s(l.leaveTypeLabel, 120) || "Leave",
+        leaveTypeId: s2(l.leaveTypeId, 60) || "sl_paid",
+        leaveTypeLabel: s2(l.leaveTypeLabel, 120) || "Leave",
         withPay: Boolean(l.withPay),
-        dateFiled: isValidIsoDate(s(l.dateFiled, 20)) ? s(l.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-        startDate: isValidIsoDate(s(l.startDate, 20)) ? s(l.startDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-        endDate: isValidIsoDate(s(l.endDate, 20)) ? s(l.endDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        dateFiled: isValidIsoDate(s2(l.dateFiled, 20)) ? s2(l.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        startDate: isValidIsoDate(s2(l.startDate, 20)) ? s2(l.startDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        endDate: isValidIsoDate(s2(l.endDate, 20)) ? s2(l.endDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
         workingDays: Number(l.workingDays) || 1,
         commutation: l.commutation === "Requested" ? "Requested" : "Not Requested",
-        locationDetail: s(l.locationDetail, 200),
-        reason: s(l.reason, 800),
+        locationDetail: s2(l.locationDetail, 200),
+        reason: s2(l.reason, 800),
         creditBalanceAtFiling: Number(l.creditBalanceAtFiling) || 0,
         status,
-        approverName: s(l.approverName, 140),
-        approverRemarks: s(l.approverRemarks, 500),
-        decidedAt: s(l.decidedAt, 40),
+        approverName: s2(l.approverName, 140),
+        approverRemarks: s2(l.approverRemarks, 500),
+        decidedAt: s2(l.decidedAt, 40),
         postedToDtr: Boolean(l.postedToDtr),
         updatedAt: now
       });
@@ -2533,52 +5293,52 @@ async function applySyncSnapshotToDb(payload) {
   }
   let travelsUpserted = 0;
   for (const t of payload.travels) {
-    const controlNo = s(t.controlNo, 60);
-    const employeeKey = s(t.employeeKey, 160);
+    const controlNo = s2(t.controlNo, 60);
+    const employeeKey = s2(t.employeeKey, 160);
     if (!controlNo || !employeeKey) continue;
-    const status = VALID_REQUEST_STATUSES2.has(s(t.status, 40)) ? s(t.status, 40) : "Pending";
+    const status = VALID_REQUEST_STATUSES3.has(s2(t.status, 40)) ? s2(t.status, 40) : "Pending";
     const now = t.updatedAt && !Number.isNaN(Date.parse(t.updatedAt)) ? new Date(t.updatedAt) : /* @__PURE__ */ new Date();
     const existing = await db.select({ id: hrTravelAuthorities.id }).from(hrTravelAuthorities).where(eq2(hrTravelAuthorities.controlNo, controlNo)).limit(1);
     if (existing.length > 0) {
       await db.update(hrTravelAuthorities).set({
         status,
-        approverName: s(t.approverName, 140),
-        approverRemarks: s(t.approverRemarks, 500),
-        decidedAt: s(t.decidedAt, 40),
+        approverName: s2(t.approverName, 140),
+        approverRemarks: s2(t.approverRemarks, 500),
+        decidedAt: s2(t.decidedAt, 40),
         postedToDtr: Boolean(t.postedToDtr),
         updatedAt: now
       }).where(eq2(hrTravelAuthorities.id, existing[0].id));
     } else {
       const accompanying = Array.isArray(t.accompanyingPersonnel) ? t.accompanyingPersonnel.slice(0, 50).map((p) => ({
-        employeeKey: s(p?.employeeKey, 160),
-        name: s(p?.name, 180),
-        positionTitle: s(p?.positionTitle, 140)
+        employeeKey: s2(p?.employeeKey, 160),
+        name: s2(p?.name, 180),
+        positionTitle: s2(p?.positionTitle, 140)
       })) : [];
       await db.insert(hrTravelAuthorities).values({
         controlNo,
         employeeKey,
-        employeeName: s(t.employeeName, 180) || employeeKey,
-        empNo: s(t.empNo, 80),
-        department: s(t.department, 40) || "JHS",
-        positionTitle: s(t.positionTitle, 140),
+        employeeName: s2(t.employeeName, 180) || employeeKey,
+        empNo: s2(t.empNo, 80),
+        department: s2(t.department, 40) || "JHS",
+        positionTitle: s2(t.positionTitle, 140),
         accompanyingPersonnel: accompanying,
-        dateFiled: isValidIsoDate(s(t.dateFiled, 20)) ? s(t.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-        travelScope: s(t.travelScope, 60) || "Within Division",
-        travelType: s(t.travelType, 60) || "Official Business",
-        destination: s(t.destination, 200),
-        venue: s(t.venue, 200),
-        purpose: s(t.purpose, 800),
-        memoReference: s(t.memoReference, 140),
-        startDate: isValidIsoDate(s(t.startDate, 20)) ? s(t.startDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-        endDate: isValidIsoDate(s(t.endDate, 20)) ? s(t.endDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        dateFiled: isValidIsoDate(s2(t.dateFiled, 20)) ? s2(t.dateFiled, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        travelScope: s2(t.travelScope, 60) || "Within Division",
+        travelType: s2(t.travelType, 60) || "Official Business",
+        destination: s2(t.destination, 200),
+        venue: s2(t.venue, 200),
+        purpose: s2(t.purpose, 800),
+        memoReference: s2(t.memoReference, 140),
+        startDate: isValidIsoDate(s2(t.startDate, 20)) ? s2(t.startDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        endDate: isValidIsoDate(s2(t.endDate, 20)) ? s2(t.endDate, 20) : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
         estimatedDays: Number(t.estimatedDays) || 1,
-        fundSource: s(t.fundSource, 80) || "School MOOE",
+        fundSource: s2(t.fundSource, 80) || "School MOOE",
         estimatedExpense: Number(t.estimatedExpense) || 0,
-        itineraryNotes: s(t.itineraryNotes, 600),
+        itineraryNotes: s2(t.itineraryNotes, 600),
         status,
-        approverName: s(t.approverName, 140),
-        approverRemarks: s(t.approverRemarks, 500),
-        decidedAt: s(t.decidedAt, 40),
+        approverName: s2(t.approverName, 140),
+        approverRemarks: s2(t.approverRemarks, 500),
+        decidedAt: s2(t.decidedAt, 40),
         postedToDtr: Boolean(t.postedToDtr),
         updatedAt: now
       });
@@ -2587,19 +5347,19 @@ async function applySyncSnapshotToDb(payload) {
   }
   let accountsUpserted = 0;
   for (const a of payload.accounts) {
-    const employeeKey = s(a.employeeKey, 160);
-    const username = s(a.username, 60).toLowerCase();
+    const employeeKey = s2(a.employeeKey, 160);
+    const username = s2(a.username, 60).toLowerCase();
     if (!employeeKey || !username) continue;
     const existing = await db.select({ id: hrEmployeeAccounts.id }).from(hrEmployeeAccounts).where(eq2(hrEmployeeAccounts.employeeKey, employeeKey)).limit(1);
     if (existing.length > 0) {
       await db.update(hrEmployeeAccounts).set({
-        employeeName: s(a.employeeName, 180) || employeeKey,
-        empNo: s(a.empNo, 80),
-        department: s(a.department, 40) || "JHS",
-        positionTitle: s(a.positionTitle, 140),
-        googleEmail: s(a.googleEmail, 180).toLowerCase(),
+        employeeName: s2(a.employeeName, 180) || employeeKey,
+        empNo: s2(a.empNo, 80),
+        department: s2(a.department, 40) || "JHS",
+        positionTitle: s2(a.positionTitle, 140),
+        googleEmail: s2(a.googleEmail, 180).toLowerCase(),
         active: Boolean(a.active),
-        lastLoginAt: s(a.lastLoginAt, 40),
+        lastLoginAt: s2(a.lastLoginAt, 40),
         updatedAt: /* @__PURE__ */ new Date()
       }).where(eq2(hrEmployeeAccounts.id, existing[0].id));
     } else {
@@ -2607,16 +5367,16 @@ async function applySyncSnapshotToDb(payload) {
       if (taken.length === 0) {
         await db.insert(hrEmployeeAccounts).values({
           employeeKey,
-          employeeName: s(a.employeeName, 180) || employeeKey,
-          empNo: s(a.empNo, 80),
-          department: s(a.department, 40) || "JHS",
-          positionTitle: s(a.positionTitle, 140),
+          employeeName: s2(a.employeeName, 180) || employeeKey,
+          empNo: s2(a.empNo, 80),
+          department: s2(a.department, 40) || "JHS",
+          positionTitle: s2(a.positionTitle, 140),
           username,
           passwordHash: "",
-          googleEmail: s(a.googleEmail, 180).toLowerCase(),
+          googleEmail: s2(a.googleEmail, 180).toLowerCase(),
           active: Boolean(a.active),
           mustChangePassword: Boolean(a.mustChangePassword),
-          lastLoginAt: s(a.lastLoginAt, 40),
+          lastLoginAt: s2(a.lastLoginAt, 40),
           updatedAt: /* @__PURE__ */ new Date()
         });
       }
@@ -2699,14 +5459,14 @@ async function logoutRemoteAdmin(origin, token) {
   } catch {
   }
 }
-async function fetchRemoteJson(origin, path4, token) {
-  const res = await fetchWithTimeout(`${origin}${path4}`, {
+async function fetchRemoteJson(origin, path5, token) {
+  const res = await fetchWithTimeout(`${origin}${path5}`, {
     method: "GET",
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store"
   });
   if (!res.ok) {
-    let errMsg = `Remote request failed (${path4}, HTTP ${res.status}).`;
+    let errMsg = `Remote request failed (${path5}, HTTP ${res.status}).`;
     try {
       const b = await res.json();
       if (b.error) errMsg = b.error;
@@ -2722,7 +5482,7 @@ function getLocalOriginHint(req) {
   return `${proto}://${host}`.toLowerCase();
 }
 function createHrSyncRouter(requireAdminAuth2, largeJsonParser2) {
-  const router = express2.Router();
+  const router = express3.Router();
   router.use(requireAdminAuth2);
   router.post("/test", async (req, res) => {
     try {
@@ -2913,27 +5673,27 @@ function createHrSyncRouter(requireAdminAuth2, largeJsonParser2) {
 }
 
 // src/routes/employeeRoutes.ts
-import express3 from "express";
-var SESSION_TTL_MS = 12 * 60 * 60 * 1e3;
-var LOGIN_WINDOW_MS = 10 * 60 * 1e3;
-var MAX_LOGIN_ATTEMPTS = 8;
+import express4 from "express";
+var SESSION_TTL_MS2 = 12 * 60 * 60 * 1e3;
+var LOGIN_WINDOW_MS2 = 10 * 60 * 1e3;
+var MAX_LOGIN_ATTEMPTS2 = 8;
 var VALID_201_CATEGORIES2 = new Set(HR_201_CHECKLIST.map((c) => c.id));
 var employeeSessions = /* @__PURE__ */ new Map();
-var loginAttempts = /* @__PURE__ */ new Map();
-function str2(val, maxLen = 400) {
+var loginAttempts2 = /* @__PURE__ */ new Map();
+function str4(val, maxLen = 400) {
   return String(val ?? "").trim().slice(0, maxLen);
 }
-function parsePositiveInt2(raw) {
+function parsePositiveInt3(raw) {
   if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
-function extractBearer(req) {
+function extractBearer2(req) {
   const authHeader = String(req.headers.authorization || "");
   if (!authHeader.startsWith("Bearer ")) return "";
   return authHeader.slice(7).trim();
 }
-function cleanupExpiredSessions() {
+function cleanupExpiredSessions2() {
   const now = Date.now();
   for (const [token, rec] of employeeSessions.entries()) {
     if (rec.expiresAt <= now) employeeSessions.delete(token);
@@ -2946,23 +5706,23 @@ function revokeEmployeeSessions(employeeKey) {
     }
   }
 }
-function checkRateLimit(key) {
+function checkRateLimit2(key) {
   const now = Date.now();
-  const entry = loginAttempts.get(key);
+  const entry = loginAttempts2.get(key);
   if (!entry || entry.resetAt <= now) {
-    loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    loginAttempts2.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS2 });
     return true;
   }
-  if (entry.count >= MAX_LOGIN_ATTEMPTS) return false;
+  if (entry.count >= MAX_LOGIN_ATTEMPTS2) return false;
   entry.count += 1;
   return true;
 }
-function clearRateLimit(key) {
-  loginAttempts.delete(key);
+function clearRateLimit2(key) {
+  loginAttempts2.delete(key);
 }
 function requireEmployeeAuth(req, res, next) {
-  cleanupExpiredSessions();
-  const token = extractBearer(req);
+  cleanupExpiredSessions2();
+  const token = extractBearer2(req);
   if (!token) {
     res.status(401).json({ error: "Employee sign-in required." });
     return;
@@ -2977,7 +5737,7 @@ function requireEmployeeAuth(req, res, next) {
   next();
 }
 function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
-  const router = express3.Router();
+  const router = express4.Router();
   router.post("/auth/login", async (req, res) => {
     try {
       const b = req.body || {};
@@ -2988,7 +5748,7 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         return;
       }
       const rateKey = `${req.ip || "ip"}:${identifier}`;
-      if (!checkRateLimit(rateKey)) {
+      if (!checkRateLimit2(rateKey)) {
         res.status(429).json({
           error: "Too many sign-in attempts. Please wait a few minutes and try again."
         });
@@ -3003,11 +5763,11 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         res.status(401).json({ error: "Invalid credentials or account is disabled." });
         return;
       }
-      clearRateLimit(rateKey);
+      clearRateLimit2(rateKey);
       const token = generateOpaqueSessionToken();
       const session = {
         token,
-        expiresAt: Date.now() + SESSION_TTL_MS,
+        expiresAt: Date.now() + SESSION_TTL_MS2,
         employeeKey: account.employeeKey,
         employeeName: account.employeeName,
         empNo: account.empNo,
@@ -3049,7 +5809,7 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         const token = generateOpaqueSessionToken();
         const session = {
           token,
-          expiresAt: Date.now() + SESSION_TTL_MS,
+          expiresAt: Date.now() + SESSION_TTL_MS2,
           employeeKey: account.employeeKey,
           employeeName: account.employeeName,
           empNo: account.empNo,
@@ -3080,7 +5840,7 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         const token = generateOpaqueSessionToken();
         const session = {
           token,
-          expiresAt: Date.now() + SESSION_TTL_MS,
+          expiresAt: Date.now() + SESSION_TTL_MS2,
           employeeKey: rec.employeeKey,
           employeeName: rec.fullName,
           empNo: rec.empNo,
@@ -3108,13 +5868,13 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
     }
   });
   router.post("/auth/logout", (req, res) => {
-    const token = extractBearer(req);
+    const token = extractBearer2(req);
     if (token) employeeSessions.delete(token);
     res.json({ ok: true });
   });
   router.get("/auth/me", requireEmployeeAuth, (req, res) => {
-    const s2 = req.employeeSession;
-    const { token: _t, expiresAt: _e, ...publicSession } = s2;
+    const s3 = req.employeeSession;
+    const { token: _t, expiresAt: _e, ...publicSession } = s3;
     res.json({ session: publicSession });
   });
   router.post(
@@ -3122,8 +5882,8 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
     requireEmployeeAuth,
     async (req, res) => {
       try {
-        const s2 = req.employeeSession;
-        const account = await getHrEmployeeAccountByKey(s2.employeeKey);
+        const s3 = req.employeeSession;
+        const account = await getHrEmployeeAccountByKey(s3.employeeKey);
         if (!account) {
           res.status(404).json({
             error: "No password account is linked to your profile yet. Ask HR to enable password access."
@@ -3133,7 +5893,7 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         const b = req.body || {};
         const currentPassword = String(b.currentPassword || "");
         const newPassword = String(b.newPassword || "");
-        if (!s2.mustChangePassword && account.passwordHash) {
+        if (!s3.mustChangePassword && account.passwordHash) {
           if (!verifyEmployeePassword(currentPassword, account.passwordHash)) {
             res.status(400).json({ error: "Current password is incorrect." });
             return;
@@ -3144,9 +5904,9 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
           res.status(400).json({ error: check.error });
           return;
         }
-        await updateHrEmployeePassword(s2.employeeKey, hashEmployeePassword(newPassword), false);
-        s2.mustChangePassword = false;
-        s2.hasPassword = true;
+        await updateHrEmployeePassword(s3.employeeKey, hashEmployeePassword(newPassword), false);
+        s3.mustChangePassword = false;
+        s3.hasPassword = true;
         res.json({ ok: true });
       } catch (err) {
         res.status(500).json({
@@ -3157,15 +5917,16 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
   );
   router.get("/me", requireEmployeeAuth, async (req, res) => {
     try {
-      const s2 = req.employeeSession;
-      const [profile, documents, leaveApplications, travelAuthorities, schoolHeader] = await Promise.all([
-        getHrPersonnelByKey(s2.employeeKey),
-        listHr201Documents(s2.employeeKey),
-        listHrLeaveApplicationsForEmployee(s2.employeeKey),
-        listHrTravelAuthoritiesForEmployee(s2.employeeKey),
+      const s3 = req.employeeSession;
+      const [profile, documents, leaveApplications, travelAuthorities, locatorSlips, schoolHeader] = await Promise.all([
+        getHrPersonnelByKey(s3.employeeKey),
+        listHr201Documents(s3.employeeKey),
+        listHrLeaveApplicationsForEmployee(s3.employeeKey),
+        listHrTravelAuthoritiesForEmployee(s3.employeeKey),
+        listHrLocatorSlipsForEmployee(s3.employeeKey),
         getSchoolHeader()
       ]);
-      const { token: _t, expiresAt: _e, ...publicSession } = s2;
+      const { token: _t, expiresAt: _e, ...publicSession } = s3;
       res.json({
         session: {
           ...publicSession,
@@ -3178,6 +5939,7 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         documents,
         leaveApplications,
         travelAuthorities,
+        locatorSlips,
         schoolHeader
       });
     } catch (err) {
@@ -3188,15 +5950,15 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
   });
   router.patch("/profile", requireEmployeeAuth, async (req, res) => {
     try {
-      const s2 = req.employeeSession;
+      const s3 = req.employeeSession;
       const updates = pickSelfServiceProfileFields(req.body || {});
       const saved = await updateHrPersonnelSelfService(
-        s2.employeeKey,
+        s3.employeeKey,
         {
-          fullName: s2.employeeName,
-          empNo: s2.empNo,
-          department: s2.department,
-          positionTitle: s2.positionTitle
+          fullName: s3.employeeName,
+          empNo: s3.empNo,
+          department: s3.department,
+          positionTitle: s3.positionTitle
         },
         updates
       );
@@ -3213,10 +5975,10 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
     largeJsonParser2,
     async (req, res) => {
       try {
-        const s2 = req.employeeSession;
+        const s3 = req.employeeSession;
         const b = req.body || {};
-        const category = str2(b.category, 60);
-        const documentTitle = str2(b.documentTitle, 180);
+        const category = str4(b.category, 60);
+        const documentTitle = str4(b.documentTitle, 180);
         if (!VALID_201_CATEGORIES2.has(category)) {
           res.status(400).json({ error: "Invalid 201 document category." });
           return;
@@ -3235,21 +5997,21 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
           res.status(400).json({ error: fileCheck.error || "Invalid attachment file." });
           return;
         }
-        const profile = await getHrPersonnelByKey(s2.employeeKey);
+        const profile = await getHrPersonnelByKey(s3.employeeKey);
         const created = await createHr201Document({
-          employeeKey: s2.employeeKey,
-          employeeName: profile?.fullName || s2.employeeName,
+          employeeKey: s3.employeeKey,
+          employeeName: profile?.fullName || s3.employeeName,
           category,
           documentTitle,
-          documentNumber: str2(b.documentNumber, 100),
-          dateIssued: isValidIsoDate(str2(b.dateIssued, 20)) ? str2(b.dateIssued, 20) : "",
-          expiryDate: isValidIsoDate(str2(b.expiryDate, 20)) ? str2(b.expiryDate, 20) : "",
-          fileName: sanitizeUploadFileName(str2(b.fileName, 140)),
+          documentNumber: str4(b.documentNumber, 100),
+          dateIssued: isValidIsoDate(str4(b.dateIssued, 20)) ? str4(b.dateIssued, 20) : "",
+          expiryDate: isValidIsoDate(str4(b.expiryDate, 20)) ? str4(b.expiryDate, 20) : "",
+          fileName: sanitizeUploadFileName(str4(b.fileName, 140)),
           mimeType: fileCheck.mimeType,
           fileSizeBytes: fileCheck.approxBytes,
           fileDataUrl: rawDataUrl,
-          remarks: str2(b.remarks, 500),
-          uploadedBy: `${profile?.fullName || s2.employeeName} (Self-Service)`
+          remarks: str4(b.remarks, 500),
+          uploadedBy: `${profile?.fullName || s3.employeeName} (Self-Service)`
         });
         res.status(201).json({ item: created });
       } catch (err) {
@@ -3264,14 +6026,14 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
     requireEmployeeAuth,
     async (req, res) => {
       try {
-        const s2 = req.employeeSession;
-        const id = parsePositiveInt2(String(req.params.id || ""));
+        const s3 = req.employeeSession;
+        const id = parsePositiveInt3(String(req.params.id || ""));
         if (!id) {
           res.status(400).json({ error: "Invalid document ID." });
           return;
         }
         const doc = await getHr201DocumentById(id);
-        if (!doc || doc.employeeKey !== s2.employeeKey || !doc.fileDataUrl) {
+        if (!doc || doc.employeeKey !== s3.employeeKey || !doc.fileDataUrl) {
           res.status(404).json({ error: "Document not found." });
           return;
         }
@@ -3300,14 +6062,14 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
     requireEmployeeAuth,
     async (req, res) => {
       try {
-        const s2 = req.employeeSession;
-        const id = parsePositiveInt2(String(req.params.id || ""));
+        const s3 = req.employeeSession;
+        const id = parsePositiveInt3(String(req.params.id || ""));
         if (!id) {
           res.status(400).json({ error: "Invalid document ID." });
           return;
         }
         const doc = await getHr201DocumentById(id);
-        if (!doc || doc.employeeKey !== s2.employeeKey) {
+        if (!doc || doc.employeeKey !== s3.employeeKey) {
           res.status(404).json({ error: "Document not found." });
           return;
         }
@@ -3328,12 +6090,12 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
   );
   router.post("/leaves", requireEmployeeAuth, async (req, res) => {
     try {
-      const s2 = req.employeeSession;
+      const s3 = req.employeeSession;
       const b = req.body || {};
-      const leaveTypeId = str2(b.leaveTypeId, 60);
-      const leaveTypeLabel = str2(b.leaveTypeLabel, 140);
-      const startDate = str2(b.startDate, 20);
-      const endDate = str2(b.endDate, 20);
+      const leaveTypeId = str4(b.leaveTypeId, 60);
+      const leaveTypeLabel = str4(b.leaveTypeLabel, 140);
+      const startDate = str4(b.startDate, 20);
+      const endDate = str4(b.endDate, 20);
       if (!leaveTypeId || !leaveTypeLabel) {
         res.status(400).json({ error: "Select a leave type." });
         return;
@@ -3349,13 +6111,13 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         });
         return;
       }
-      const profile = await getHrPersonnelByKey(s2.employeeKey);
+      const profile = await getHrPersonnelByKey(s3.employeeKey);
       const created = await createHrLeaveApplication({
-        employeeKey: s2.employeeKey,
-        employeeName: profile?.fullName || s2.employeeName,
-        empNo: profile?.empNo || s2.empNo,
-        department: profile?.department || s2.department || "JHS",
-        positionTitle: profile?.positionTitle || s2.positionTitle,
+        employeeKey: s3.employeeKey,
+        employeeName: profile?.fullName || s3.employeeName,
+        empNo: profile?.empNo || s3.empNo,
+        department: profile?.department || s3.department || "JHS",
+        positionTitle: profile?.positionTitle || s3.positionTitle,
         monthlySalary: 0,
         leaveTypeId,
         leaveTypeLabel,
@@ -3365,9 +6127,17 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         endDate,
         workingDays,
         commutation: b.commutation === "Requested" ? "Requested" : "Not Requested",
-        locationDetail: str2(b.locationDetail, 240),
-        reason: str2(b.reason, 800),
+        locationDetail: str4(b.locationDetail, 240),
+        reason: str4(b.reason, 800),
         creditBalanceAtFiling: 0
+      });
+      emitSchoolHeadFilingEvent({
+        type: "filing_created",
+        kind: "leave",
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status
       });
       res.status(201).json({ item: created });
     } catch (err) {
@@ -3381,14 +6151,14 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
     requireEmployeeAuth,
     async (req, res) => {
       try {
-        const s2 = req.employeeSession;
-        const id = parsePositiveInt2(String(req.params.id || ""));
+        const s3 = req.employeeSession;
+        const id = parsePositiveInt3(String(req.params.id || ""));
         if (!id) {
           res.status(400).json({ error: "Invalid leave application ID." });
           return;
         }
         const existing = await getHrLeaveById(id);
-        if (!existing || existing.employeeKey !== s2.employeeKey) {
+        if (!existing || existing.employeeKey !== s3.employeeKey) {
           res.status(404).json({ error: "Leave application not found." });
           return;
         }
@@ -3409,12 +6179,12 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
   );
   router.post("/travels", requireEmployeeAuth, async (req, res) => {
     try {
-      const s2 = req.employeeSession;
+      const s3 = req.employeeSession;
       const b = req.body || {};
-      const destination = str2(b.destination, 200);
-      const purpose = str2(b.purpose, 800);
-      const startDate = str2(b.startDate, 20);
-      const endDate = str2(b.endDate, 20);
+      const destination = str4(b.destination, 200);
+      const purpose = str4(b.purpose, 800);
+      const startDate = str4(b.startDate, 20);
+      const endDate = str4(b.endDate, 20);
       if (!destination || !purpose) {
         res.status(400).json({ error: "Destination and purpose of travel are required." });
         return;
@@ -3428,34 +6198,42 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
         res.status(400).json({ error: "Travel duration must be between 1 and 365 days." });
         return;
       }
-      const rawScope = str2(b.travelScope, 60);
+      const rawScope = str4(b.travelScope, 60);
       const travelScope = HR_TRAVEL_SCOPES.includes(rawScope) ? rawScope : "Within Division";
-      const rawType = str2(b.travelType, 60);
+      const rawType = str4(b.travelType, 60);
       const travelType = HR_TRAVEL_TYPES.includes(rawType) ? rawType : "Official Business";
-      const rawFund = str2(b.fundSource, 60);
+      const rawFund = str4(b.fundSource, 60);
       const fundSource = HR_TRAVEL_FUND_SOURCES.includes(rawFund) ? rawFund : "School MOOE";
       const rawExpense = Number(b.estimatedExpense || 0);
-      const profile = await getHrPersonnelByKey(s2.employeeKey);
+      const profile = await getHrPersonnelByKey(s3.employeeKey);
       const created = await createHrTravelAuthority({
-        employeeKey: s2.employeeKey,
-        employeeName: profile?.fullName || s2.employeeName,
-        empNo: profile?.empNo || s2.empNo,
-        department: profile?.department || s2.department || "JHS",
-        positionTitle: profile?.positionTitle || s2.positionTitle,
+        employeeKey: s3.employeeKey,
+        employeeName: profile?.fullName || s3.employeeName,
+        empNo: profile?.empNo || s3.empNo,
+        department: profile?.department || s3.department || "JHS",
+        positionTitle: profile?.positionTitle || s3.positionTitle,
         accompanyingPersonnel: [],
         dateFiled: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
         travelScope,
         travelType,
         destination,
-        venue: str2(b.venue, 200),
+        venue: str4(b.venue, 200),
         purpose,
-        memoReference: str2(b.memoReference, 180),
+        memoReference: str4(b.memoReference, 180),
         startDate,
         endDate,
         estimatedDays,
         fundSource,
         estimatedExpense: Number.isFinite(rawExpense) && rawExpense >= 0 ? rawExpense : 0,
-        itineraryNotes: str2(b.itineraryNotes, 1e3)
+        itineraryNotes: str4(b.itineraryNotes, 1e3)
+      });
+      emitSchoolHeadFilingEvent({
+        type: "filing_created",
+        kind: "travel",
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status
       });
       res.status(201).json({ item: created });
     } catch (err) {
@@ -3469,14 +6247,14 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
     requireEmployeeAuth,
     async (req, res) => {
       try {
-        const s2 = req.employeeSession;
-        const id = parsePositiveInt2(String(req.params.id || ""));
+        const s3 = req.employeeSession;
+        const id = parsePositiveInt3(String(req.params.id || ""));
         if (!id) {
           res.status(400).json({ error: "Invalid travel authority ID." });
           return;
         }
         const existing = await getHrTravelById(id);
-        if (!existing || existing.employeeKey !== s2.employeeKey) {
+        if (!existing || existing.employeeKey !== s3.employeeKey) {
           res.status(404).json({ error: "Travel authority not found." });
           return;
         }
@@ -3495,15 +6273,89 @@ function createEmployeeRouter(largeJsonParser2, getSchoolHeader) {
       }
     }
   );
+  router.post("/locators", requireEmployeeAuth, async (req, res) => {
+    try {
+      const s3 = req.employeeSession;
+      const b = req.body || {};
+      const locatorDate = str4(b.locatorDate, 20);
+      const destination = str4(b.destination, 240);
+      const purpose = str4(b.purpose, 600);
+      if (!isValidIsoDate(locatorDate) || !destination || !purpose) {
+        res.status(400).json({ error: "Valid date, destination, and purpose are required." });
+        return;
+      }
+      const rawType = str4(b.locatorType, 40);
+      const locatorType = HR_LOCATOR_TYPES.includes(rawType) ? rawType : "On Official Business";
+      const profile = await getHrPersonnelByKey(s3.employeeKey);
+      const created = await createHrLocatorSlip({
+        employeeKey: s3.employeeKey,
+        employeeName: profile?.fullName || s3.employeeName,
+        empNo: profile?.empNo || s3.empNo,
+        department: profile?.department || s3.department || "JHS",
+        positionTitle: profile?.positionTitle || s3.positionTitle,
+        permanentStation: str4(b.permanentStation, 180),
+        dateFiled: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        locatorDate,
+        timeRange: str4(b.timeRange, 100),
+        locatorType,
+        destination,
+        purpose
+      });
+      emitSchoolHeadFilingEvent({
+        type: "filing_created",
+        kind: "locator",
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status
+      });
+      res.status(201).json({ item: created });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Unable to submit locator slip."
+      });
+    }
+  });
+  router.post(
+    "/locators/:id/cancel",
+    requireEmployeeAuth,
+    async (req, res) => {
+      try {
+        const s3 = req.employeeSession;
+        const id = parsePositiveInt3(String(req.params.id || ""));
+        if (!id) {
+          res.status(400).json({ error: "Invalid locator slip ID." });
+          return;
+        }
+        const existing = await getHrLocatorById(id);
+        if (!existing || existing.employeeKey !== s3.employeeKey) {
+          res.status(404).json({ error: "Locator slip not found." });
+          return;
+        }
+        if (existing.status !== "Pending") {
+          res.status(403).json({
+            error: "Only pending locator slips can be cancelled by the employee."
+          });
+          return;
+        }
+        const updated = await updateHrLocatorStatus(id, { status: "Cancelled" });
+        res.json({ item: updated });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Unable to cancel locator slip."
+        });
+      }
+    }
+  );
   return router;
 }
 
 // server.ts
 var currentFile = typeof __filename === "string" && __filename ? __filename : fileURLToPath2(import.meta.url);
-var currentDir = typeof __dirname === "string" && __dirname ? __dirname : path3.dirname(currentFile);
+var currentDir = typeof __dirname === "string" && __dirname ? __dirname : path4.dirname(currentFile);
 var PORT = Number(process.env.PORT || 3e3);
 var HOST = process.env.BIND_HOST || "0.0.0.0";
-var distDir = process.env.DIST_DIR ? path3.resolve(process.env.DIST_DIR) : path3.resolve(currentDir, "dist");
+var distDir = process.env.DIST_DIR ? path4.resolve(process.env.DIST_DIR) : path4.resolve(currentDir, "dist");
 var isProduction = process.env.NODE_ENV === "production";
 var cachedGeminiClient = null;
 var cachedGeminiKey = "";
@@ -3525,15 +6377,15 @@ function getGeminiClient(forceRecreate = false) {
   }
   return cachedGeminiClient;
 }
-var app = express4();
+var app = express5();
 app.disable("x-powered-by");
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   next();
 });
-var defaultJsonParser = express4.json({ limit: "1mb" });
-var largeJsonParser = express4.json({ limit: "150mb" });
+var defaultJsonParser = express5.json({ limit: "1mb" });
+var largeJsonParser = express5.json({ limit: "150mb" });
 var LARGE_JSON_ROUTES = /* @__PURE__ */ new Set([
   "PUT:/api/db/workspace",
   "PUT:/api/db/sheets",
@@ -3601,45 +6453,45 @@ app.get("/api/app/version", (_req, res) => {
     cloudOcrAvailable: Boolean(process.env.GEMINI_API_KEY)
   });
 });
-var ADMIN_AUTH_DIR = process.env.APP_DATA_DIR ? path3.resolve(process.env.APP_DATA_DIR) : path3.resolve(currentDir, ".data");
-var dataEnvFile = path3.join(ADMIN_AUTH_DIR, ".env");
-if (dataEnvFile.startsWith(ADMIN_AUTH_DIR + path3.sep) && fs3.existsSync(dataEnvFile)) {
+var ADMIN_AUTH_DIR = process.env.APP_DATA_DIR ? path4.resolve(process.env.APP_DATA_DIR) : path4.resolve(currentDir, ".data");
+var dataEnvFile = path4.join(ADMIN_AUTH_DIR, ".env");
+if (dataEnvFile.startsWith(ADMIN_AUTH_DIR + path4.sep) && fs4.existsSync(dataEnvFile)) {
   dotenv.config({ path: dataEnvFile, override: false });
 }
-var ADMIN_AUTH_FILE = path3.join(ADMIN_AUTH_DIR, "admin-auth.json");
-var SESSION_TTL_MS2 = 12 * 60 * 60 * 1e3;
-var MAX_LOGIN_ATTEMPTS2 = 5;
-var LOGIN_WINDOW_MS2 = 10 * 60 * 1e3;
-var SCRYPT_KEYLEN = 64;
+var ADMIN_AUTH_FILE = path4.join(ADMIN_AUTH_DIR, "admin-auth.json");
+var SESSION_TTL_MS3 = 12 * 60 * 60 * 1e3;
+var MAX_LOGIN_ATTEMPTS3 = 5;
+var LOGIN_WINDOW_MS3 = 10 * 60 * 1e3;
+var SCRYPT_KEYLEN2 = 64;
 var adminSessions = /* @__PURE__ */ new Map();
-var loginAttempts2 = /* @__PURE__ */ new Map();
-function hashPasswordScrypt(password, saltHex) {
-  const salt = saltHex ? Buffer.from(saltHex, "hex") : crypto2.randomBytes(16);
-  const derived = crypto2.scryptSync(password, salt, SCRYPT_KEYLEN);
+var loginAttempts3 = /* @__PURE__ */ new Map();
+function hashPasswordScrypt2(password, saltHex) {
+  const salt = saltHex ? Buffer.from(saltHex, "hex") : crypto3.randomBytes(16);
+  const derived = crypto3.scryptSync(password, salt, SCRYPT_KEYLEN2);
   return {
     salt: salt.toString("hex"),
     hash: derived.toString("hex")
   };
 }
-function verifyPasswordScrypt(password, saltHex, expectedHashHex) {
+function verifyPasswordScrypt2(password, saltHex, expectedHashHex) {
   try {
-    const { hash } = hashPasswordScrypt(password, saltHex);
+    const { hash } = hashPasswordScrypt2(password, saltHex);
     const actual = Buffer.from(hash, "hex");
     const expected = Buffer.from(expectedHashHex, "hex");
     if (actual.length !== expected.length) return false;
-    return crypto2.timingSafeEqual(actual, expected);
+    return crypto3.timingSafeEqual(actual, expected);
   } catch {
     return false;
   }
 }
-function safeEqualStrings(a, b) {
+function safeEqualStrings2(a, b) {
   const bufA = Buffer.from(a, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) {
-    crypto2.timingSafeEqual(bufA, bufA);
+    crypto3.timingSafeEqual(bufA, bufA);
     return false;
   }
-  return crypto2.timingSafeEqual(bufA, bufB);
+  return crypto3.timingSafeEqual(bufA, bufB);
 }
 function isEnvAdminConfigured() {
   return Boolean(process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.trim().length > 0);
@@ -3683,15 +6535,15 @@ function validateAndHashSecurityQuestions(rawQuestions) {
         error: `Answer for security question ${i + 1} must be between 2 and 120 characters.`
       };
     }
-    const { salt, hash } = hashPasswordScrypt(normalizedAnswer);
+    const { salt, hash } = hashPasswordScrypt2(normalizedAnswer);
     items.push({ question, salt, hash });
   }
   return { ok: true, items };
 }
 function readStoredAdmin() {
   try {
-    if (!fs3.existsSync(ADMIN_AUTH_FILE)) return null;
-    const raw = fs3.readFileSync(ADMIN_AUTH_FILE, "utf8");
+    if (!fs4.existsSync(ADMIN_AUTH_FILE)) return null;
+    const raw = fs4.readFileSync(ADMIN_AUTH_FILE, "utf8");
     const parsed = JSON.parse(raw);
     if (!parsed.username || !parsed.salt || !parsed.hash) return null;
     const securityQuestions = Array.isArray(parsed.securityQuestions) ? parsed.securityQuestions.filter(
@@ -3714,8 +6566,8 @@ function readStoredAdmin() {
   }
 }
 function writeStoredAdmin(cred) {
-  fs3.mkdirSync(ADMIN_AUTH_DIR, { recursive: true, mode: 448 });
-  fs3.writeFileSync(ADMIN_AUTH_FILE, JSON.stringify(cred, null, 2), {
+  fs4.mkdirSync(ADMIN_AUTH_DIR, { recursive: true, mode: 448 });
+  fs4.writeFileSync(ADMIN_AUTH_FILE, JSON.stringify(cred, null, 2), {
     encoding: "utf8",
     mode: 384
   });
@@ -3725,8 +6577,8 @@ function issueSession(username, email = "") {
   for (const [tok, sess] of adminSessions.entries()) {
     if (sess.expiresAt <= now) adminSessions.delete(tok);
   }
-  const token = crypto2.randomBytes(32).toString("base64url");
-  adminSessions.set(token, { username, email: email.trim(), expiresAt: now + SESSION_TTL_MS2 });
+  const token = crypto3.randomBytes(32).toString("base64url");
+  adminSessions.set(token, { username, email: email.trim(), expiresAt: now + SESSION_TTL_MS3 });
   return token;
 }
 function extractBearerToken(req) {
@@ -3759,38 +6611,38 @@ function getClientKey(req) {
 }
 function checkLoginThrottle(clientKey) {
   const now = Date.now();
-  const entry = loginAttempts2.get(clientKey);
+  const entry = loginAttempts3.get(clientKey);
   if (!entry || entry.resetAt <= now) return { allowed: true, retryAfterSec: 0 };
-  if (entry.count >= MAX_LOGIN_ATTEMPTS2) {
+  if (entry.count >= MAX_LOGIN_ATTEMPTS3) {
     return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1e3)) };
   }
   return { allowed: true, retryAfterSec: 0 };
 }
 function recordFailedLogin(clientKey) {
   const now = Date.now();
-  const entry = loginAttempts2.get(clientKey);
+  const entry = loginAttempts3.get(clientKey);
   if (!entry || entry.resetAt <= now) {
-    loginAttempts2.set(clientKey, { count: 1, resetAt: now + LOGIN_WINDOW_MS2 });
+    loginAttempts3.set(clientKey, { count: 1, resetAt: now + LOGIN_WINDOW_MS3 });
   } else {
     entry.count += 1;
   }
 }
 function clearFailedLogins(clientKey) {
-  loginAttempts2.delete(clientKey);
+  loginAttempts3.delete(clientKey);
 }
 function verifyAdminCredentials(username, password) {
   const trimmedUser = username.trim();
   if (isEnvAdminConfigured()) {
     const envUser = (process.env.ADMIN_USERNAME || "admin").trim();
     const envPass = process.env.ADMIN_PASSWORD || "";
-    const userOk2 = safeEqualStrings(trimmedUser.toLowerCase(), envUser.toLowerCase());
-    const passOk2 = safeEqualStrings(password, envPass);
+    const userOk2 = safeEqualStrings2(trimmedUser.toLowerCase(), envUser.toLowerCase());
+    const passOk2 = safeEqualStrings2(password, envPass);
     return { ok: userOk2 && passOk2, canonicalUser: envUser };
   }
   const stored = readStoredAdmin();
   if (!stored) return { ok: false, canonicalUser: "" };
-  const userOk = safeEqualStrings(trimmedUser.toLowerCase(), stored.username.toLowerCase());
-  const passOk = verifyPasswordScrypt(password, stored.salt, stored.hash);
+  const userOk = safeEqualStrings2(trimmedUser.toLowerCase(), stored.username.toLowerCase());
+  const passOk = verifyPasswordScrypt2(password, stored.salt, stored.hash);
   return { ok: userOk && passOk, canonicalUser: stored.username };
 }
 app.get("/api/auth/status", (req, res) => {
@@ -3839,7 +6691,7 @@ app.post("/api/auth/setup", (req, res) => {
     res.status(400).json({ error: sqCheck.error });
     return;
   }
-  const { salt, hash } = hashPasswordScrypt(password);
+  const { salt, hash } = hashPasswordScrypt2(password);
   writeStoredAdmin({
     username,
     email,
@@ -3923,7 +6775,7 @@ app.post("/api/auth/change-password", requireAdminAuth, (req, res) => {
     res.status(400).json({ error: "Enter both your current password and a new password." });
     return;
   }
-  if (!verifyPasswordScrypt(currentPassword, stored.salt, stored.hash)) {
+  if (!verifyPasswordScrypt2(currentPassword, stored.salt, stored.hash)) {
     res.status(401).json({ error: "Current password is incorrect." });
     return;
   }
@@ -3935,7 +6787,7 @@ app.post("/api/auth/change-password", requireAdminAuth, (req, res) => {
     res.status(400).json({ error: "New password must be different from your current password." });
     return;
   }
-  const { salt, hash } = hashPasswordScrypt(newPassword);
+  const { salt, hash } = hashPasswordScrypt2(newPassword);
   writeStoredAdmin({
     ...stored,
     salt,
@@ -3966,7 +6818,7 @@ app.post("/api/auth/security-questions", requireAdminAuth, (req, res) => {
     res.status(400).json({ error: "Enter your current password to save security questions." });
     return;
   }
-  if (!verifyPasswordScrypt(currentPassword, stored.salt, stored.hash)) {
+  if (!verifyPasswordScrypt2(currentPassword, stored.salt, stored.hash)) {
     res.status(401).json({ error: "Current password is incorrect." });
     return;
   }
@@ -4014,7 +6866,7 @@ app.post("/api/auth/forgot/questions", async (req, res) => {
     res.status(400).json({ error: "Enter your administrator username." });
     return;
   }
-  const userOk = safeEqualStrings(username.toLowerCase(), stored.username.toLowerCase());
+  const userOk = safeEqualStrings2(username.toLowerCase(), stored.username.toLowerCase());
   const questions = stored.securityQuestions || [];
   if (!userOk || questions.length < 2) {
     recordFailedLogin(clientKey);
@@ -4070,11 +6922,11 @@ app.post("/api/auth/forgot/reset", async (req, res) => {
     res.status(400).json({ error: "New password must be between 8 and 128 characters." });
     return;
   }
-  const userOk = safeEqualStrings(username.toLowerCase(), stored.username.toLowerCase());
+  const userOk = safeEqualStrings2(username.toLowerCase(), stored.username.toLowerCase());
   let answersOk = true;
   for (let i = 0; i < questions.length; i += 1) {
     const normalizedAns = normalizeSecurityAnswer(String(answers[i] ?? ""));
-    if (!normalizedAns || !verifyPasswordScrypt(normalizedAns, questions[i].salt, questions[i].hash)) {
+    if (!normalizedAns || !verifyPasswordScrypt2(normalizedAns, questions[i].salt, questions[i].hash)) {
       answersOk = false;
     }
   }
@@ -4085,7 +6937,7 @@ app.post("/api/auth/forgot/reset", async (req, res) => {
     return;
   }
   clearFailedLogins(clientKey);
-  const { salt, hash } = hashPasswordScrypt(newPassword);
+  const { salt, hash } = hashPasswordScrypt2(newPassword);
   writeStoredAdmin({
     ...stored,
     salt,
@@ -4103,7 +6955,7 @@ app.post("/api/auth/forgot/reset", async (req, res) => {
     hasSecurityQuestions: true
   });
 });
-var MOTHER_AUTH_FILE = path3.join(ADMIN_AUTH_DIR, "mother-admin.json");
+var MOTHER_AUTH_FILE = path4.join(ADMIN_AUTH_DIR, "mother-admin.json");
 var motherSessions = /* @__PURE__ */ new Map();
 var motherLoginAttempts = /* @__PURE__ */ new Map();
 function isEnvMotherConfigured() {
@@ -4126,13 +6978,13 @@ function validateAndHashSingleSecurityQuestion(rawQuestion, rawAnswer) {
       error: "Security question answer must be between 2 and 120 characters."
     };
   }
-  const { salt, hash } = hashPasswordScrypt(normalizedAnswer);
+  const { salt, hash } = hashPasswordScrypt2(normalizedAnswer);
   return { ok: true, item: { question, salt, hash } };
 }
 function readStoredMotherAdmin() {
   try {
-    if (!fs3.existsSync(MOTHER_AUTH_FILE)) return null;
-    const raw = fs3.readFileSync(MOTHER_AUTH_FILE, "utf8");
+    if (!fs4.existsSync(MOTHER_AUTH_FILE)) return null;
+    const raw = fs4.readFileSync(MOTHER_AUTH_FILE, "utf8");
     const parsed = JSON.parse(raw);
     if (!parsed.username || !parsed.salt || !parsed.hash) return null;
     const sq = parsed.securityQuestion;
@@ -4149,8 +7001,8 @@ function readStoredMotherAdmin() {
   }
 }
 function writeStoredMotherAdmin(cred) {
-  fs3.mkdirSync(ADMIN_AUTH_DIR, { recursive: true, mode: 448 });
-  fs3.writeFileSync(MOTHER_AUTH_FILE, JSON.stringify(cred, null, 2), {
+  fs4.mkdirSync(ADMIN_AUTH_DIR, { recursive: true, mode: 448 });
+  fs4.writeFileSync(MOTHER_AUTH_FILE, JSON.stringify(cred, null, 2), {
     encoding: "utf8",
     mode: 384
   });
@@ -4160,8 +7012,8 @@ function issueMotherSession(username) {
   for (const [tok, sess] of motherSessions.entries()) {
     if (sess.expiresAt <= now) motherSessions.delete(tok);
   }
-  const token = crypto2.randomBytes(32).toString("base64url");
-  motherSessions.set(token, { username, expiresAt: now + SESSION_TTL_MS2 });
+  const token = crypto3.randomBytes(32).toString("base64url");
+  motherSessions.set(token, { username, expiresAt: now + SESSION_TTL_MS3 });
   return token;
 }
 function getValidMotherSession(req) {
@@ -4186,7 +7038,7 @@ function checkMotherThrottle(clientKey) {
   const now = Date.now();
   const entry = motherLoginAttempts.get(clientKey);
   if (!entry || entry.resetAt <= now) return { allowed: true, retryAfterSec: 0 };
-  if (entry.count >= MAX_LOGIN_ATTEMPTS2) {
+  if (entry.count >= MAX_LOGIN_ATTEMPTS3) {
     return {
       allowed: false,
       retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1e3))
@@ -4198,7 +7050,7 @@ function recordMotherFailure(clientKey) {
   const now = Date.now();
   const entry = motherLoginAttempts.get(clientKey);
   if (!entry || entry.resetAt <= now) {
-    motherLoginAttempts.set(clientKey, { count: 1, resetAt: now + LOGIN_WINDOW_MS2 });
+    motherLoginAttempts.set(clientKey, { count: 1, resetAt: now + LOGIN_WINDOW_MS3 });
   } else {
     entry.count += 1;
   }
@@ -4211,14 +7063,14 @@ function verifyMotherCredentials(username, password) {
   if (isEnvMotherConfigured()) {
     const envUser = (process.env.MOTHER_ADMIN_USERNAME || "owner").trim();
     const envPass = process.env.MOTHER_ADMIN_PASSWORD || "";
-    const userOk2 = safeEqualStrings(trimmedUser.toLowerCase(), envUser.toLowerCase());
-    const passOk2 = safeEqualStrings(password, envPass);
+    const userOk2 = safeEqualStrings2(trimmedUser.toLowerCase(), envUser.toLowerCase());
+    const passOk2 = safeEqualStrings2(password, envPass);
     return { ok: userOk2 && passOk2, canonicalUser: envUser };
   }
   const stored = readStoredMotherAdmin();
   if (!stored) return { ok: false, canonicalUser: "" };
-  const userOk = safeEqualStrings(trimmedUser.toLowerCase(), stored.username.toLowerCase());
-  const passOk = verifyPasswordScrypt(password, stored.salt, stored.hash);
+  const userOk = safeEqualStrings2(trimmedUser.toLowerCase(), stored.username.toLowerCase());
+  const passOk = verifyPasswordScrypt2(password, stored.salt, stored.hash);
   return { ok: userOk && passOk, canonicalUser: stored.username };
 }
 app.get("/api/mother-auth/status", (req, res) => {
@@ -4262,7 +7114,7 @@ app.post("/api/mother-auth/setup", (req, res) => {
     res.status(400).json({ error: sqCheck.error });
     return;
   }
-  const { salt, hash } = hashPasswordScrypt(password);
+  const { salt, hash } = hashPasswordScrypt2(password);
   writeStoredMotherAdmin({
     username,
     salt,
@@ -4342,7 +7194,7 @@ app.post("/api/mother-auth/change-password", requireMotherAuth, (req, res) => {
     res.status(400).json({ error: "Enter both your current password and a new password." });
     return;
   }
-  if (!verifyPasswordScrypt(currentPassword, stored.salt, stored.hash)) {
+  if (!verifyPasswordScrypt2(currentPassword, stored.salt, stored.hash)) {
     res.status(401).json({ error: "Current password is incorrect." });
     return;
   }
@@ -4354,7 +7206,7 @@ app.post("/api/mother-auth/change-password", requireMotherAuth, (req, res) => {
     res.status(400).json({ error: "New password must be different from your current password." });
     return;
   }
-  const { salt, hash } = hashPasswordScrypt(newPassword);
+  const { salt, hash } = hashPasswordScrypt2(newPassword);
   writeStoredMotherAdmin({
     ...stored,
     salt,
@@ -4388,7 +7240,7 @@ app.post(
       res.status(400).json({ error: "Enter your current password to update the security question." });
       return;
     }
-    if (!verifyPasswordScrypt(currentPassword, stored.salt, stored.hash)) {
+    if (!verifyPasswordScrypt2(currentPassword, stored.salt, stored.hash)) {
       res.status(401).json({ error: "Current password is incorrect." });
       return;
     }
@@ -4440,7 +7292,7 @@ app.post("/api/mother-auth/forgot/question", async (req, res) => {
     res.status(400).json({ error: "Enter your Mother Administrator username." });
     return;
   }
-  const userOk = safeEqualStrings(username.toLowerCase(), stored.username.toLowerCase());
+  const userOk = safeEqualStrings2(username.toLowerCase(), stored.username.toLowerCase());
   if (!userOk || !stored.securityQuestion) {
     recordMotherFailure(clientKey);
     await new Promise((r) => setTimeout(r, 350));
@@ -4488,8 +7340,8 @@ app.post("/api/mother-auth/forgot/reset", async (req, res) => {
     res.status(400).json({ error: "New password must be between 8 and 128 characters." });
     return;
   }
-  const userOk = safeEqualStrings(username.toLowerCase(), stored.username.toLowerCase());
-  const ansOk = verifyPasswordScrypt(
+  const userOk = safeEqualStrings2(username.toLowerCase(), stored.username.toLowerCase());
+  const ansOk = verifyPasswordScrypt2(
     normalizedAns,
     stored.securityQuestion.salt,
     stored.securityQuestion.hash
@@ -4501,7 +7353,7 @@ app.post("/api/mother-auth/forgot/reset", async (req, res) => {
     return;
   }
   clearMotherFailures(clientKey);
-  const { salt, hash } = hashPasswordScrypt(newPassword);
+  const { salt, hash } = hashPasswordScrypt2(newPassword);
   writeStoredMotherAdmin({
     ...stored,
     salt,
@@ -4698,9 +7550,9 @@ function setCachedDtr(key, records) {
   dtrParseCache.set(key, records);
 }
 function normalizeServerDtrTime(raw) {
-  const s2 = (raw || "").trim().toUpperCase().replace(/\bA\.?\s*M\.?(?=$|\s)/g, "AM").replace(/\bP\.?\s*M\.?(?=$|\s)/g, "PM").replace(/\b(NN|NOON)\b/g, "PM");
-  if (!s2 || s2 === "-" || s2 === "--" || s2 === "\u2014" || s2 === "N/A" || s2 === "NONE") return "";
-  const m = s2.match(/^(\d{1,2})[:.;](\d{2})(?::\d{2})?\s*(AM|PM|A|P)?$/);
+  const s3 = (raw || "").trim().toUpperCase().replace(/\bA\.?\s*M\.?(?=$|\s)/g, "AM").replace(/\bP\.?\s*M\.?(?=$|\s)/g, "PM").replace(/\b(NN|NOON)\b/g, "PM");
+  if (!s3 || s3 === "-" || s3 === "--" || s3 === "\u2014" || s3 === "N/A" || s3 === "NONE") return "";
+  const m = s3.match(/^(\d{1,2})[:.;](\d{2})(?::\d{2})?\s*(AM|PM|A|P)?$/);
   if (!m) return "";
   let hh = Number(m[1]);
   const mm = Number(m[2]);
@@ -4723,9 +7575,9 @@ function serverTimeToMinutes(hhmm) {
 function repairServerOutOfOrderDtrPunches(punches) {
   const slots = [punches.amIn, punches.amOut, punches.pmIn, punches.pmOut];
   const occupied = [];
-  for (const s2 of slots) {
-    const m = serverTimeToMinutes(s2);
-    if (s2 && m !== null) occupied.push({ time: s2, mins: m });
+  for (const s3 of slots) {
+    const m = serverTimeToMinutes(s3);
+    if (s3 && m !== null) occupied.push({ time: s3, mins: m });
   }
   if (occupied.length < 2) return punches;
   let outOfOrder = false;
@@ -4824,7 +7676,7 @@ app.post("/api/parse-dtr", requireAdminAuth, largeJsonParser, async (req, res) =
     const rawDefaultYear = Number(body.defaultYear);
     const defaultMonth = Number.isInteger(rawDefaultMonth) && rawDefaultMonth >= 1 && rawDefaultMonth <= 12 ? rawDefaultMonth : nowDate.getMonth() + 1;
     const defaultYear = Number.isInteger(rawDefaultYear) && rawDefaultYear >= 2e3 && rawDefaultYear <= 2100 ? rawDefaultYear : nowDate.getFullYear();
-    const cacheKey = crypto2.createHash("sha256").update("v2:").update(base64Data).update(`:${defaultMonth}:${defaultYear}`).digest("hex");
+    const cacheKey = crypto3.createHash("sha256").update("v2:").update(base64Data).update(`:${defaultMonth}:${defaultYear}`).digest("hex");
     const safeFileName = String(body.fileName || "DTR.pdf").replace(/[\r\n\t\x00-\x1F\x7F"]/g, " ").trim().slice(0, 120) || "DTR.pdf";
     const cached = getCachedDtr(cacheKey);
     if (cached) {
@@ -5066,36 +7918,51 @@ RULES:
     res.status(500).json({ error: message });
   }
 });
+var getSchoolHeaderInfo = async () => {
+  try {
+    const state = await loadAllSqliteState();
+    const s3 = state.settings || {};
+    return {
+      schoolName: String(s3.schoolName || ""),
+      regionDivision: String(s3.regionDivision || ""),
+      divisionHeaderLine: String(s3.divisionHeaderLine || ""),
+      districtName: String(s3.districtName || ""),
+      schoolAddress: String(s3.schoolAddress || ""),
+      schoolMotto: String(s3.schoolMotto || ""),
+      schoolEmail: String(s3.schoolEmail || ""),
+      schoolPhone: String(s3.schoolPhone || ""),
+      schoolFacebook: String(s3.schoolFacebook || ""),
+      schoolLogoDataUrl: String(s3.schoolLogoDataUrl || ""),
+      hrmoName: String(s3.hrmoName || ""),
+      hrmoTitle: String(s3.hrmoTitle || ""),
+      certifiedByName: String(s3.certifiedByName || ""),
+      approvedByName: String(s3.approvedByName || ""),
+      approvedByTitle: String(s3.approvedByTitle || "")
+    };
+  } catch {
+    return {
+      schoolName: "",
+      regionDivision: "",
+      divisionHeaderLine: "",
+      districtName: "",
+      schoolAddress: "",
+      schoolMotto: "",
+      schoolEmail: "",
+      schoolPhone: "",
+      schoolFacebook: "",
+      schoolLogoDataUrl: "",
+      hrmoName: "",
+      hrmoTitle: "",
+      certifiedByName: "",
+      approvedByName: "",
+      approvedByTitle: ""
+    };
+  }
+};
 app.use("/api/hr/sync", createHrSyncRouter(requireAdminAuth, largeJsonParser));
 app.use("/api/hr", createHrRouter(requireAdminAuth, largeJsonParser, revokeEmployeeSessions));
-app.use(
-  "/api/employee",
-  createEmployeeRouter(largeJsonParser, async () => {
-    try {
-      const state = await loadAllSqliteState();
-      const s2 = state.settings || {};
-      return {
-        schoolName: String(s2.schoolName || ""),
-        regionDivision: String(s2.regionDivision || ""),
-        hrmoName: String(s2.hrmoName || ""),
-        hrmoTitle: String(s2.hrmoTitle || ""),
-        certifiedByName: String(s2.certifiedByName || ""),
-        approvedByName: String(s2.approvedByName || ""),
-        approvedByTitle: String(s2.approvedByTitle || "")
-      };
-    } catch {
-      return {
-        schoolName: "",
-        regionDivision: "",
-        hrmoName: "",
-        hrmoTitle: "",
-        certifiedByName: "",
-        approvedByName: "",
-        approvedByTitle: ""
-      };
-    }
-  })
-);
+app.use("/api/employee", createEmployeeRouter(largeJsonParser, getSchoolHeaderInfo));
+app.use("/api/school-head", createSchoolHeadRouter(ADMIN_AUTH_DIR, getSchoolHeaderInfo));
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "API endpoint not found." });
 });
@@ -5126,8 +7993,8 @@ async function startServer() {
     throw new Error("Desktop server must be launched by the licensed Payroll Reports Generator runtime.");
   }
   await initSqliteStore(ADMIN_AUTH_DIR);
-  const hasBuiltDist = fs3.existsSync(path3.join(distDir, "index.html"));
-  const serveStatic = isProduction || process.env.NODE_ENV !== "development" && hasBuiltDist && path3.basename(currentFile) === "server.js";
+  const hasBuiltDist = fs4.existsSync(path4.join(distDir, "index.html"));
+  const serveStatic = isProduction || process.env.NODE_ENV !== "development" && hasBuiltDist && path4.basename(currentFile) === "server.js";
   if (!serveStatic) {
     const { createServer: createViteServer } = await import("vite");
     const enableHmr = process.env.ENABLE_HMR === "true" && process.env.DISABLE_HMR !== "true";
@@ -5174,7 +8041,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(
-      express4.static(distDir, {
+      express5.static(distDir, {
+        index: false,
         setHeaders: (res, filePath) => {
           if (filePath.endsWith(".mjs")) {
             res.setHeader("Content-Type", "application/javascript; charset=utf-8");
@@ -5183,12 +8051,20 @@ async function startServer() {
       })
     );
     app.get("*", (_req, res) => {
-      const indexHtml = path3.join(distDir, "index.html");
-      if (fs3.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
-      } else {
-        res.status(404).send("Build output not found. Run npm run build first.");
-      }
+      const indexHtml = path4.join(distDir, "index.html");
+      fs4.readFile(indexHtml, "utf8", (err, html) => {
+        if (err) {
+          if (err.code === "ENOENT") {
+            res.status(404).send("Build output not found. Run npm run build first.");
+            return;
+          }
+          console.error("Failed to read index.html:", err);
+          res.status(500).send("Unable to read application entry page.");
+          return;
+        }
+        res.status(200).setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(html);
+      });
     });
   }
   app.listen(PORT, HOST, () => {

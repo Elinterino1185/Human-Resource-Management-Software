@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, net: electronNet, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net: electronNet, shell, utilityProcess } = require('electron');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
@@ -55,7 +55,150 @@ let serverProcess = null;
 let activePort = null;
 let onlineMonitorTimer = null;
 let isLockedState = false;
+let isErrorPageState = false;
 let currentLicenseState = null;
+
+function getStartupLogPath() {
+  try {
+    return path.join(app.getPath('userData'), 'desktop-startup.log');
+  } catch {
+    return '';
+  }
+}
+
+function appendStartupLog(level, message) {
+  try {
+    const logPath = getStartupLogPath();
+    if (!logPath) return;
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    try {
+      const stat = fs.statSync(logPath);
+      if (stat.size > 512 * 1024) {
+        fs.writeFileSync(logPath, '', 'utf8');
+      }
+    } catch {
+      // Log file does not exist yet
+    }
+    const line = `[${new Date().toISOString()}] [${String(level || 'info').toUpperCase()}] ${String(message || '')}\n`;
+    fs.appendFileSync(logPath, line, 'utf8');
+  } catch {
+    // Best-effort diagnostics only
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildErrorPageHtml(title, detail, retryUrl = '') {
+  const logPath = getStartupLogPath();
+  const retryButton = retryUrl
+    ? `<a class="btn" href="${escapeHtml(retryUrl)}">Retry Local App</a>`
+    : '';
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(title)} — Human Resource Management Software</title>
+  <style>
+    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #ebf0eb; color: #1a2c25; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px; box-sizing: border-box; }
+    .card { background: #ffffff; border: 1px solid #d4dfd7; border-radius: 14px; max-width: 600px; width: 100%; padding: 28px; box-shadow: 0 10px 30px rgba(26,44,37,0.08); }
+    h1 { margin: 0 0 10px; font-size: 20px; }
+    p { margin: 0 0 14px; line-height: 1.5; font-size: 14px; color: #334a41; }
+    pre { margin: 0 0 18px; padding: 12px; background: #f4f7f5; border: 1px solid #dce5de; border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-size: 12px; color: #1a2c25; }
+    .meta { font-size: 12px; color: #5b7167; margin-bottom: 18px; word-break: break-all; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 8px; background: #0f766e; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; }
+    .btn:hover { background: #0d5e58; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtml(title)}</h1>
+    <p>The desktop window could not load the HR portal screen. Details below can help diagnose the issue:</p>
+    <pre>${escapeHtml(detail)}</pre>
+    ${logPath ? `<div class="meta">Log file: ${escapeHtml(logPath)}</div>` : ''}
+    ${retryButton}
+  </div>
+</body>
+</html>`;
+}
+
+function showErrorPage(title, detail, retryUrl = '') {
+  isErrorPageState = true;
+  appendStartupLog('error', `${title}: ${detail}`);
+  const win = ensureMainWindow();
+  const html = buildErrorPageHtml(title, detail, retryUrl);
+  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
+
+function probeHttpUrl(urlStr, timeoutMs = 6000, redirectsLeft = 4) {
+  return new Promise((resolve) => {
+    let parsed;
+    try {
+      parsed = new URL(urlStr);
+    } catch {
+      resolve({ ok: false, reason: 'Invalid URL.' });
+      return;
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      resolve({ ok: false, reason: `Unsupported protocol: ${parsed.protocol}` });
+      return;
+    }
+    const client = parsed.protocol === 'https:' ? https : http;
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const req = client.get(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: `${parsed.pathname || '/'}${parsed.search || ''}`,
+        timeout: timeoutMs,
+        headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        const location = res.headers.location;
+        if (status >= 300 && status < 400 && location && redirectsLeft > 0) {
+          res.resume();
+          try {
+            const nextUrl = new URL(location, parsed.toString()).toString();
+            void probeHttpUrl(nextUrl, timeoutMs, redirectsLeft - 1).then(finish);
+          } catch {
+            finish({ ok: false, status, reason: `Invalid redirect target from HTTP ${status}.` });
+          }
+          return;
+        }
+        const contentLength = String(res.headers['content-length'] || '').trim();
+        res.destroy();
+        if (status < 200 || status >= 300) {
+          finish({ ok: false, status, reason: `Server returned HTTP ${status}.` });
+          return;
+        }
+        if (contentLength === '0') {
+          finish({ ok: false, status, reason: `Server returned an empty HTTP ${status} response.` });
+          return;
+        }
+        finish({ ok: true, status });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      finish({ ok: false, reason: 'Connection timed out.' });
+    });
+    req.on('error', (err) => {
+      finish({ ok: false, reason: err instanceof Error ? err.message : String(err || 'Network error.') });
+    });
+  });
+}
 
 const DEFAULT_CLOUD_PORTAL_URL =
   'https://ais-pre-kx3geksup6ef7uys4tca52-477035146229.asia-northeast1.run.app';
@@ -159,7 +302,7 @@ function waitForServer(port, timeoutMs = 15000) {
   const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     const check = () => {
-      const req = http.get(`http://localhost:${port}/api/health`, (res) => {
+      const req = http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
         res.resume();
         if (res.statusCode === 200) {
           resolve();
@@ -214,6 +357,8 @@ async function startLocalBackend() {
     : path.resolve(__dirname, '..', 'dist');
   const dataDir = path.join(app.getPath('userData'), 'data');
 
+  appendStartupLog('info', `Starting local backend (packaged=${isPackaged}, port=${port}, entry=${serverEntry}, dist=${distPath})`);
+
   serverProcess = utilityProcess.fork(serverEntry, [], {
     env: {
       ...process.env,
@@ -224,15 +369,30 @@ async function startLocalBackend() {
       APP_DATA_DIR: dataDir,
       PRG_REQUIRE_DESKTOP_GATE: isPackaged ? '1' : '0',
     },
-    stdio: 'ignore',
+    stdio: 'pipe',
     serviceName: 'HumanResourceManagementLocalServer',
   });
 
-  serverProcess.on('exit', () => {
+  if (serverProcess.stdout) {
+    serverProcess.stdout.on('data', (chunk) => {
+      const text = String(chunk || '').trim();
+      if (text) appendStartupLog('server:out', text);
+    });
+  }
+  if (serverProcess.stderr) {
+    serverProcess.stderr.on('data', (chunk) => {
+      const text = String(chunk || '').trim();
+      if (text) appendStartupLog('server:err', text);
+    });
+  }
+
+  serverProcess.on('exit', (code) => {
+    appendStartupLog(code === 0 ? 'info' : 'error', `Local backend exited with code ${code}`);
     serverProcess = null;
   });
 
   await waitForServer(port);
+  appendStartupLog('info', `Local backend ready on http://127.0.0.1:${port}`);
   activePort = port;
   return port;
 }
@@ -246,6 +406,7 @@ function ensureMainWindow() {
     height: 860,
     minWidth: 1024,
     minHeight: 680,
+    backgroundColor: '#ebf0eb',
     title: 'Human Resource Management Software',
     autoHideMenuBar: true,
     webPreferences: {
@@ -255,6 +416,48 @@ function ensureMainWindow() {
       sandbox: true,
       devTools: !app.isPackaged,
     },
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    try {
+      const loadedUrl = mainWindow.webContents.getURL();
+      const loadedTitle = mainWindow.webContents.getTitle();
+      if (!loadedUrl.startsWith('data:text/html;')) {
+        isErrorPageState = false;
+      }
+      appendStartupLog('info', `did-finish-load url=${loadedUrl} title="${loadedTitle}"`);
+    } catch {
+      // Ignore if window destroyed
+    }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    appendStartupLog('error', `did-fail-load code=${errorCode} desc="${errorDescription}" url=${validatedURL}`);
+    if (isErrorPageState || isLockedState) return;
+    const localUrl = activePort ? `http://127.0.0.1:${activePort}` : '';
+    const isAlreadyLocal = localUrl && String(validatedURL || '').startsWith(localUrl);
+    if (localUrl && !isAlreadyLocal) {
+      appendStartupLog('info', `Falling back from failed URL to ${localUrl}`);
+      void mainWindow.loadURL(localUrl);
+      return;
+    }
+    showErrorPage(
+      'Unable to Load HR Portal',
+      `Load failed (${errorCode}: ${errorDescription})\nURL: ${validatedURL || '(empty)'}`,
+      localUrl
+    );
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    appendStartupLog('error', `render-process-gone reason=${details?.reason} exitCode=${details?.exitCode}`);
+    if (isErrorPageState) return;
+    const localUrl = activePort ? `http://127.0.0.1:${activePort}` : '';
+    showErrorPage(
+      'Window Renderer Stopped',
+      `The display process stopped unexpectedly.\nReason: ${details?.reason || 'unknown'}\nExit code: ${details?.exitCode ?? 'unknown'}`,
+      localUrl
+    );
   });
 
   mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -339,7 +542,7 @@ function ensureMainWindow() {
       event.preventDefault();
       return;
     }
-    if (isLockedState && targetUrl.startsWith('data:text/html;')) {
+    if ((isLockedState || isErrorPageState) && targetUrl.startsWith('data:text/html;')) {
       return;
     }
     try {
@@ -368,27 +571,53 @@ function ensureMainWindow() {
 
 function showLockWindow(reason, fingerprint) {
   isLockedState = true;
+  isErrorPageState = false;
   stopLocalBackend();
   const win = ensureMainWindow();
   const html = buildLockPageHtml(reason, fingerprint);
   win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 }
 
+async function loadLocalWorkspace(win, port) {
+  const localUrl = `http://127.0.0.1:${port}`;
+  const probe = await probeHttpUrl(`${localUrl}/`, 6000);
+  if (!probe.ok) {
+    showErrorPage(
+      'Local App Page Unavailable',
+      `The built-in server started on ${localUrl}, but the entry page failed to load: ${probe.reason}`,
+      localUrl
+    );
+    return;
+  }
+  await win.loadURL(localUrl);
+}
+
 async function bootLicensedWorkspace(licenseCheck) {
   isLockedState = false;
+  isErrorPageState = false;
   currentLicenseState = licenseCheck;
   const port = await startLocalBackend();
   const win = ensureMainWindow();
+  const localUrl = `http://127.0.0.1:${port}`;
   const portalCfg = loadPortalConfig();
   const cloudCheck = validateCloudPortalOrigin(portalCfg.cloudUrl);
   if (portalCfg.mode === 'cloud' && cloudCheck.ok) {
-    try {
-      await win.loadURL(cloudCheck.origin);
-    } catch {
-      await win.loadURL(`http://localhost:${port}`);
+    const cloudProbe = await probeHttpUrl(cloudCheck.origin, 6000);
+    if (cloudProbe.ok) {
+      try {
+        appendStartupLog('info', `Loading cloud portal ${cloudCheck.origin}`);
+        await win.loadURL(cloudCheck.origin);
+      } catch (err) {
+        appendStartupLog('error', `Cloud portal load threw error: ${err instanceof Error ? err.message : String(err)}`);
+        await loadLocalWorkspace(win, port);
+      }
+    } else {
+      appendStartupLog('warn', `Cloud portal ${cloudCheck.origin} unavailable (${cloudProbe.reason}); falling back to ${localUrl}`);
+      await loadLocalWorkspace(win, port);
     }
   } else {
-    await win.loadURL(`http://localhost:${port}`);
+    appendStartupLog('info', `Loading local workspace ${localUrl}`);
+    await loadLocalWorkspace(win, port);
   }
 
   const runOnlineCheck = async () => {
@@ -582,17 +811,30 @@ ipcMain.handle('portal:open-mode', async (_event, payload) => {
     typeof payload?.cloudUrl === 'string' && payload.cloudUrl.trim()
       ? payload.cloudUrl
       : currentCfg.cloudUrl;
-  const saved = savePortalConfig(mode, targetCloudUrl);
-  if (!saved.ok) return saved;
+  const check = validateCloudPortalOrigin(targetCloudUrl);
+  if (mode === 'cloud' && !check.ok) {
+    return { ok: false, error: check.error };
+  }
 
   try {
     const win = ensureMainWindow();
     if (mode === 'cloud') {
+      const probe = await probeHttpUrl(check.origin, 6000);
+      if (!probe.ok) {
+        return {
+          ok: false,
+          error: `Cloud portal URL is not reachable (${probe.reason}). Staying in Local Offline mode.`,
+        };
+      }
+      const saved = savePortalConfig(mode, check.origin);
+      if (!saved.ok) return saved;
       await win.loadURL(saved.config.cloudUrl);
-    } else {
-      const port = await startLocalBackend();
-      await win.loadURL(`http://localhost:${port}`);
+      return { ok: true, config: saved.config };
     }
+    const saved = savePortalConfig(mode, targetCloudUrl);
+    if (!saved.ok) return saved;
+    const port = await startLocalBackend();
+    await loadLocalWorkspace(win, port);
     return { ok: true, config: saved.config };
   } catch (err) {
     return {
@@ -952,10 +1194,11 @@ ipcMain.handle('auth:google-sign-in', async (_event, options) => {
 
 app.whenReady().then(async () => {
   try {
+    appendStartupLog('info', `App ready (version=${APP_VERSION}, packaged=${app.isPackaged}, platform=${process.platform})`);
     if (!app.isPackaged && process.platform !== 'win32') {
       const port = await startLocalBackend();
       const win = ensureMainWindow();
-      await win.loadURL(`http://localhost:${port}`);
+      await loadLocalWorkspace(win, port);
       return;
     }
 
@@ -982,8 +1225,19 @@ app.whenReady().then(async () => {
 
     await bootLicensedWorkspace(localCheck);
   } catch (err) {
+    const message = err instanceof Error ? err.stack || err.message : String(err || 'Unknown startup error.');
     console.error('Desktop startup error:', err);
-    app.quit();
+    appendStartupLog('error', `Desktop startup error: ${message}`);
+    try {
+      showErrorPage('Startup Error', message);
+    } catch {
+      try {
+        dialog.showErrorBox('Human Resource Management Software — Startup Error', message);
+      } catch {
+        // Ignore dialog errors during fatal shutdown
+      }
+      app.quit();
+    }
   }
 
   app.on('activate', () => {

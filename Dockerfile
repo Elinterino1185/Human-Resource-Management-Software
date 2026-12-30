@@ -3,10 +3,10 @@ FROM node:22-slim AS builder
 WORKDIR /app
 
 COPY package.json ./
-RUN npm install --no-audit --no-fund
+RUN npm install --legacy-peer-deps --no-audit --no-fund
 
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev --legacy-peer-deps
 
 # Stage 2: Lean production runtime (~83 MB app footprint)
 FROM node:22-slim AS runtime

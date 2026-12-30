@@ -3,24 +3,29 @@ import {
   bulkUpsertHrPersonnel,
   createHr201Document,
   createHrLeaveApplication,
+  createHrLocatorSlip,
   createHrTravelAuthority,
   deleteHr201Document,
   deleteHrEmployeeAccount,
   deleteHrLeaveApplication,
+  deleteHrLocatorSlip,
   deleteHrTravelAuthority,
   getHr201DocumentFile,
   getHrSummary,
   listHr201Documents,
   listHrEmployeeAccounts,
   listHrLeaveApplications,
+  listHrLocatorSlips,
   listHrPersonnel,
   listHrTravelAuthorities,
   updateHr201DocumentStatus,
   updateHrLeaveStatus,
+  updateHrLocatorStatus,
   updateHrTravelStatus,
   upsertHrEmployeeAccount,
   upsertHrPersonnel,
 } from '../db/hrService.ts';
+import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
 import { hashEmployeePassword } from '../utils/employeeAuthServer.ts';
 import {
   normalizeEmail,
@@ -29,6 +34,7 @@ import {
 } from '../utils/employeeAuthRules.ts';
 import {
   HR_201_CHECKLIST,
+  HR_LOCATOR_TYPES,
   HR_TRAVEL_FUND_SOURCES,
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
@@ -37,6 +43,7 @@ import {
   validate201FileDataUrl,
 } from '../utils/hrRules.ts';
 import type {
+  HrLocatorType,
   HrRequestStatus,
   HrTravelAccompanyingPerson,
   HrTravelFundSource,
@@ -410,6 +417,15 @@ export function createHrRouter(
           : 0,
       });
 
+      emitSchoolHeadFilingEvent({
+        type: 'filing_created',
+        kind: 'leave',
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status,
+      });
+
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({
@@ -445,6 +461,14 @@ export function createHrRouter(
         res.status(404).json({ error: 'Leave application not found.' });
         return;
       }
+      emitSchoolHeadFilingEvent({
+        type: 'filing_updated',
+        kind: 'leave',
+        id: updated.id,
+        controlNo: updated.controlNo,
+        employeeName: updated.employeeName,
+        status: updated.status,
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -570,6 +594,15 @@ export function createHrRouter(
         itineraryNotes: str(b.itineraryNotes, 1000),
       });
 
+      emitSchoolHeadFilingEvent({
+        type: 'filing_created',
+        kind: 'travel',
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status,
+      });
+
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({
@@ -605,6 +638,14 @@ export function createHrRouter(
         res.status(404).json({ error: 'Authority to travel not found.' });
         return;
       }
+      emitSchoolHeadFilingEvent({
+        type: 'filing_updated',
+        kind: 'travel',
+        id: updated.id,
+        controlNo: updated.controlNo,
+        employeeName: updated.employeeName,
+        status: updated.status,
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -629,6 +670,136 @@ export function createHrRouter(
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to delete travel authority.',
+      });
+    }
+  });
+
+  // ---- Locator Slips ----
+  router.get('/locators', async (_req: Request, res: Response) => {
+    try {
+      const items = await listHrLocatorSlips();
+      res.json({ items });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load locator slips.',
+      });
+    }
+  });
+
+  router.post('/locators', async (req: Request, res: Response) => {
+    try {
+      const b = (req.body || {}) as Record<string, unknown>;
+      const employeeKey = str(b.employeeKey, 160);
+      const employeeName = str(b.employeeName, 180);
+      const destination = str(b.destination, 240);
+      const purpose = str(b.purpose, 600);
+      const locatorDate = str(b.locatorDate, 20);
+      if (!employeeKey || !employeeName) {
+        res.status(400).json({ error: 'Select an employee first.' });
+        return;
+      }
+      if (!destination || !purpose || !isValidIsoDate(locatorDate)) {
+        res.status(400).json({ error: 'Valid date, destination, and purpose are required.' });
+        return;
+      }
+      const rawType = str(b.locatorType, 40);
+      const locatorType = (HR_LOCATOR_TYPES as readonly string[]).includes(rawType)
+        ? (rawType as HrLocatorType)
+        : 'On Official Business';
+
+      const created = await createHrLocatorSlip({
+        employeeKey,
+        employeeName,
+        empNo: str(b.empNo, 80),
+        department: str(b.department, 40) || 'JHS',
+        positionTitle: str(b.positionTitle, 140),
+        permanentStation: str(b.permanentStation, 180),
+        dateFiled: isValidIsoDate(str(b.dateFiled, 20))
+          ? str(b.dateFiled, 20)
+          : new Date().toISOString().slice(0, 10),
+        locatorDate,
+        timeRange: str(b.timeRange, 100),
+        locatorType,
+        destination,
+        purpose,
+      });
+
+      emitSchoolHeadFilingEvent({
+        type: 'filing_created',
+        kind: 'locator',
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status,
+      });
+
+      res.status(201).json({ item: created });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to create locator slip.',
+      });
+    }
+  });
+
+  router.patch('/locators/:id/status', async (req: Request, res: Response) => {
+    try {
+      const id = parsePositiveInt(String(req.params.id || ''));
+      if (!id) {
+        res.status(400).json({ error: 'Invalid locator slip ID.' });
+        return;
+      }
+      const b = (req.body || {}) as Record<string, unknown>;
+      let nextStatus: HrRequestStatus | undefined;
+      if (b.status !== undefined) {
+        const s = str(b.status, 40);
+        if (!VALID_REQUEST_STATUSES.has(s)) {
+          res.status(400).json({ error: 'Invalid status value.' });
+          return;
+        }
+        nextStatus = s as HrRequestStatus;
+      }
+      const updated = await updateHrLocatorStatus(id, {
+        status: nextStatus,
+        approverName: b.approverName !== undefined ? str(b.approverName, 140) : undefined,
+        approverRemarks: b.approverRemarks !== undefined ? str(b.approverRemarks, 600) : undefined,
+        postedToDtr: typeof b.postedToDtr === 'boolean' ? b.postedToDtr : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Locator slip not found.' });
+        return;
+      }
+      emitSchoolHeadFilingEvent({
+        type: 'filing_updated',
+        kind: 'locator',
+        id: updated.id,
+        controlNo: updated.controlNo,
+        employeeName: updated.employeeName,
+        status: updated.status,
+      });
+      res.json({ item: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to update locator slip.',
+      });
+    }
+  });
+
+  router.delete('/locators/:id', async (req: Request, res: Response) => {
+    try {
+      const id = parsePositiveInt(String(req.params.id || ''));
+      if (!id) {
+        res.status(400).json({ error: 'Invalid locator slip ID.' });
+        return;
+      }
+      const ok = await deleteHrLocatorSlip(id);
+      if (!ok) {
+        res.status(404).json({ error: 'Locator slip not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to delete locator slip.',
       });
     }
   });

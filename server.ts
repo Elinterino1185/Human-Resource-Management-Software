@@ -21,6 +21,7 @@ import {
 import { createHrRouter } from './src/routes/hrRoutes.ts';
 import { createHrSyncRouter } from './src/routes/hrSyncRoutes.ts';
 import { createEmployeeRouter, revokeEmployeeSessions } from './src/routes/employeeRoutes.ts';
+import { createSchoolHeadRouter } from './src/routes/schoolHeadRoutes.ts';
 
 const currentFile =
   typeof __filename === 'string' && __filename
@@ -2034,36 +2035,52 @@ RULES:
   }
 });
 
+const getSchoolHeaderInfo = async () => {
+  try {
+    const state = await loadAllSqliteState();
+    const s = (state.settings || {}) as Record<string, unknown>;
+    return {
+      schoolName: String(s.schoolName || ''),
+      regionDivision: String(s.regionDivision || ''),
+      divisionHeaderLine: String(s.divisionHeaderLine || ''),
+      districtName: String(s.districtName || ''),
+      schoolAddress: String(s.schoolAddress || ''),
+      schoolMotto: String(s.schoolMotto || ''),
+      schoolEmail: String(s.schoolEmail || ''),
+      schoolPhone: String(s.schoolPhone || ''),
+      schoolFacebook: String(s.schoolFacebook || ''),
+      schoolLogoDataUrl: String(s.schoolLogoDataUrl || ''),
+      hrmoName: String(s.hrmoName || ''),
+      hrmoTitle: String(s.hrmoTitle || ''),
+      certifiedByName: String(s.certifiedByName || ''),
+      approvedByName: String(s.approvedByName || ''),
+      approvedByTitle: String(s.approvedByTitle || ''),
+    };
+  } catch {
+    return {
+      schoolName: '',
+      regionDivision: '',
+      divisionHeaderLine: '',
+      districtName: '',
+      schoolAddress: '',
+      schoolMotto: '',
+      schoolEmail: '',
+      schoolPhone: '',
+      schoolFacebook: '',
+      schoolLogoDataUrl: '',
+      hrmoName: '',
+      hrmoTitle: '',
+      certifiedByName: '',
+      approvedByName: '',
+      approvedByTitle: '',
+    };
+  }
+};
+
 app.use('/api/hr/sync', createHrSyncRouter(requireAdminAuth, largeJsonParser));
 app.use('/api/hr', createHrRouter(requireAdminAuth, largeJsonParser, revokeEmployeeSessions));
-app.use(
-  '/api/employee',
-  createEmployeeRouter(largeJsonParser, async () => {
-    try {
-      const state = await loadAllSqliteState();
-      const s = (state.settings || {}) as Record<string, unknown>;
-      return {
-        schoolName: String(s.schoolName || ''),
-        regionDivision: String(s.regionDivision || ''),
-        hrmoName: String(s.hrmoName || ''),
-        hrmoTitle: String(s.hrmoTitle || ''),
-        certifiedByName: String(s.certifiedByName || ''),
-        approvedByName: String(s.approvedByName || ''),
-        approvedByTitle: String(s.approvedByTitle || ''),
-      };
-    } catch {
-      return {
-        schoolName: '',
-        regionDivision: '',
-        hrmoName: '',
-        hrmoTitle: '',
-        certifiedByName: '',
-        approvedByName: '',
-        approvedByTitle: '',
-      };
-    }
-  })
-);
+app.use('/api/employee', createEmployeeRouter(largeJsonParser, getSchoolHeaderInfo));
+app.use('/api/school-head', createSchoolHeadRouter(ADMIN_AUTH_DIR, getSchoolHeaderInfo));
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'API endpoint not found.' });

@@ -2,6 +2,7 @@ import express, { NextFunction, Request, Response } from 'express';
 import {
   createHr201Document,
   createHrLeaveApplication,
+  createHrLocatorSlip,
   createHrTravelAuthority,
   deleteHr201Document,
   findHrPersonnelByEmail,
@@ -10,17 +11,21 @@ import {
   getHrEmployeeAccountByKey,
   getHrEmployeeAccountByLogin,
   getHrLeaveById,
+  getHrLocatorById,
   getHrPersonnelByKey,
   getHrTravelById,
   listHr201Documents,
   listHrLeaveApplicationsForEmployee,
+  listHrLocatorSlipsForEmployee,
   listHrTravelAuthoritiesForEmployee,
   touchHrEmployeeLastLogin,
   updateHrEmployeePassword,
   updateHrLeaveStatus,
+  updateHrLocatorStatus,
   updateHrPersonnelSelfService,
   updateHrTravelStatus,
 } from '../db/hrService.ts';
+import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
 import {
   generateOpaqueSessionToken,
   hashEmployeePassword,
@@ -36,6 +41,7 @@ import {
   calculateCalendarDaysInclusive,
   calculateWorkingDaysInclusive,
   HR_201_CHECKLIST,
+  HR_LOCATOR_TYPES,
   HR_TRAVEL_FUND_SOURCES,
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
@@ -45,6 +51,7 @@ import {
 } from '../utils/hrRules.ts';
 import type {
   EmployeeSessionInfo,
+  HrLocatorType,
   HrTravelFundSource,
   HrTravelScope,
   HrTravelType,
@@ -349,12 +356,13 @@ export function createEmployeeRouter(
   router.get('/me', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
     try {
       const s = req.employeeSession!;
-      const [profile, documents, leaveApplications, travelAuthorities, schoolHeader] =
+      const [profile, documents, leaveApplications, travelAuthorities, locatorSlips, schoolHeader] =
         await Promise.all([
           getHrPersonnelByKey(s.employeeKey),
           listHr201Documents(s.employeeKey),
           listHrLeaveApplicationsForEmployee(s.employeeKey),
           listHrTravelAuthoritiesForEmployee(s.employeeKey),
+          listHrLocatorSlipsForEmployee(s.employeeKey),
           getSchoolHeader(),
         ]);
 
@@ -371,6 +379,7 @@ export function createEmployeeRouter(
         documents,
         leaveApplications,
         travelAuthorities,
+        locatorSlips,
         schoolHeader,
       });
     } catch (err) {
@@ -577,6 +586,15 @@ export function createEmployeeRouter(
         creditBalanceAtFiling: 0,
       });
 
+      emitSchoolHeadFilingEvent({
+        type: 'filing_created',
+        kind: 'leave',
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status,
+      });
+
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({
@@ -681,6 +699,15 @@ export function createEmployeeRouter(
         itineraryNotes: str(b.itineraryNotes, 1000),
       });
 
+      emitSchoolHeadFilingEvent({
+        type: 'filing_created',
+        kind: 'travel',
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status,
+      });
+
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({
@@ -716,6 +743,87 @@ export function createEmployeeRouter(
       } catch (err) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Unable to cancel travel request.',
+        });
+      }
+    }
+  );
+
+  router.post('/locators', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
+    try {
+      const s = req.employeeSession!;
+      const b = (req.body || {}) as Record<string, unknown>;
+      const locatorDate = str(b.locatorDate, 20);
+      const destination = str(b.destination, 240);
+      const purpose = str(b.purpose, 600);
+      if (!isValidIsoDate(locatorDate) || !destination || !purpose) {
+        res.status(400).json({ error: 'Valid date, destination, and purpose are required.' });
+        return;
+      }
+      const rawType = str(b.locatorType, 40);
+      const locatorType = (HR_LOCATOR_TYPES as readonly string[]).includes(rawType)
+        ? (rawType as HrLocatorType)
+        : 'On Official Business';
+
+      const profile = await getHrPersonnelByKey(s.employeeKey);
+      const created = await createHrLocatorSlip({
+        employeeKey: s.employeeKey,
+        employeeName: profile?.fullName || s.employeeName,
+        empNo: profile?.empNo || s.empNo,
+        department: profile?.department || s.department || 'JHS',
+        positionTitle: profile?.positionTitle || s.positionTitle,
+        permanentStation: str(b.permanentStation, 180),
+        dateFiled: new Date().toISOString().slice(0, 10),
+        locatorDate,
+        timeRange: str(b.timeRange, 100),
+        locatorType,
+        destination,
+        purpose,
+      });
+
+      emitSchoolHeadFilingEvent({
+        type: 'filing_created',
+        kind: 'locator',
+        id: created.id,
+        controlNo: created.controlNo,
+        employeeName: created.employeeName,
+        status: created.status,
+      });
+
+      res.status(201).json({ item: created });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to submit locator slip.',
+      });
+    }
+  });
+
+  router.post(
+    '/locators/:id/cancel',
+    requireEmployeeAuth,
+    async (req: EmployeeRequest, res: Response) => {
+      try {
+        const s = req.employeeSession!;
+        const id = parsePositiveInt(String(req.params.id || ''));
+        if (!id) {
+          res.status(400).json({ error: 'Invalid locator slip ID.' });
+          return;
+        }
+        const existing = await getHrLocatorById(id);
+        if (!existing || existing.employeeKey !== s.employeeKey) {
+          res.status(404).json({ error: 'Locator slip not found.' });
+          return;
+        }
+        if (existing.status !== 'Pending') {
+          res.status(403).json({
+            error: 'Only pending locator slips can be cancelled by the employee.',
+          });
+          return;
+        }
+        const updated = await updateHrLocatorStatus(id, { status: 'Cancelled' });
+        res.json({ item: updated });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to cancel locator slip.',
         });
       }
     }

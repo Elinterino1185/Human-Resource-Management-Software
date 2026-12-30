@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  BellRing,
   BookOpen,
   Calculator,
   CheckCircle2,
   Database,
   Download,
+  FileCheck2,
   FileSpreadsheet,
   FileUp,
   HelpCircle,
@@ -17,6 +19,7 @@ import {
   Settings,
   ShieldCheck,
   Table2,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -26,6 +29,12 @@ import {
   renderManualVisualDataUrl,
 } from '../../utils/manualVisuals';
 import { downloadUserManualPdf } from '../../utils/manualPdfExport';
+import {
+  manualThreeRolesImg,
+  manualApprovalFlowImg,
+  manualMonthlyDtrImg,
+  manualOfficialFormsImg,
+} from '../../assets/manualGraphics';
 
 interface UserManualViewProps {
   appVersion?: string;
@@ -42,6 +51,108 @@ interface ManualBlock {
   points: ManualPoint[];
 }
 
+interface IllustratedGraphic {
+  id: string;
+  figureNumber: string;
+  title: string;
+  caption: string;
+  src: string;
+  callouts: { num: number; label: string; desc: string }[];
+}
+
+const ILLUSTRATED_GUIDES: Record<string, IllustratedGraphic> = {
+  'three-roles': {
+    id: 'three-roles',
+    figureNumber: 'Visual Guide A',
+    title: 'Who Uses Which Portal?',
+    caption: 'One simple app with 3 separate sign-in tabs — each person only sees the tools made for their job.',
+    src: manualThreeRolesImg,
+    callouts: [
+      { num: 1, label: 'Teacher / Employee', desc: 'Signs in to file Leave, Travel, or Locator Slips, update contact info, and upload 201 files.' },
+      { num: 2, label: 'School Principal (School Head)', desc: 'Gets an instant pop-up alert and clicks Approved or Disapproved (with a reason).' },
+      { num: 3, label: 'Administrative Officer (Admin)', desc: 'Manages staff records, DTR imports, Form 7, MPWRS, and prints approved official forms.' },
+    ],
+  },
+  'approval-flow': {
+    id: 'approval-flow',
+    figureNumber: 'Visual Guide B',
+    title: 'How a Request Gets Approved',
+    caption: 'Follow the 4 easy steps from the moment a teacher clicks Submit until the form is ready to print.',
+    src: manualApprovalFlowImg,
+    callouts: [
+      { num: 1, label: 'Submit Request', desc: 'Employee sends a Leave, Travel, or Locator Slip. It starts locked with a "REQ-" reference.' },
+      { num: 2, label: 'Pop-Up Alert', desc: 'A floating box pops up on the School Head’s screen right away — no need to search.' },
+      { num: 3, label: 'Approve or Disapprove', desc: 'Click Approved to pass it, or Disapproved and type a clear reason so the employee knows why.' },
+      { num: 4, label: 'Unlock & Print', desc: 'Approved requests get an official tracking number (LA/AT/LS-2026-XXXX) and unlock for printing!' },
+    ],
+  },
+  'official-forms': {
+    id: 'official-forms',
+    figureNumber: 'Visual Guide C',
+    title: 'The 3 Official Printable Forms',
+    caption: 'Once approved, all three DepEd/CSC forms are filled out automatically and ready to print on clean paper.',
+    src: manualOfficialFormsImg,
+    callouts: [
+      { num: 1, label: 'Leave Form (CS Form No. 6)', desc: 'Auto-checks the leave type, inclusive dates, credits table, and signatories. Tracking: LA-YYYY-XXXX.' },
+      { num: 2, label: 'Authority to Travel', desc: 'Auto-fills destination, venue, purpose, fund source, and approvals. Tracking: AT-YYYY-XXXX.' },
+      { num: 3, label: 'Locator Slip', desc: 'Auto-fills date, time range, Official Business/Time/Personal, and purpose. Tracking: LS-YYYY-XXXX.' },
+    ],
+  },
+  'monthly-dtr': {
+    id: 'monthly-dtr',
+    figureNumber: 'Visual Guide D',
+    title: 'Your 4 Easy Monthly DTR Steps',
+    caption: 'Even if you are brand new to computers, just go left to right once a month to finish Form 7 and MPWRS.',
+    src: manualMonthlyDtrImg,
+    callouts: [
+      { num: 1, label: 'Step 1 — Staff List', desc: 'Fill in the Excel template and upload your teachers and staff once.' },
+      { num: 2, label: 'Step 2 — Drop DTR PDFs', desc: 'Drag and drop biometric or scanned DTR PDFs — the app reads them automatically.' },
+      { num: 3, label: 'Step 3 — Fix Red Times', desc: 'Click any red late/undertime cell to correct typos or select paid leaves.' },
+      { num: 4, label: 'Step 4 — Export & Back Up', desc: 'Click Generate All Reports and save a backup copy so your records stay safe.' },
+    ],
+  },
+};
+
+type RoleGuideId = 'employee' | 'school_head' | 'admin';
+
+const ROLE_QUICK_STARTS: Record<
+  RoleGuideId,
+  { label: string; icon: typeof Users; intro: string; steps: { title: string; desc: string }[]; target?: DtrAppSection; targetLabel?: string }
+> = {
+  employee: {
+    label: 'Teacher / Employee',
+    icon: UserCheck,
+    intro: 'Use the Employee tab on the login screen to file requests in under 1 minute.',
+    steps: [
+      { title: '1. Sign in with your account', desc: 'Use the username/employee number and password given by your Administrative Officer (or Google sign-in if linked).' },
+      { title: '2. Click File Leave, Travel, or Locator', desc: 'Pick the dates, type your destination or reason, and click Submit. Your request goes straight to the School Head.' },
+      { title: '3. Print once Approved', desc: 'When the School Head approves it, the lock turns into a green Print button with your official tracking number.' },
+    ],
+  },
+  school_head: {
+    label: 'School Head (Principal)',
+    icon: BellRing,
+    intro: 'Use the School Head tab on the login screen to review and approve requests with one click.',
+    steps: [
+      { title: '1. Watch for the Pop-Up Alert', desc: 'Whenever a teacher or staff files anything, a floating box pops up on your screen with their details.' },
+      { title: '2. Click Approved or Disapproved', desc: 'Click Approved to issue an official tracking number right away. If you click Disapproved, type a short reason first.' },
+      { title: '3. View or Print Anytime', desc: 'Check your Pending Queue, Leaves, Travel, Locator Slips, or Personnel tabs anytime to review past decisions.' },
+    ],
+  },
+  admin: {
+    label: 'Administrative Officer',
+    icon: ShieldCheck,
+    intro: 'Use the Admin tab on the login screen to manage 201 files, DTRs, and official payroll reports.',
+    steps: [
+      { title: '1. Keep Staff & 201 Files Updated', desc: 'Upload your Excel DataSet template, manage employee portal logins, and check expiring PRC licenses or 201 scans.' },
+      { title: '2. Import DTRs Every Month', desc: 'Go to Import PDF DTRs, drop your PDFs, then review red late/undertime entries inside Employee Worksheets.' },
+      { title: '3. Download Form 7 & MPWRS', desc: 'Click Generate All Reports at the top-right to export clean Excel or PDF reports for both JHS and SHS.' },
+    ],
+    target: 'hr-overview',
+    targetLabel: 'Open HR Overview',
+  },
+};
+
 interface ManualSection {
   id: string;
   number: string;
@@ -51,12 +162,129 @@ interface ManualSection {
   icon: typeof BookOpen;
   targetSection?: DtrAppSection;
   targetLabel?: string;
+  illustratedGuideId?: keyof typeof ILLUSTRATED_GUIDES;
   keywords: string[];
   blocks: ManualBlock[];
   tip?: string;
 }
 
 const MANUAL_SECTIONS: ManualSection[] = [
+  {
+    id: 'three-portals',
+    number: '00A',
+    shortTitle: '3 Portals & Roles',
+    title: 'How the 3 Portals Work Together (Start Here!)',
+    summary:
+      'A simple picture guide showing what Employees, the School Head, and the Administrative Officer each do.',
+    icon: UserCheck,
+    targetSection: 'hr-overview',
+    targetLabel: 'Open HR Overview',
+    illustratedGuideId: 'three-roles',
+    keywords: ['roles', 'portal', 'employee', 'school head', 'principal', 'admin', 'login', 'beginner', 'start'],
+    blocks: [
+      {
+        heading: 'Pick the Right Sign-In Tab',
+        points: [
+          {
+            lead: 'Employee Portal',
+            detail: 'For teachers and non-teaching staff. They can view their own 201 files, update contact details, and file Leave, Authority to Travel, or Locator Slip requests.',
+          },
+          {
+            lead: 'School Head Portal',
+            detail: 'Exclusively for the Principal or School Head. They get instant pop-up alerts for new filings and hold the button to Approve or Disapprove requests.',
+          },
+          {
+            lead: 'Administrative Officer (Admin) Portal',
+            detail: 'For HR & DTR management. Manage the master staff list, 201 documents, employee logins, DTR PDF imports, Form 7, MPWRS, and School Settings.',
+          },
+        ],
+      },
+    ],
+    tip: 'If you are not sure which button to press, match your job title to one of the 3 pictures above!',
+  },
+  {
+    id: 'leave-travel-locator',
+    number: '00B',
+    shortTitle: 'Approvals & Pop-Up',
+    title: 'Filing & Approving Leave, Travel & Locator Slips',
+    summary:
+      'Step-by-step instructions for sending a request, using the School Head pop-up box, and giving a reason if disapproved.',
+    icon: BellRing,
+    targetSection: 'hr-locator',
+    targetLabel: 'Open Locator Slips',
+    illustratedGuideId: 'approval-flow',
+    keywords: ['leave', 'travel', 'locator', 'slip', 'popup', 'pop-up', 'approve', 'disapprove', 'reason', 'notification', 'alert'],
+    blocks: [
+      {
+        heading: 'How to File a Request (Easy 3 Steps)',
+        points: [
+          {
+            lead: 'Step 1 — Choose the right form',
+            detail: 'Pick Leave Application (when absent for illness, vacation, etc.), Authority to Travel (official trips outside the school), or Locator Slip (short official/personal errands on a specific date/time).',
+          },
+          {
+            lead: 'Step 2 — Fill in the blanks',
+            detail: 'Choose your dates, type your destination and purpose clearly, and click Submit. You will see a temporary reference number starting with REQ- while waiting.',
+          },
+          {
+            lead: 'Step 3 — Wait for the School Head’s decision',
+            detail: 'The School Head is notified immediately with a floating pop-up box on their screen.',
+          },
+        ],
+      },
+      {
+        heading: 'How the School Head Approves or Disapproves',
+        points: [
+          {
+            lead: 'To Approve',
+            detail: 'Review the details inside the pop-up box and click the green Approved button. The system automatically assigns an official tracking number and unlocks the printable form.',
+          },
+          {
+            lead: 'To Disapprove',
+            detail: 'Click the red Disapproved button. A text box will appear asking for the reason — type a short, clear explanation (this is required) and click Confirm Disapprove.',
+          },
+        ],
+      },
+    ],
+    tip: 'If you have several waiting requests, use the left and right arrows inside the pop-up box to review them one by one!',
+  },
+  {
+    id: 'official-forms',
+    number: '00C',
+    shortTitle: 'Printable Forms',
+    title: 'Official Printable Forms & Tracking Numbers',
+    summary:
+      'Learn why forms start locked, what LA/AT/LS tracking numbers mean, and how to print crisp official DepEd forms.',
+    icon: FileCheck2,
+    targetSection: 'hr-leave',
+    targetLabel: 'Open Leave Applications',
+    illustratedGuideId: 'official-forms',
+    keywords: ['print', 'form 6', 'cs form 6', 'authority to travel', 'locator slip', 'tracking number', 'la-', 'at-', 'ls-', 'locked', 'draft'],
+    blocks: [
+      {
+        heading: 'What the Tracking Numbers Mean',
+        points: [
+          {
+            lead: 'REQ- (Temporary)',
+            detail: 'Means the request is still Pending and waiting for the School Head. The official printable form shows a "Locked until Approved" badge so unsigned drafts cannot be used by mistake.',
+          },
+          {
+            lead: 'LA-YYYY-XXXX (Leave Application)',
+            detail: 'Issued automatically once approved. Unlocks Civil Service Form No. 6 (Revised 2020) with all checkboxes, credits, and signatory lines filled in.',
+          },
+          {
+            lead: 'AT-YYYY-XXXX (Authority to Travel)',
+            detail: 'Issued automatically once approved. Unlocks the official DepEd Authority to Travel with your school letterhead.',
+          },
+          {
+            lead: 'LS-YYYY-XXXX (Locator Slip)',
+            detail: 'Issued automatically once approved. Unlocks the official DepEd Locator Slip ready for signature and printing.',
+          },
+        ],
+      },
+    ],
+    tip: 'Fill out your School Address, Email, Phone, and Facebook Page in School Settings → School Profile so they appear neatly on your official printed forms!',
+  },
   {
     id: 'getting-started',
     number: '01',
@@ -871,8 +1099,10 @@ export function UserManualView({
 }: UserManualViewProps) {
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>('all');
+  const [roleTab, setRoleTab] = useState<RoleGuideId>('employee');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [zoomedSectionId, setZoomedSectionId] = useState<string | null>(null);
+  const [zoomedGraphicId, setZoomedGraphicId] = useState<string | null>(null);
 
   const filteredSections = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -915,6 +1145,8 @@ export function UserManualView({
 
   const zoomedSpec = zoomedSectionId ? MANUAL_VISUAL_SPECS[zoomedSectionId] : null;
   const zoomedSrc = zoomedSectionId ? renderManualVisualDataUrl(zoomedSectionId) : null;
+  const zoomedGraphic = zoomedGraphicId ? ILLUSTRATED_GUIDES[zoomedGraphicId] : null;
+  const activeRole = ROLE_QUICK_STARTS[roleTab];
 
   return (
     <div className="space-y-6">
@@ -927,14 +1159,14 @@ export function UserManualView({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-bold tracking-tight text-[var(--app-ink)]">
-                User Manual
+                Beginner&apos;s Visual User Manual
               </h2>
               <span className="font-mono text-xs font-semibold text-teal-700 dark:text-[#7fd4b8]">
                 v{appVersion}
               </span>
             </div>
             <p className="mt-1 text-sm text-[var(--app-ink-muted)]">
-              Illustrated, step-by-step instructions for beginners and everyday school users.
+              Easy picture-by-picture guide for teachers, principals, and school staff — no tech experience needed.
             </p>
           </div>
         </div>
@@ -952,6 +1184,99 @@ export function UserManualView({
           )}
           {exportingPdf ? 'Preparing PDF...' : 'Download User Guide (PDF)'}
         </button>
+      </div>
+
+      {/* Start Here: Pick Your Role (Super Friendly for Beginners) */}
+      <div className="rounded-2xl border border-teal-200/80 bg-[var(--app-surface)] p-5 shadow-xs dark:border-teal-900/50">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <div className="text-xs font-bold tracking-wide text-teal-700 uppercase dark:text-[#7fd4b8]">
+              Start Here — Who Are You?
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+              Tap your role below to see your only 3 steps to get started.
+            </p>
+          </div>
+          <div className="inline-flex flex-wrap gap-1 rounded-xl bg-[var(--app-surface-muted)] p-1">
+            {(['employee', 'school_head', 'admin'] as const).map((r) => {
+              const cfg = ROLE_QUICK_STARTS[r];
+              const RIcon = cfg.icon;
+              const active = roleTab === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRoleTab(r)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-teal-700 text-white dark:bg-teal-600'
+                      : 'text-[var(--app-ink-secondary)] hover:text-[var(--app-ink)]'
+                  }`}
+                >
+                  <RIcon className="h-3.5 w-3.5" />
+                  {cfg.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <p className="mt-3 text-xs font-medium text-[var(--app-ink-secondary)]">
+          {activeRole.intro}
+        </p>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {activeRole.steps.map((step) => (
+            <div
+              key={step.title}
+              className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/55 p-4"
+            >
+              <div className="text-xs font-bold text-teal-800 dark:text-[#7fd4b8]">
+                {step.title}
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--app-ink-secondary)]">
+                {step.desc}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Visual Picture Cards — At-a-Glance Graphics */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {Object.values(ILLUSTRATED_GUIDES).map((guide) => (
+          <figure
+            key={guide.id}
+            className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]"
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedGraphicId(guide.id)}
+              className="group relative block w-full cursor-zoom-in bg-[#f8faf8] text-left focus:outline-none focus:ring-2 focus:ring-teal-600/40"
+            >
+              <img
+                src={guide.src}
+                alt={guide.title}
+                className="aspect-[16/9] w-full object-contain"
+              />
+              <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-sm group-hover:border-teal-600 group-hover:text-teal-800">
+                <Maximize2 className="h-3 w-3" />
+                Enlarge
+              </span>
+            </button>
+            <figcaption className="border-t border-[var(--app-border)] px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[var(--app-ink)]">{guide.title}</span>
+                <span className="font-mono text-[10px] font-semibold text-teal-700 dark:text-[#7fd4b8]">
+                  {guide.figureNumber}
+                </span>
+              </div>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--app-ink-muted)]">
+                {guide.caption}
+              </p>
+            </figcaption>
+          </figure>
+        ))}
       </div>
 
       {/* Quick Workflow Overview */}
@@ -1108,6 +1433,51 @@ export function UserManualView({
                     )}
                   </div>
 
+                  {sec.illustratedGuideId && ILLUSTRATED_GUIDES[sec.illustratedGuideId] && (() => {
+                    const guide = ILLUSTRATED_GUIDES[sec.illustratedGuideId!];
+                    return (
+                      <figure className="mt-5 overflow-hidden rounded-xl border border-[var(--app-border)] bg-[#f8faf8]">
+                        <button
+                          type="button"
+                          onClick={() => setZoomedGraphicId(guide.id)}
+                          aria-label={`Enlarge ${guide.figureNumber}`}
+                          className="group relative block w-full cursor-zoom-in text-left focus:outline-none focus:ring-2 focus:ring-teal-600/40"
+                        >
+                          <img
+                            src={guide.src}
+                            alt={guide.title}
+                            className="w-full h-auto object-contain"
+                          />
+                          <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-sm group-hover:border-teal-600 group-hover:text-teal-800">
+                            <Maximize2 className="h-3 w-3" />
+                            Click to enlarge
+                          </span>
+                        </button>
+                        <figcaption className="border-t border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-3.5 space-y-2.5">
+                          <p className="text-xs italic text-[var(--app-ink-muted)]">
+                            <strong className="not-italic font-semibold text-[var(--app-ink)]">
+                              {guide.figureNumber}:
+                            </strong>{' '}
+                            {guide.caption}
+                          </p>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {guide.callouts.map((c) => (
+                              <div key={c.num} className="flex items-start gap-2 text-xs text-[var(--app-ink-secondary)]">
+                                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-700 text-[11px] font-bold text-white">
+                                  {c.num}
+                                </span>
+                                <span>
+                                  <strong className="font-semibold text-[var(--app-ink)]">{c.label}:</strong>{' '}
+                                  {c.desc}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </figcaption>
+                      </figure>
+                    );
+                  })()}
+
                   <ManualVisualFigure
                     sectionId={sec.id}
                     onZoom={setZoomedSectionId}
@@ -1191,6 +1561,53 @@ export function UserManualView({
                     <strong className="font-semibold text-[var(--app-ink)]">
                       {c.label}:
                     </strong>{' '}
+                    {c.desc}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Enlarged Illustrated Graphic Lightbox */}
+      {zoomedGraphic && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => setZoomedGraphicId(null)}
+        >
+          <div
+            className="w-full max-w-5xl overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-[var(--app-border)] px-5 py-3">
+              <div className="text-sm font-semibold text-[var(--app-ink)]">
+                {zoomedGraphic.figureNumber}: {zoomedGraphic.title}
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedGraphicId(null)}
+                aria-label="Close preview"
+                className="rounded-lg p-1.5 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="bg-[#f8faf8] p-3 sm:p-5">
+              <img
+                src={zoomedGraphic.src}
+                alt={zoomedGraphic.title}
+                className="w-full h-auto max-h-[65vh] rounded-lg object-contain mx-auto"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-2 border-t border-[var(--app-border)] px-5 py-3.5 sm:grid-cols-2">
+              {zoomedGraphic.callouts.map((c) => (
+                <div key={c.num} className="flex items-start gap-2 text-xs text-[var(--app-ink-secondary)]">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-700 text-[11px] font-bold text-white">
+                    {c.num}
+                  </span>
+                  <span>
+                    <strong className="font-semibold text-[var(--app-ink)]">{c.label}:</strong>{' '}
                     {c.desc}
                   </span>
                 </div>

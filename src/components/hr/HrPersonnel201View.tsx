@@ -33,6 +33,8 @@ import {
   getStatusLabelClass,
   HR_201_CHECKLIST,
   HR_EMPLOYMENT_STATUSES,
+  MAX_201_FILE_BYTES,
+  MAX_201_FILE_MB,
   validate201FileDataUrl,
 } from '../../utils/hrRules';
 import { suggestEmployeeUsername } from '../../utils/employeeAuthRules';
@@ -488,8 +490,8 @@ export function HrPersonnel201View({
   const handle201FileSelected = (file: File | undefined) => {
     if (!file) return;
     setUploadError(null);
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('File exceeds 5 MB maximum upload size.');
+    if (file.size > MAX_201_FILE_BYTES) {
+      setUploadError(`File exceeds ${MAX_201_FILE_MB} MB maximum upload size.`);
       return;
     }
     const reader = new FileReader();
@@ -1591,11 +1593,11 @@ export function HrPersonnel201View({
                   />
                 </Field>
               </div>
-              <Field label="File Attachment (PDF, JPG, PNG, WebP · max 5 MB)">
+              <Field label={`File Attachment (PDF, JPG, PNG, WebP · max ${MAX_201_FILE_MB} MB)`}>
                 <FileDropzone
                   accept="application/pdf,image/jpeg,image/png,image/webp"
                   title="Drop PDF or image scan here, or click to browse"
-                  subtitle="Optional · PDF, JPG, PNG, or WebP up to 5 MB"
+                  subtitle={`Optional · PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
                   fileName={uploadFileName}
                   onFilesSelected={(files) => handle201FileSelected(files[0])}
                   onClear={() => {

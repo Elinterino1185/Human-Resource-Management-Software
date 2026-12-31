@@ -13,6 +13,7 @@ import {
   validateSyncServerUrl,
   validateSyncSnapshotPayload,
 } from '../utils/hrSyncRules.ts';
+import { MAX_201_FILE_BYTES } from '../utils/hrRules.ts';
 import type {
   Hr201Document,
   HrEmployeeAccount,
@@ -24,7 +25,7 @@ import type {
 
 const SYNC_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_FILES = 30;
-const MAX_SINGLE_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_SINGLE_FILE_BYTES = MAX_201_FILE_BYTES;
 
 async function assertPublicHost(origin: string): Promise<void> {
   const parsed = new URL(origin);

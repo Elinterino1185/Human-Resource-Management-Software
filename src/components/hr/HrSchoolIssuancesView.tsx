@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { FileDropzone } from '../ui/FileDropzone';
 import type { HrSchoolMemoItem, HrSchoolMemoKind } from '../../types/hr';
-import { formatShortMonthDate } from '../../utils/hrRules';
+import { formatShortMonthDate, MAX_MEMO_FILE_MB } from '../../utils/hrRules';
 import { readIssuanceFile } from '../../utils/issuanceReader';
 import {
   createHrSchoolMemo,
@@ -763,7 +763,7 @@ export function HrSchoolIssuancesView({
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                    File Attachment (PDF or Image · max 10 MB)
+                    File Attachment (PDF or Image · max {MAX_MEMO_FILE_MB} MB)
                   </span>
                 </div>
                 <FileDropzone
@@ -771,7 +771,7 @@ export function HrSchoolIssuancesView({
                   busy={readingSingle}
                   busyText={singleReadStatus || 'Reading document...'}
                   title="Drop PDF or image here — we will auto-read its text and metadata"
-                  subtitle="PDF, JPG, PNG, or WebP up to 10 MB"
+                  subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_MEMO_FILE_MB} MB`}
                   fileName={form.fileName}
                   onFilesSelected={(files) => void handleSingleFileSelected(files[0])}
                   onClear={() => {
@@ -921,7 +921,7 @@ export function HrSchoolIssuancesView({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-medium text-[var(--app-ink-secondary)]">
-                    Select or drop multiple {isCalendar ? 'calendar' : 'memorandum'} files (max 10 MB each)
+                    Select or drop multiple {isCalendar ? 'calendar' : 'memorandum'} files (max {MAX_MEMO_FILE_MB} MB each)
                   </span>
                 </div>
 

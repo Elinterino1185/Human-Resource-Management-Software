@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { FileDropzone } from '../ui/FileDropzone';
 import type { HrSummaryPayload } from '../../types/hr';
+import { MAX_201_FILE_MB } from '../../utils/hrRules';
 import {
   DEFAULT_CLOUD_PORTAL_URL,
   formatSyncSummary,
@@ -396,7 +397,7 @@ export function HrCloudSyncModal({
                   onChange={(e) => setIncludeFiles(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-[var(--app-border)] accent-teal-700"
                 />
-                Include uploaded 201 file scans (PDF / image attachments up to 5 MB each)
+                Include uploaded 201 file scans (PDF / image attachments up to {MAX_201_FILE_MB} MB each)
               </label>
 
               {remoteSummary && (

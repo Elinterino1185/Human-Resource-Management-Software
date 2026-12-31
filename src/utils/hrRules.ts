@@ -392,6 +392,11 @@ export const ALLOWED_201_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
+export const MAX_201_FILE_MB = 15;
+export const MAX_201_FILE_BYTES = MAX_201_FILE_MB * 1024 * 1024;
+export const MAX_MEMO_FILE_MB = 50;
+export const MAX_MEMO_FILE_BYTES = MAX_MEMO_FILE_MB * 1024 * 1024;
+
 export function validate201FileDataUrl(dataUrl: string): {
   ok: boolean;
   mimeType: string;
@@ -420,13 +425,12 @@ export function validate201FileDataUrl(dataUrl: string): {
   const cleanB64 = match[2].replace(/\s+/g, '');
   const padding = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
   const approxBytes = Math.max(0, Math.floor((cleanB64.length * 3) / 4) - padding);
-  const MAX_BYTES = 5 * 1024 * 1024; // 5 MB limit
-  if (approxBytes > MAX_BYTES) {
+  if (approxBytes > MAX_201_FILE_BYTES) {
     return {
       ok: false,
       mimeType,
       approxBytes,
-      error: 'File size exceeds the 5 MB limit for 201 File attachments.',
+      error: `File size exceeds the ${MAX_201_FILE_MB} MB limit for 201 File attachments.`,
     };
   }
   return { ok: true, mimeType, approxBytes };
@@ -460,13 +464,12 @@ export function validateMemoFileDataUrl(dataUrl: string): {
   const cleanB64 = match[2].replace(/\s+/g, '');
   const padding = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
   const approxBytes = Math.max(0, Math.floor((cleanB64.length * 3) / 4) - padding);
-  const MAX_BYTES = 10 * 1024 * 1024; // 10 MB limit
-  if (approxBytes > MAX_BYTES) {
+  if (approxBytes > MAX_MEMO_FILE_BYTES) {
     return {
       ok: false,
       mimeType,
       approxBytes,
-      error: 'File size exceeds the 10 MB limit.',
+      error: `File size exceeds the ${MAX_MEMO_FILE_MB} MB limit.`,
     };
   }
   return { ok: true, mimeType, approxBytes };

@@ -1,6 +1,10 @@
 import { ensurePdfJsReady, pdfjsLib } from './pdfjsSetup';
 import type { HrSchoolMemoKind } from '../types/hr';
-import { validateMemoFileDataUrl } from './hrRules';
+import {
+  MAX_MEMO_FILE_BYTES,
+  MAX_MEMO_FILE_MB,
+  validateMemoFileDataUrl,
+} from './hrRules';
 import {
   inferIssuanceMetadataFromText,
   type InferredIssuanceMetadata,
@@ -90,8 +94,8 @@ export async function readIssuanceFile(
   kind: HrSchoolMemoKind,
   options?: { onStatus?: (status: string) => void }
 ): Promise<ReadIssuanceResult> {
-  if (file.size > 10 * 1024 * 1024) {
-    throw new Error(`"${file.name}" exceeds the 10 MB upload limit.`);
+  if (file.size > MAX_MEMO_FILE_BYTES) {
+    throw new Error(`"${file.name}" exceeds the ${MAX_MEMO_FILE_MB} MB upload limit.`);
   }
   const fileDataUrl = await readFileAsDataUrl(file);
   const check = validateMemoFileDataUrl(fileDataUrl);

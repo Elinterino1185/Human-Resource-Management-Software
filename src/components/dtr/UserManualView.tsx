@@ -336,7 +336,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
         points: [
           {
             lead: 'Bulk Import multiple files at once',
-            detail: 'In School Memos or School Calendars, click Bulk Import to drag and drop multiple PDFs or images. The app reads text directly from digital PDFs, pre-fills the memo number, title, series, and date, and lets you edit every row (including adding a summary or text for scanned images) before publishing.',
+            detail: 'In School Memos or School Calendars, click Bulk Import to drag and drop multiple PDFs or images (up to 50 MB each). The app reads text directly from digital PDFs, pre-fills the memo number, title, series, and date, and lets you edit every row (including adding a summary or text for scanned images) before publishing.',
           },
           {
             lead: 'Built-in Reader (Original File & Readable Text)',

@@ -16,6 +16,8 @@ import {
   formatTimeRange12h,
   hasOfficialTrackingNumber,
   listWeekdaysInRange,
+  MAX_201_FILE_MB,
+  MAX_MEMO_FILE_MB,
   sanitizeUploadFileName,
   validate201FileDataUrl,
   validateMemoFileDataUrl,
@@ -115,13 +117,27 @@ test('sanitizeUploadFileName removes path traversal and unsafe characters', () =
   assert.equal(sanitizeUploadFileName('../../secret/file:name?.pdf'), 'file_name_.pdf');
 });
 
-test('validate201FileDataUrl and validateMemoFileDataUrl enforce safe formats', () => {
+test('validate201FileDataUrl and validateMemoFileDataUrl enforce safe formats and updated size limits', () => {
   assert.equal(validate201FileDataUrl('').ok, true);
   assert.equal(validate201FileDataUrl('data:application/pdf;base64,JVBERi0xLjQK').ok, true);
   assert.equal(validate201FileDataUrl('data:image/svg+xml;base64,PHN2Zz4=').ok, false);
   assert.equal(validate201FileDataUrl('javascript:alert(1)').ok, false);
   assert.equal(validateMemoFileDataUrl('data:image/png;base64,iVBORw0KGgo=').ok, true);
   assert.equal(validateMemoFileDataUrl('data:text/html;base64,PGh0bWw+').ok, false);
+
+  assert.equal(MAX_201_FILE_MB, 15);
+  assert.equal(MAX_MEMO_FILE_MB, 50);
+
+  // 6 MB passes 15 MB 201 limit; >15 MB fails
+  const sixMbPdf = `data:application/pdf;base64,${'AAAA'.repeat(2 * 1024 * 1024)}`;
+  assert.equal(validate201FileDataUrl(sixMbPdf).ok, true);
+  const sixteenMbPdf = `data:application/pdf;base64,${'AAAA'.repeat(5_500_000)}`;
+  assert.equal(validate201FileDataUrl(sixteenMbPdf).ok, false);
+
+  // 16 MB passes 50 MB School Memo/Calendar limit; >50 MB fails
+  assert.equal(validateMemoFileDataUrl(sixteenMbPdf).ok, true);
+  const fiftyOneMbPdf = `data:application/pdf;base64,${'AAAA'.repeat(17_500_000)}`;
+  assert.equal(validateMemoFileDataUrl(fiftyOneMbPdf).ok, false);
 });
 
 test('validateLeaveFilingRules enforces non-backdating, Wellness caps, SPL cap, teaching rules, and VL LWOP warning', () => {

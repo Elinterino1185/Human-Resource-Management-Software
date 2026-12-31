@@ -81,6 +81,8 @@ import {
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
   isApprovedForOfficialForm,
+  MAX_201_FILE_BYTES,
+  MAX_201_FILE_MB,
   validate201FileDataUrl,
 } from '../../utils/hrRules';
 import {
@@ -553,8 +555,8 @@ export function EmployeeSelfServiceView({
   const handle201FileSelected = (file: File | undefined) => {
     setUploadError(null);
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('File exceeds the 5 MB upload limit.');
+    if (file.size > MAX_201_FILE_BYTES) {
+      setUploadError(`File exceeds the ${MAX_201_FILE_MB} MB upload limit.`);
       return;
     }
     const reader = new FileReader();
@@ -877,8 +879,8 @@ export function EmployeeSelfServiceView({
   const handleDocReqFileSelected = (file: File | undefined) => {
     setDocReqError(null);
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setDocReqError('Attachment exceeds the 5 MB upload limit.');
+    if (file.size > MAX_201_FILE_BYTES) {
+      setDocReqError(`Attachment exceeds the ${MAX_201_FILE_MB} MB upload limit.`);
       return;
     }
     const reader = new FileReader();
@@ -2470,11 +2472,11 @@ export function EmployeeSelfServiceView({
                 {(docReqType === 'Certificate of Authenticated Appointment' ||
                   docReqType === 'Certificate of Authenticated Payslip' ||
                   docReqType === 'Others') && (
-                  <Field label="Supporting Attachment (Optional · PDF/JPG/PNG max 5 MB)">
+                  <Field label={`Supporting Attachment (Optional · PDF/JPG/PNG max ${MAX_201_FILE_MB} MB)`}>
                     <FileDropzone
                       accept="application/pdf,image/jpeg,image/png,image/webp"
                       title="Attach scanned document or payslip for authentication"
-                      subtitle="PDF, JPG, PNG, or WebP up to 5 MB"
+                      subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
                       fileName={docReqFileName}
                       onFilesSelected={(files) => handleDocReqFileSelected(files[0])}
                       onClear={() => {
@@ -3207,11 +3209,11 @@ export function EmployeeSelfServiceView({
                   />
                 </Field>
               </div>
-              <Field label="File Scan (PDF, JPG, PNG, WebP · max 5 MB) *">
+              <Field label={`File Scan (PDF, JPG, PNG, WebP · max ${MAX_201_FILE_MB} MB) *`}>
                 <FileDropzone
                   accept="application/pdf,image/jpeg,image/png,image/webp"
                   title="Drop PDF or image scan here, or click to browse"
-                  subtitle="PDF, JPG, PNG, or WebP up to 5 MB"
+                  subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
                   fileName={uploadFileName}
                   onFilesSelected={(files) => handle201FileSelected(files[0])}
                   onClear={() => {

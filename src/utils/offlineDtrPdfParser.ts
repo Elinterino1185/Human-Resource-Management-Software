@@ -672,7 +672,16 @@ export async function parseDtrPdfLocallyOffline(
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
       const viewport = page.getViewport({ scale: 1 });
-      const textContent = await page.getTextContent();
+      let textContent;
+      try {
+        textContent = await page.getTextContent();
+      } finally {
+        try {
+          page.cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
 
       const allSpans: TextSpan[] = [];
       for (const item of textContent.items) {

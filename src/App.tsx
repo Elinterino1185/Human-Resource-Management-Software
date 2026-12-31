@@ -643,6 +643,23 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('cloudFallback') === '1') {
+        params.delete('cloudFallback');
+        const nextQuery = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`
+        );
+        showToast(
+          'Live Cloud Portal was temporarily unreachable — opened your separate Local PC workspace instead. Check School Settings → Desktop Portal Mode to reconnect.'
+        );
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
     setOnUnauthorizedHandler(() => {
       if (!active) return;
       sqliteHydratedRef.current = false;
@@ -734,6 +751,8 @@ export default function App() {
   const pendingSqliteSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
   );
+  const sqliteSyncInFlightRef = useRef<Set<string>>(new Set());
+  const sqliteSyncDirtyRef = useRef<Set<string>>(new Set());
   const [pdfTargetEmployeeId, setPdfTargetEmployeeId] = useState<string | null>(null);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('profile');
   const [settingsTabNonce, setSettingsTabNonce] = useState(0);
@@ -1647,18 +1666,39 @@ export default function App() {
     sheetsByMonthRef.current = mergedSheets;
     setSheetsByMonth(mergedSheets);
 
-    // Coalesce SQLite writes per month key so parallel imports always persist the latest merged map
+    // Single-flight debounced SQLite writes per month key so bulk DTR imports never stack overlapping requests
     if (authAuthenticated && sqliteHydratedRef.current) {
+      const flushMonthSync = (key: string) => {
+        if (sqliteSyncInFlightRef.current.has(key)) {
+          sqliteSyncDirtyRef.current.add(key);
+          return;
+        }
+        sqliteSyncInFlightRef.current.add(key);
+        sqliteSyncDirtyRef.current.delete(key);
+        const latestMonth = sheetsByMonthRef.current[key] || {};
+        void syncMonthSheetsToSqlite(key, latestMonth)
+          .then((stats) => setDbStats(stats))
+          .catch(() => {})
+          .finally(() => {
+            sqliteSyncInFlightRef.current.delete(key);
+            if (sqliteSyncDirtyRef.current.has(key)) {
+              sqliteSyncDirtyRef.current.delete(key);
+              const nextTimer = setTimeout(() => {
+                pendingSqliteSyncTimersRef.current.delete(key);
+                flushMonthSync(key);
+              }, 800);
+              pendingSqliteSyncTimersRef.current.set(key, nextTimer);
+            }
+          });
+      };
+
       for (const key of touchedKeys) {
         const existingTimer = pendingSqliteSyncTimersRef.current.get(key);
         if (existingTimer) clearTimeout(existingTimer);
         const timer = setTimeout(() => {
           pendingSqliteSyncTimersRef.current.delete(key);
-          const latestMonth = sheetsByMonthRef.current[key] || {};
-          void syncMonthSheetsToSqlite(key, latestMonth)
-            .then((stats) => setDbStats(stats))
-            .catch(() => {});
-        }, 250);
+          flushMonthSync(key);
+        }, 1500);
         pendingSqliteSyncTimersRef.current.set(key, timer);
       }
     }

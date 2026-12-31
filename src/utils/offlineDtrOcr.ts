@@ -370,6 +370,11 @@ export async function parseDtrFileWithLocalOcr(
             if (rec) records.push(rec);
           } finally {
             releaseCanvas(canvas);
+            try {
+              page.cleanup();
+            } catch {
+              // Ignore cleanup errors
+            }
           }
         }
       } finally {

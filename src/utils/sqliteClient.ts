@@ -64,14 +64,30 @@ export async function syncWorkspaceToSqlite(params: {
   return data.dbStats;
 }
 
+function stripSourceDataUrlFromMonth(
+  monthSheets: Record<string, EmployeeMonthlySheet>
+): Record<string, EmployeeMonthlySheet> {
+  const light: Record<string, EmployeeMonthlySheet> = {};
+  for (const [empId, sheet] of Object.entries(monthSheets || {})) {
+    if (sheet && sheet.sourceFileDataUrl) {
+      const { sourceFileDataUrl: _drop, ...rest } = sheet;
+      light[empId] = rest;
+    } else {
+      light[empId] = sheet;
+    }
+  }
+  return light;
+}
+
 export async function syncMonthSheetsToSqlite(
   monthKey: string,
   monthSheets: Record<string, EmployeeMonthlySheet>
 ): Promise<SqliteDbStats> {
+  const lightweight = stripSourceDataUrlFromMonth(monthSheets);
   const res = await authFetch('/api/db/sheets', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ monthKey, monthSheets }),
+    body: JSON.stringify({ monthKey, monthSheets: lightweight }),
   });
   const data = await parseResponseJson<{ ok: boolean; dbStats: SqliteDbStats }>(
     res,
@@ -83,10 +99,14 @@ export async function syncMonthSheetsToSqlite(
 export async function syncAllSheetsToSqlite(
   sheetsByMonth: Record<string, Record<string, EmployeeMonthlySheet>>
 ): Promise<SqliteDbStats> {
+  const lightweight: Record<string, Record<string, EmployeeMonthlySheet>> = {};
+  for (const [mKey, mSheets] of Object.entries(sheetsByMonth || {})) {
+    lightweight[mKey] = stripSourceDataUrlFromMonth(mSheets);
+  }
   const res = await authFetch('/api/db/sheets', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sheetsByMonth }),
+    body: JSON.stringify({ sheetsByMonth: lightweight }),
   });
   const data = await parseResponseJson<{ ok: boolean; dbStats: SqliteDbStats }>(
     res,

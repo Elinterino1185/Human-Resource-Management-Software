@@ -257,7 +257,9 @@ export function createSchoolHeadRouter(
 
   const saveCred = (cred: StoredSchoolHeadCredential): void => {
     fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(authFile, JSON.stringify(cred, null, 2), 'utf8');
+    const tmpPath = `${authFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(cred, null, 2), 'utf8');
+    fs.renameSync(tmpPath, authFile);
   };
 
   const getEnvCred = () => {

@@ -318,12 +318,16 @@ function readStoredAdmin(): StoredAdminCredential | null {
   }
 }
 
+function writeFileAtomic(filePath: string, content: string, mode = 0o600): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode });
+  fs.renameSync(tmpPath, filePath);
+}
+
 function writeStoredAdmin(cred: StoredAdminCredential): void {
-  fs.mkdirSync(ADMIN_AUTH_DIR, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(ADMIN_AUTH_FILE, JSON.stringify(cred, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  writeFileAtomic(ADMIN_AUTH_FILE, JSON.stringify(cred, null, 2), 0o600);
 }
 
 function issueSession(username: string, email = ''): string {
@@ -851,11 +855,7 @@ function readStoredMotherAdmin(): StoredMotherCredential | null {
 }
 
 function writeStoredMotherAdmin(cred: StoredMotherCredential): void {
-  fs.mkdirSync(ADMIN_AUTH_DIR, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(MOTHER_AUTH_FILE, JSON.stringify(cred, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  writeFileAtomic(MOTHER_AUTH_FILE, JSON.stringify(cred, null, 2), 0o600);
 }
 
 function issueMotherSession(username: string): string {
@@ -2248,6 +2248,14 @@ async function startServer() {
     }
   }
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection in server:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception in server:', err);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

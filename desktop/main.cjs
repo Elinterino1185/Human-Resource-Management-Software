@@ -47,7 +47,7 @@ if (!enforceRuntimeIntegrity()) {
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
-  app.quit();
+  app.exit(0);
 }
 
 let mainWindow = null;
@@ -85,6 +85,23 @@ function appendStartupLog(level, message) {
     // Best-effort diagnostics only
   }
 }
+
+process.on('uncaughtException', (err) => {
+  const detail = err instanceof Error ? err.stack || err.message : String(err || 'Unknown uncaught error');
+  appendStartupLog('error', `main uncaughtException: ${detail}`);
+});
+
+process.on('unhandledRejection', (reason) => {
+  const detail = reason instanceof Error ? reason.stack || reason.message : String(reason || 'Unknown rejection');
+  appendStartupLog('error', `main unhandledRejection: ${detail}`);
+});
+
+app.on('child-process-gone', (_event, details) => {
+  appendStartupLog(
+    'error',
+    `child-process-gone type=${details?.type} name=${details?.name || ''} reason=${details?.reason} exitCode=${details?.exitCode}`
+  );
+});
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -266,8 +283,11 @@ function savePortalConfig(nextMode, nextCloudUrl) {
   }
   const saved = { mode, cloudUrl: check.origin };
   try {
-    fs.mkdirSync(app.getPath('userData'), { recursive: true });
-    fs.writeFileSync(getPortalConfigPath(), JSON.stringify(saved, null, 2), 'utf8');
+    const configPath = getPortalConfigPath();
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    const tmpPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(saved, null, 2), 'utf8');
+    fs.renameSync(tmpPath, configPath);
     currentPortalConfig = saved;
     return { ok: true, config: saved };
   } catch (err) {
@@ -448,8 +468,9 @@ function ensureMainWindow() {
     const localUrl = activePort ? `http://127.0.0.1:${activePort}` : '';
     const isAlreadyLocal = localUrl && String(validatedURL || '').startsWith(localUrl);
     if (localUrl && !isAlreadyLocal) {
-      appendStartupLog('info', `Falling back from failed URL to ${localUrl}`);
-      void mainWindow.loadURL(localUrl);
+      const fallbackUrl = `${localUrl}/?cloudFallback=1`;
+      appendStartupLog('info', `Falling back from failed cloud URL to ${fallbackUrl}`);
+      void mainWindow.loadURL(fallbackUrl);
       return;
     }
     showErrorPage(
@@ -457,6 +478,14 @@ function ensureMainWindow() {
       `Load failed (${errorCode}: ${errorDescription})\nURL: ${validatedURL || '(empty)'}`,
       localUrl
     );
+  });
+
+  mainWindow.webContents.on('unresponsive', () => {
+    appendStartupLog('warn', 'Renderer window became unresponsive (heavy PDF/OCR task or low RAM).');
+  });
+
+  mainWindow.webContents.on('responsive', () => {
+    appendStartupLog('info', 'Renderer window recovered responsiveness.');
   });
 
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
@@ -619,11 +648,11 @@ async function bootLicensedWorkspace(licenseCheck) {
         await win.loadURL(cloudCheck.origin);
       } catch (err) {
         appendStartupLog('error', `Cloud portal load threw error: ${err instanceof Error ? err.message : String(err)}`);
-        await loadLocalWorkspace(win, port);
+        await win.loadURL(`${localUrl}/?cloudFallback=1`);
       }
     } else {
-      appendStartupLog('warn', `Cloud portal ${cloudCheck.origin} unavailable (${cloudProbe.reason}); falling back to ${localUrl}`);
-      await loadLocalWorkspace(win, port);
+      appendStartupLog('warn', `Cloud portal ${cloudCheck.origin} unavailable (${cloudProbe.reason}); falling back to ${localUrl}/?cloudFallback=1`);
+      await win.loadURL(`${localUrl}/?cloudFallback=1`);
     }
   } else {
     appendStartupLog('info', `Loading local workspace ${localUrl}`);
@@ -956,6 +985,7 @@ ipcMain.handle('app:download-update', async () => {
 
 ipcMain.handle('app:quit-and-install', () => {
   if (autoUpdater && !isLockedState) {
+    appendStartupLog('info', `Applying downloaded update v${updateDownloadedVersion || 'latest'} via quitAndInstall.`);
     // Silent in-place build update (true) + auto-relaunch after patching (true) — no reinstall wizard or SN prompt
     autoUpdater.quitAndInstall(true, true);
   }

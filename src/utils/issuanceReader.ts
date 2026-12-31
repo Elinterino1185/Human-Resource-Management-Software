@@ -36,7 +36,16 @@ async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<{
     const pages: string[] = [];
     for (let p = 1; p <= maxPages; p++) {
       const page = await pdf.getPage(p);
-      const textContent = await page.getTextContent();
+      let textContent;
+      try {
+        textContent = await page.getTextContent();
+      } finally {
+        try {
+          page.cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
       const lines: { y: number; items: { x: number; str: string }[] }[] = [];
       for (const raw of textContent.items) {
         if (!('str' in raw)) continue;

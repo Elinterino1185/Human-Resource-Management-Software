@@ -650,6 +650,23 @@ export default function App() {
       setAuthAuthenticated(false);
       setAdminUsername('');
       setAdminEmail('');
+      fetchAuthStatus()
+        .then((status) => {
+          if (!active) return;
+          setAuthNeedsSetup(status.needsSetup);
+          setAdminConfiguredViaEnv(status.configuredViaEnv);
+          setHasSecurityQuestions(status.hasSecurityQuestions);
+          if (status.needsSetup) {
+            showToast(
+              'The server restarted and no admin account is saved yet. Complete First-Use Setup to sign back in.'
+            );
+          } else {
+            showToast(
+              'Your session expired or the server restarted. Please sign in again.'
+            );
+          }
+        })
+        .catch(() => {});
     });
     fetchAuthStatus()
       .then((status) => {
@@ -2468,6 +2485,7 @@ export default function App() {
           configuredViaEnv={adminConfiguredViaEnv}
           theme={theme}
           onChangeTheme={setTheme}
+          onNeedsSetupChange={(val) => setAuthNeedsSetup(val)}
           onAuthenticated={({
             username,
             email,

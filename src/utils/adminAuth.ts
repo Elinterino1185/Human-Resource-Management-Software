@@ -4,6 +4,25 @@ import { resilientFetch } from './networkError';
 let adminToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
+export class AdminAuthError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'AdminAuthError';
+    this.status = status;
+  }
+}
+
+export function isNoAdminAccountError(err: unknown): boolean {
+  const status =
+    typeof err === 'object' && err !== null && 'status' in err
+      ? Number((err as { status?: number }).status)
+      : 0;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return status === 409 || /no administrator account exists yet/i.test(msg);
+}
+
 export const SECURITY_QUESTION_PRESETS: string[] = [
   'What is the name of the first school where you worked or studied?',
   "What is your mother's maiden name?",
@@ -131,7 +150,7 @@ export async function loginAdmin(
   });
   const data = await readJsonSafe<Partial<AuthSessionResponse> & { error?: string }>(res);
   if (!res.ok || !data.token) {
-    throw new Error(data.error || 'Invalid username or password.');
+    throw new AdminAuthError(data.error || 'Invalid username or password.', res.status);
   }
   adminToken = data.token;
   return {
@@ -214,7 +233,10 @@ export async function fetchForgotPasswordQuestions(
     error?: string;
   }>(res);
   if (!res.ok || !Array.isArray(data.questions) || data.questions.length < 2) {
-    throw new Error(data.error || 'Could not load security questions for that username.');
+    throw new AdminAuthError(
+      data.error || 'Could not load security questions for that username.',
+      res.status
+    );
   }
   return {
     username: String(data.username || username),

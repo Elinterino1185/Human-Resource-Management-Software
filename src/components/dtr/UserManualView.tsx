@@ -1114,6 +1114,11 @@ const MANUAL_SECTIONS: ManualSection[] = [
               'On free Render hosting, the server pauses when nobody is using it and wakes up on the first visit in about 30–50 seconds. Keep the page open — it finishes loading automatically, and a Retry button appears if it takes longer than 35 seconds.',
           },
           {
+            lead: 'Signed out mid-upload with "No administrator account exists yet"',
+            detail:
+              'This happens when a free Render server restarts or finishes a new deployment while you are working (its temporary disk resets). The login screen now switches straight to First-Use Administrator Sign Up automatically so you can sign right back in, and then restore your latest Firestore Cloud Backup if needed. To keep your Admin login permanent across Render restarts, add ADMIN_USERNAME and ADMIN_PASSWORD inside Render → Environment.',
+          },
+          {
             lead: 'A scanned PDF or blurry camera photo was skipped or looks incomplete',
             detail:
               'Digital PDFs (including split-digit timestamps and date-prefixed rows) read instantly offline. For scanned/image-only PDFs or photos, the app runs a free built-in OCR reader that automatically crops two-up side-by-side Form 48 sheets and cleans common scan errors (the very first OCR run downloads the small English reader file once while online, then caches it). Always review rows with unusually high late/undertime using the Open button, and try uploading in smaller batches (or using the web portal with Cloud OCR enabled) if a scan is faint.',

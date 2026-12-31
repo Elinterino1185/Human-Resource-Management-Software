@@ -18,6 +18,7 @@ import type { EmployeeSessionInfo, SchoolHeadSessionInfo } from '../../types/hr'
 import { isSafeRasterLogoDataUrl } from '../../utils/logoImage';
 import {
   fetchForgotPasswordQuestions,
+  isNoAdminAccountError,
   loginAdmin,
   resetPasswordWithSecurityQuestions,
   SECURITY_QUESTION_PRESETS,
@@ -49,6 +50,7 @@ interface AdminLoginViewProps {
   }) => void;
   onEmployeeAuthenticated?: (session: EmployeeSessionInfo) => void;
   onSchoolHeadAuthenticated?: (session: SchoolHeadSessionInfo) => void;
+  onNeedsSetupChange?: (needsSetup: boolean) => void;
 }
 
 const CUSTOM_QUESTION_VALUE = '__custom__';
@@ -62,6 +64,7 @@ export function AdminLoginView({
   onAuthenticated,
   onEmployeeAuthenticated,
   onSchoolHeadAuthenticated,
+  onNeedsSetupChange,
 }: AdminLoginViewProps) {
   const initialPortal: 'employee' | 'admin' | 'school_head' = (() => {
     if (typeof window === 'undefined') return 'admin';
@@ -398,9 +401,17 @@ export function AdminLoginView({
         hasSecurityQuestions: session.hasSecurityQuestions,
       });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to sign in. Please try again.'
-      );
+      if (!needsSetup && isNoAdminAccountError(err)) {
+        onNeedsSetupChange?.(true);
+        setMode('auth');
+        setErrorMsg(
+          'The server restarted and no administrator account is saved yet. Complete First-Use Administrator Sign Up below to continue.'
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Unable to sign in. Please try again.'
+        );
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -424,11 +435,19 @@ export function AdminLoginView({
       setResetConfirmPassword('');
       setForgotStep('verify');
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Could not look up security questions for that username.'
-      );
+      if (isNoAdminAccountError(err)) {
+        onNeedsSetupChange?.(true);
+        setMode('auth');
+        setErrorMsg(
+          'The server restarted and no administrator account is saved yet. Complete First-Use Administrator Sign Up below to continue.'
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Could not look up security questions for that username.'
+        );
+      }
     } finally {
       setIsSubmitting(false);
     }

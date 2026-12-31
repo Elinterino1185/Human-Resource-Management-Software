@@ -484,7 +484,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           {
             lead: 'Step 3 — Upload the file into the app',
             detail:
-              'Go to Dashboard (Step 01) or DataSet and drop your saved Excel file into the upload box. All your staff and schedules will appear right away.',
+              'Go to HR Overview, Dashboard (Step 01), or DataSet and drag and drop your saved Excel file into the Upload DataSet dropzone (or click Browse). All your staff, schedules, and HR/201 records will appear right away.',
           },
         ],
       },

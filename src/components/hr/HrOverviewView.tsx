@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -17,6 +17,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { FileDropzone } from '../ui/FileDropzone';
 import type { DtrAppSection, SchoolEmployee, SchoolSettings } from '../../types/dtr';
 import type {
   Hr201Document,
@@ -52,6 +53,7 @@ interface HrOverviewViewProps {
   onRetry: () => void;
   onOpenSync?: () => void;
   onImportDataSet?: () => void;
+  onImportDataSetFile?: (file: File) => void;
   onDownloadDataSetTemplate?: () => void;
 }
 
@@ -72,8 +74,20 @@ export function HrOverviewView({
   onRetry,
   onOpenSync,
   onImportDataSet,
+  onImportDataSetFile,
   onDownloadDataSetTemplate,
 }: HrOverviewViewProps) {
+  const [selectedDsFileName, setSelectedDsFileName] = useState<string>('');
+  const handleDataSetFiles = (files: FileList) => {
+    const file = files[0];
+    if (!file) return;
+    setSelectedDsFileName(file.name);
+    if (onImportDataSetFile) {
+      onImportDataSetFile(file);
+    } else if (onImportDataSet) {
+      onImportDataSet();
+    }
+  };
   const stats = useMemo(() => {
     const knownKeys = new Set<string>([
       ...employees.map((e) => e.id),
@@ -252,17 +266,6 @@ export function HrOverviewView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onImportDataSet && (
-            <button
-              type="button"
-              onClick={onImportDataSet}
-              title="Upload your Employees DataSet Excel file to load and edit employee basic data & 201 records"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
-              Upload DataSet
-            </button>
-          )}
           <button
             type="button"
             onClick={() => onNavigate('dataset')}
@@ -318,45 +321,55 @@ export function HrOverviewView({
         </div>
       )}
 
-      {!loading && stats.totalPersonnel === 0 && (
-        <div className="flex flex-col justify-between gap-4 rounded-xl border border-teal-700/25 bg-teal-50/60 px-5 py-4 dark:border-teal-500/30 dark:bg-teal-950/35 sm:flex-row sm:items-center">
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold text-[var(--app-ink)]">
-              Load Your Employee DataSet to Get Started
-            </h3>
-            <p className="max-w-2xl text-xs text-[var(--app-ink-secondary)]">
-              Upload your filled <span className="font-mono font-medium">Employees DataSet Template.xlsx</span> to import basic employee data, schedules, and HR/201 details in one step, or edit entries anytime in DataSet.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onImportDataSet && (
-              <button
-                type="button"
-                onClick={onImportDataSet}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                Upload DataSet Excel
-              </button>
+      {(onImportDataSetFile || onImportDataSet) && (
+        <div
+          className={`rounded-xl border px-4 py-3.5 ${
+            !loading && stats.totalPersonnel === 0
+              ? 'border-teal-700/25 bg-teal-50/55 dark:border-teal-500/30 dark:bg-teal-950/30'
+              : 'border-[var(--app-border)] bg-[var(--app-surface)]'
+          }`}
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
+              <FileDropzone
+                compact
+                accept=".xlsx,.xlsm,.xls,.csv"
+                fileName={selectedDsFileName || undefined}
+                onClear={selectedDsFileName ? () => setSelectedDsFileName('') : undefined}
+                onFilesSelected={handleDataSetFiles}
+                icon={<FileSpreadsheet className="h-4 w-4" />}
+                title={
+                  !loading && stats.totalPersonnel === 0
+                    ? 'Drop Employees DataSet Excel here to get started'
+                    : 'Upload DataSet Excel (.xlsx, .xls, .csv)'
+                }
+                subtitle="Drag and drop your filled template or click Browse to load/update basic employee data & 201 profiles"
+              />
+            </div>
+            {(onDownloadDataSetTemplate || (!loading && stats.totalPersonnel === 0)) && (
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {onDownloadDataSetTemplate && (
+                  <button
+                    type="button"
+                    onClick={onDownloadDataSetTemplate}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                    Template
+                  </button>
+                )}
+                {!loading && stats.totalPersonnel === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('dataset')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                    Edit Manually
+                  </button>
+                )}
+              </div>
             )}
-            {onDownloadDataSetTemplate && (
-              <button
-                type="button"
-                onClick={onDownloadDataSetTemplate}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
-                Download Template
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onNavigate('dataset')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
-            >
-              <Pencil className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
-              Edit Manually
-            </button>
           </div>
         </div>
       )}

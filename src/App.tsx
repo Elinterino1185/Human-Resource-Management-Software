@@ -3180,8 +3180,12 @@ export default function App() {
                 onRetry={() => void loadHrPortalData()}
                 onOpenSync={() => setHrSyncOpen(true)}
                 onImportDataSet={() => {
-                  dataSetStayOnHrRef.current = false;
+                  dataSetStayOnHrRef.current = true;
                   dataSetInputRef.current?.click();
+                }}
+                onImportDataSetFile={(file) => {
+                  dataSetStayOnHrRef.current = true;
+                  void handleImportDataSetWithModal(file);
                 }}
                 onDownloadDataSetTemplate={() => {
                   void exportDataSetTemplateExcel()

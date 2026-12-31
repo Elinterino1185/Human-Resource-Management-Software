@@ -31,10 +31,7 @@ import { parseDtrFilesBatch } from '../../utils/dtrUpload';
 import { isSafeRasterLogoDataUrl, processEmployeePhotoFile } from '../../utils/logoImage';
 import { isSafeDtrSourceDataUrl } from '../../utils/dtrFileStore';
 import { ActualDtrPreviewModal } from './ActualDtrPreviewModal';
-import {
-  UploadModalSummary,
-  UploadProgressModal,
-} from './UploadProgressModal';
+import { useBackgroundUpload } from './BackgroundUploadContext';
 import { FileDropzone } from '../ui/FileDropzone';
 import {
   CSC_LEAVE_TYPES,
@@ -218,8 +215,7 @@ export function EmployeeWorksheetView({
   const [isImporting, setIsImporting] = useState(false);
   const [importingFileName, setImportingFileName] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [uploadModalSummary, setUploadModalSummary] = useState<UploadModalSummary | null>(null);
+  const bgUpload = useBackgroundUpload();
   const [openTypeMenu, setOpenTypeMenu] = useState<{
     day: number;
     top: number;
@@ -361,11 +357,18 @@ export function EmployeeWorksheetView({
 
   const handleDirectDtrUpload = async (file: File) => {
     if (!active) return;
+    if (bgUpload.isAnyUploadBusy) {
+      bgUpload.restore();
+      return;
+    }
     setImportError(null);
     setIsImporting(true);
     setImportingFileName(file.name);
-    setUploadModalOpen(true);
-    setUploadModalSummary(null);
+    const job = bgUpload.startUpload({
+      title: 'Uploading Employee DTR',
+      statusText: `Reading timestamps from ${file.name}...`,
+      countLabel: active.employee.name,
+    });
     try {
       const [batchResult] = await parseDtrFilesBatch([file], {
         defaultMonth: month,
@@ -409,7 +412,7 @@ export function EmployeeWorksheetView({
               record: chosen,
             },
           ]);
-          setUploadModalSummary({
+          job.finish({
             type: 'warning',
             headline: `Loaded into ${other?.sheetTabName || 'matched employee'}`,
             detail: redirectMsg,
@@ -428,14 +431,14 @@ export function EmployeeWorksheetView({
           record: chosen,
         },
       ]);
-      setUploadModalSummary({
+      job.finish({
         type: 'success',
         headline: `Loaded "${file.name}" into ${active.employee.sheetTabName}.`,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to parse uploaded DTR.';
       setImportError(msg);
-      setUploadModalSummary({ type: 'error', headline: msg });
+      job.finish({ type: 'error', headline: msg });
     } finally {
       setIsImporting(false);
       setImportingFileName('');
@@ -560,22 +563,6 @@ export function EmployeeWorksheetView({
         className="hidden"
       />
 
-      <UploadProgressModal
-        open={uploadModalOpen}
-        isBusy={isImporting}
-        title="Uploading Employee DTR"
-        statusText={
-          importingFileName
-            ? `Reading timestamps from ${importingFileName}...`
-            : 'Extracting DTR time logs...'
-        }
-        countLabel={active.employee.name}
-        summary={uploadModalSummary}
-        onDismiss={() => {
-          setUploadModalOpen(false);
-          setUploadModalSummary(null);
-        }}
-      />
 
       {importError && (
         <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-500/35 dark:bg-rose-950/45 dark:text-rose-200">

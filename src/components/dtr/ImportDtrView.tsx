@@ -28,10 +28,7 @@ import {
   deduplicateSelectedFiles,
   parseDtrFilesBatch,
 } from '../../utils/dtrUpload';
-import {
-  UploadModalSummary,
-  UploadProgressModal,
-} from './UploadProgressModal';
+import { useBackgroundUpload } from './BackgroundUploadContext';
 import {
   computeEmployeeAttendance,
   FLEX_DEFAULTS,
@@ -104,9 +101,7 @@ export function ImportDtrView({
   const [isParsing, setIsParsing] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [progressRatio, setProgressRatio] = useState(0);
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [uploadModalCountLabel, setUploadModalCountLabel] = useState('');
-  const [uploadModalSummary, setUploadModalSummary] = useState<UploadModalSummary | null>(null);
+  const bgUpload = useBackgroundUpload();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [reportFilter, setReportFilter] = useState<ReportStatusFilter>('uploaded');
@@ -198,6 +193,11 @@ export function ImportDtrView({
       return;
     }
 
+    if (bgUpload.isAnyUploadBusy) {
+      bgUpload.restore();
+      return;
+    }
+
     setErrorMsg(null);
     setIsParsing(true);
     const { uniqueFiles, duplicateFiles } = deduplicateSelectedFiles(files);
@@ -231,9 +231,12 @@ export function ImportDtrView({
         : `Reading 0 of ${totalCount} files (up to 4 in parallel)...`;
     setProgressText(initMsg);
     setProgressRatio(0.08);
-    setUploadModalOpen(true);
-    setUploadModalCountLabel(`0 of ${totalCount} files processed`);
-    setUploadModalSummary(null);
+    const job = bgUpload.startUpload({
+      title: 'Uploading Bulk DTR Files',
+      statusText: initMsg,
+      countLabel: `0 of ${totalCount} files processed`,
+      progressRatio: 0.08,
+    });
 
     const modalSkipped: { fileName: string; reason: string }[] = duplicateFiles.map((f) => ({
       fileName: f.name,
@@ -248,13 +251,15 @@ export function ImportDtrView({
         concurrency: 4,
         allowCloudFallback: effectiveOnline,
         onProgress: (done, total) => {
-          setProgressRatio(total > 0 ? Math.max(0.08, done / total) : 1);
-          setUploadModalCountLabel(`${done} of ${total} files processed · ${appliedTotal} loaded`);
-          setProgressText(
+          const ratio = total > 0 ? Math.max(0.08, done / total) : 1;
+          const countLabel = `${done} of ${total} files processed · ${appliedTotal} loaded`;
+          const statusText =
             total === 1
               ? `Finishing ${uniqueFiles[0].name}...`
-              : `Reading ${done} of ${total} done · ${appliedTotal} loaded...`
-          );
+              : `Reading ${done} of ${total} done · ${appliedTotal} loaded...`;
+          setProgressRatio(ratio);
+          setProgressText(statusText);
+          job.update({ progressRatio: ratio, countLabel, statusText });
         },
         onItemComplete: (result, i) => {
           if (!result.ok) {
@@ -438,7 +443,7 @@ export function ImportDtrView({
         const msg =
           firstError || `Unable to read ${failedCount} uploaded file${failedCount > 1 ? 's' : ''}.`;
         setErrorMsg(msg);
-        setUploadModalSummary({
+        job.finish({
           type: 'error',
           headline: msg,
           skipped: modalSkipped,
@@ -448,7 +453,7 @@ export function ImportDtrView({
         if (appliedTotal > 0) parts.push(`${appliedTotal} loaded into ${targetPeriodLabel}`);
         parts.push(`${needsMatchTotal} need manual matching`);
         if (modalSkipped.length > 0) parts.push(`${modalSkipped.length} skipped`);
-        setUploadModalSummary({
+        job.finish({
           type: 'warning',
           headline: `Processed DTRs: ${parts.join(' · ')}.`,
           detail:
@@ -462,7 +467,7 @@ export function ImportDtrView({
             `${failedCount} file${failedCount > 1 ? 's' : ''} could not be read and ${failedCount > 1 ? 'were' : 'was'} listed under Disregarded below. All matched roster DTRs were loaded.`
           );
         }
-        setUploadModalSummary({
+        job.finish({
           type: appliedTotal > 0 ? 'warning' : 'error',
           headline: msg,
           detail:
@@ -476,7 +481,7 @@ export function ImportDtrView({
           skipped: modalSkipped,
         });
       } else {
-        setUploadModalSummary({
+        job.finish({
           type: 'success',
           headline: `Loaded ${appliedTotal} DTR${appliedTotal === 1 ? '' : 's'} into ${targetPeriodLabel}.`,
           detail: periodChanged
@@ -487,7 +492,7 @@ export function ImportDtrView({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to parse uploaded DTR.';
       setErrorMsg(msg);
-      setUploadModalSummary({ type: 'error', headline: msg });
+      job.finish({ type: 'error', headline: msg });
     } finally {
       setIsParsing(false);
       setProgressText('');
@@ -1443,19 +1448,6 @@ export function ImportDtrView({
         )}
       </div>
 
-      <UploadProgressModal
-        open={uploadModalOpen}
-        isBusy={isParsing}
-        title="Uploading Bulk DTR Files"
-        statusText={progressText || 'Extracting DTR time logs...'}
-        progressRatio={progressRatio}
-        countLabel={uploadModalCountLabel}
-        summary={uploadModalSummary}
-        onDismiss={() => {
-          setUploadModalOpen(false);
-          setUploadModalSummary(null);
-        }}
-      />
     </div>
   );
 }

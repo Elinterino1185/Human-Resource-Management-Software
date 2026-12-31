@@ -42,10 +42,7 @@ import {
 } from '../../utils/dtrUpload';
 import { isValidEmailAddress } from '../../utils/gmailDtr';
 import { EmailDtrModal } from './EmailDtrModal';
-import {
-  UploadModalSummary,
-  UploadProgressModal,
-} from './UploadProgressModal';
+import { useBackgroundUpload } from './BackgroundUploadContext';
 
 interface DashboardViewProps {
   settings: SchoolSettings;
@@ -177,11 +174,7 @@ export function DashboardView({
   // Email DTR modal state
   const [emailTargets, setEmailTargets] = useState<ComputedEmployeeSummary[] | null>(null);
 
-  // Upload lock pop-out modal state
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [uploadModalTitle, setUploadModalTitle] = useState('');
-  const [uploadModalCountLabel, setUploadModalCountLabel] = useState('');
-  const [uploadModalSummary, setUploadModalSummary] = useState<UploadModalSummary | null>(null);
+  const bgUpload = useBackgroundUpload();
 
   // Table search, department & classification filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -260,24 +253,29 @@ export function DashboardView({
       });
       return;
     }
+    if (bgUpload.isAnyUploadBusy) {
+      bgUpload.restore();
+      return;
+    }
     setIsImportingDataSet(true);
     setDataSetStatus(null);
-    setUploadModalOpen(true);
-    setUploadModalTitle('Uploading DataSet Excel');
-    setUploadModalCountLabel(`Reading ${file.name}...`);
-    setUploadModalSummary(null);
+    const job = bgUpload.startUpload({
+      title: 'Uploading DataSet Excel',
+      statusText: 'Importing employee roster and schedules...',
+      countLabel: `Reading ${file.name}...`,
+    });
     const result = await onImportDataSetFile(file, { stayOnPage: true });
     setIsImportingDataSet(false);
     if (result.ok) {
       setDataSetStatus({ type: 'success', text: result.message });
-      setUploadModalSummary({
+      job.finish({
         type: 'success',
         headline: result.message,
         detail: 'Employee roster, schedules, Form 7, and MPWRS have been updated.',
       });
     } else {
       setDataSetStatus({ type: 'error', text: result.error });
-      setUploadModalSummary({
+      job.finish({
         type: 'error',
         headline: 'Could not import DataSet file',
         detail: result.error,
@@ -311,6 +309,11 @@ export function DashboardView({
       return;
     }
 
+    if (bgUpload.isAnyUploadBusy) {
+      bgUpload.restore();
+      return;
+    }
+
     const { uniqueFiles, duplicateFiles } = deduplicateSelectedFiles(files);
     const roster = summaries.map((s) => s.employee);
     setIsParsingDtr(true);
@@ -321,10 +324,12 @@ export function DashboardView({
         ? `Reading ${uniqueFiles[0].name}...`
         : `Reading 0 of ${uniqueFiles.length} files (up to 4 in parallel)...`;
     setDtrProgress(initialMsg);
-    setUploadModalOpen(true);
-    setUploadModalTitle('Uploading Bulk DTR Files');
-    setUploadModalCountLabel(`0 of ${uniqueFiles.length} files processed`);
-    setUploadModalSummary(null);
+    const job = bgUpload.startUpload({
+      title: 'Uploading Bulk DTR Files',
+      statusText: initialMsg,
+      countLabel: `0 of ${uniqueFiles.length} files processed`,
+      progressRatio: 0.08,
+    });
 
     let appliedCount = 0;
     const periodCounts = new Map<string, { m: number; y: number; count: number }>();
@@ -341,13 +346,15 @@ export function DashboardView({
         concurrency: 4,
         allowCloudFallback: effectiveOnline,
         onProgress: (done, total) => {
-          setDtrProgressRatio(total > 0 ? Math.max(0.08, done / total) : 1);
-          setUploadModalCountLabel(`${done} of ${total} files processed · ${appliedCount} loaded`);
-          setDtrProgress(
+          const ratio = total > 0 ? Math.max(0.08, done / total) : 1;
+          const countLabel = `${done} of ${total} files processed · ${appliedCount} loaded`;
+          const statusText =
             total === 1
               ? `Finishing ${uniqueFiles[0].name}...`
-              : `Reading ${done} of ${total} done · ${appliedCount} loaded...`
-          );
+              : `Reading ${done} of ${total} done · ${appliedCount} loaded...`;
+          setDtrProgressRatio(ratio);
+          setDtrProgress(statusText);
+          job.update({ progressRatio: ratio, countLabel, statusText });
         },
         onItemComplete: (result) => {
           try {
@@ -451,7 +458,7 @@ export function DashboardView({
       if (appliedCount > 0 && skipped.length === 0) {
         const msg = `Loaded ${appliedCount} DTR${appliedCount === 1 ? '' : 's'} into ${targetPeriodLabel}.`;
         setDtrStatus({ type: 'success', text: msg, skipped: [] });
-        setUploadModalSummary({
+        job.finish({
           type: 'success',
           headline: msg,
           detail: periodChanged
@@ -461,7 +468,7 @@ export function DashboardView({
       } else if (appliedCount > 0) {
         const msg = `Loaded ${appliedCount} DTR${appliedCount === 1 ? '' : 's'} into ${targetPeriodLabel}; ${skipped.length} file${skipped.length === 1 ? '' : 's'} skipped.`;
         setDtrStatus({ type: 'warning', text: msg, skipped });
-        setUploadModalSummary({
+        job.finish({
           type: 'warning',
           headline: msg,
           detail:
@@ -477,7 +484,7 @@ export function DashboardView({
           skipped[0]?.reason ||
           'No DTRs matched employees in your DataSet roster.';
         setDtrStatus({ type: 'error', text: msg, skipped });
-        setUploadModalSummary({
+        job.finish({
           type: 'error',
           headline: msg,
           detail:
@@ -495,7 +502,7 @@ export function DashboardView({
           ? `Loaded ${appliedCount} DTR${appliedCount === 1 ? '' : 's'} before the upload stopped.`
           : 'Upload stopped unexpectedly.';
       setDtrStatus({ type: 'error', text: `${headline} ${reason}`, skipped });
-      setUploadModalSummary({
+      job.finish({
         type: appliedCount > 0 ? 'warning' : 'error',
         headline,
         detail: `${reason} Any DTRs already loaded behind this window were saved — please re-upload only the remaining files.`,
@@ -1570,23 +1577,6 @@ export function DashboardView({
         </div>
       </div>
 
-      <UploadProgressModal
-        open={uploadModalOpen}
-        isBusy={isImportingDataSet || isParsingDtr}
-        title={uploadModalTitle}
-        statusText={
-          isParsingDtr
-            ? dtrProgress || 'Extracting DTR time logs...'
-            : 'Importing employee roster and schedules...'
-        }
-        progressRatio={isParsingDtr ? dtrProgressRatio : undefined}
-        countLabel={uploadModalCountLabel}
-        summary={uploadModalSummary}
-        onDismiss={() => {
-          setUploadModalOpen(false);
-          setUploadModalSummary(null);
-        }}
-      />
 
       <EmailDtrModal
         open={emailTargets !== null}

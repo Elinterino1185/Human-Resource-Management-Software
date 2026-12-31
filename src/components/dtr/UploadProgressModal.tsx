@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  Minimize2,
   ShieldAlert,
 } from 'lucide-react';
 
@@ -22,12 +23,15 @@ interface UploadProgressModalProps {
   progressRatio?: number; // 0..1
   countLabel?: string;
   summary: UploadModalSummary | null;
+  onMinimize?: () => void;
+  suppressBeforeUnload?: boolean;
   onDismiss: () => void;
 }
 
 /**
- * Non-interruptible pop-out modal displayed while uploading DataSet or DTR files.
- * Blocks backdrop click, Escape key, and warns on tab close/refresh until complete.
+ * Progress modal displayed while uploading DataSet or DTR files.
+ * When `onMinimize` is provided, users can minimize it and continue working
+ * in the background while keeping the tab open.
  */
 export function UploadProgressModal({
   open,
@@ -37,10 +41,12 @@ export function UploadProgressModal({
   progressRatio,
   countLabel,
   summary,
+  onMinimize,
+  suppressBeforeUnload = false,
   onDismiss,
 }: UploadProgressModalProps) {
   useEffect(() => {
-    if (!isBusy) return;
+    if (!isBusy || suppressBeforeUnload) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
@@ -48,15 +54,19 @@ export function UploadProgressModal({
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isBusy]);
+  }, [isBusy, suppressBeforeUnload]);
 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (isBusy) {
-          e.preventDefault();
-          e.stopPropagation();
+          if (onMinimize) {
+            onMinimize();
+          } else {
+            e.preventDefault();
+            e.stopPropagation();
+          }
         } else {
           onDismiss();
         }
@@ -64,7 +74,7 @@ export function UploadProgressModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, isBusy, onDismiss]);
+  }, [open, isBusy, onMinimize, onDismiss]);
 
   if (!open) return null;
 
@@ -78,6 +88,11 @@ export function UploadProgressModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="upload-modal-title"
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (isBusy && onMinimize) onMinimize();
+        else if (!isBusy) onDismiss();
+      }}
       className="no-print fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
     >
       <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-2xl">
@@ -120,6 +135,18 @@ export function UploadProgressModal({
                 : summary?.headline || 'The upload stopped unexpectedly before finishing.'}
             </p>
           </div>
+
+          {isBusy && onMinimize && (
+            <button
+              type="button"
+              onClick={onMinimize}
+              title="Continue in background"
+              aria-label="Continue in background"
+              className="shrink-0 rounded-lg p-1.5 text-[var(--app-ink-muted)] transition-colors hover:bg-[var(--app-surface)] hover:text-[var(--app-ink)]"
+            >
+              <Minimize2 className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         {/* Body */}
@@ -150,9 +177,29 @@ export function UploadProgressModal({
               <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-800/80 dark:bg-[#2c2516] dark:text-[#ebd090]">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-[#e2b45d]" />
                 <span>
-                  <strong>Do not close or refresh this tab.</strong> Navigation is paused until your upload finishes so no records are interrupted or lost.
+                  {onMinimize ? (
+                    <>
+                      <strong>Keep this tab open until complete.</strong> You can click{' '}
+                      <strong>Continue in Background</strong> to keep working in other pages while your upload finishes.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Do not close or refresh this tab.</strong> Navigation is paused until your upload finishes so no records are interrupted or lost.
+                    </>
+                  )}
                 </span>
               </div>
+
+              {onMinimize && (
+                <button
+                  type="button"
+                  onClick={onMinimize}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-4 py-2.5 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-500/60 hover:bg-teal-50/60 hover:text-teal-900 dark:hover:bg-[#1e352d] dark:hover:text-[#9ce0ca]"
+                >
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  Continue in Background
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-4">

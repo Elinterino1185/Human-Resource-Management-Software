@@ -145,10 +145,7 @@ import { ReleaseNotesModal } from './components/dtr/ReleaseNotesModal';
 import { EmailDtrModal } from './components/dtr/EmailDtrModal';
 import { EventHistoryModal } from './components/dtr/EventHistoryModal';
 import { ContactDeveloperWidget } from './components/dtr/ContactDeveloperWidget';
-import {
-  UploadModalSummary,
-  UploadProgressModal,
-} from './components/dtr/UploadProgressModal';
+import { useBackgroundUpload } from './components/dtr/BackgroundUploadContext';
 import {
   fetchAuthStatus,
   logoutAdmin,
@@ -501,11 +498,7 @@ export default function App() {
     void loadHrPortalData();
   }, [authAuthenticated, loadHrPortalData]);
 
-  // Upload lock modal state for DataSet uploads initiated via hidden App input
-  const [dsModalOpen, setDsModalOpen] = useState(false);
-  const [dsModalBusy, setDsModalBusy] = useState(false);
-  const [dsModalStatus, setDsModalStatus] = useState('');
-  const [dsModalSummary, setDsModalSummary] = useState<UploadModalSummary | null>(null);
+  const bgUpload = useBackgroundUpload();
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -1511,16 +1504,21 @@ export default function App() {
   };
 
   const handleImportDataSetWithModal = async (file: File) => {
+    if (bgUpload.isAnyUploadBusy) {
+      showToast('Another upload is still running in the background. Wait for it to finish first.');
+      bgUpload.restore();
+      return;
+    }
     const stayOnPage = dataSetStayOnHrRef.current;
     dataSetStayOnHrRef.current = false;
-    setDsModalOpen(true);
-    setDsModalBusy(true);
-    setDsModalSummary(null);
-    setDsModalStatus(`Reading "${file.name}" and syncing Personnel & 201, Form 7, and MPWRS...`);
+    const job = bgUpload.startUpload({
+      title: 'Uploading DataSet Excel',
+      statusText: `Reading "${file.name}" and syncing Personnel & 201, Form 7, and MPWRS...`,
+      countLabel: 'Reading workbook sheets and schedules...',
+    });
     const result = await handleImportDataSetFile(file, { stayOnPage });
-    setDsModalBusy(false);
     if (result.ok) {
-      setDsModalSummary({
+      job.finish({
         type: 'success',
         headline: result.message,
         detail:
@@ -1528,7 +1526,7 @@ export default function App() {
           'Employee worksheets, Form 7, and MPWRS have been updated.',
       });
     } else {
-      setDsModalSummary({
+      job.finish({
         type: 'error',
         headline: 'Could not import DataSet file',
         detail: result.error,
@@ -3707,18 +3705,6 @@ export default function App() {
         </main>
       </div>
 
-      <UploadProgressModal
-        open={dsModalOpen}
-        isBusy={dsModalBusy}
-        title="Uploading DataSet Excel"
-        statusText={dsModalStatus}
-        countLabel="Reading workbook sheets and schedules..."
-        summary={dsModalSummary}
-        onDismiss={() => {
-          setDsModalOpen(false);
-          setDsModalSummary(null);
-        }}
-      />
 
       <EmailDtrModal
         open={worksheetEmailEmployeeId !== null}

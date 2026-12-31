@@ -570,6 +570,11 @@ const MANUAL_SECTIONS: ManualSection[] = [
             detail:
               'Below the upload box on Import PDF DTRs, a full report table lists every uploaded DTR (matched employees, loaded days, skipped files, and any errors) so you can verify your batch right away and jump straight to any worksheet.',
           },
+          {
+            lead: 'Run uploads in the background',
+            detail:
+              'While uploading DataSet or DTR files, click Continue in Background (or press Esc) to minimize the window into a compact progress bar at the bottom-right corner. You can switch pages and keep working while the upload finishes—just keep the browser tab open, then click View Summary when it finishes.',
+          },
         ],
       },
       {

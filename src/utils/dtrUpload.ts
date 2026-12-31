@@ -185,8 +185,20 @@ export async function parseDtrFilesBatch(
 ): Promise<DtrBatchParseItem[]> {
   const { safeParseJsonResponse } = await import('./apiResponse');
   const { parseDtrPdfLocallyOffline } = await import('./offlineDtrPdfParser');
+  const { ensurePdfJsReady, isPdfWorkerInitError } = await import('./pdfjsSetup');
   const allowCloudFallback = options.allowCloudFallback !== false;
   const cloudOcrAvailable = allowCloudFallback ? await isServerCloudOcrAvailable() : false;
+  const hasPdfFiles = files.some(
+    (f) => guessMimeType(f) === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+  );
+  let pdfInitError: string | null = null;
+  if (hasPdfFiles) {
+    try {
+      await ensurePdfJsReady();
+    } catch (err) {
+      pdfInitError = err instanceof Error ? err.message : String(err);
+    }
+  }
   const concurrency = options.concurrency ?? 4;
   let completed = 0;
   const total = files.length;
@@ -201,31 +213,38 @@ export async function parseDtrFilesBatch(
 
       // 1. Offline-first path: try deterministic local PDF text extraction first (instant, zero OCR needed)
       let localParseError: string | null = null;
+      let workerBlocked = false;
       let hasSelectableText = false;
       let sampleText = '';
       if (isPdf) {
-        try {
-          const localParsed = await parseDtrPdfLocallyOffline(
-            file,
-            options.defaultMonth,
-            options.defaultYear
-          );
-          hasSelectableText = localParsed.hasSelectableText;
-          sampleText = localParsed.sampleText;
-          const usableRecords = localParsed.records.filter(
-            (rec) => Array.isArray(rec.entries) && rec.entries.length > 0
-          );
-          if (usableRecords.length > 0) {
-            result = {
-              ok: true,
-              fileName: file.name,
-              records: usableRecords.map((rec) => ({ ...rec, sourceFileDataUrl })),
-            };
-            options.onItemComplete?.(result, index);
-            return result;
+        if (pdfInitError) {
+          localParseError = pdfInitError;
+          workerBlocked = true;
+        } else {
+          try {
+            const localParsed = await parseDtrPdfLocallyOffline(
+              file,
+              options.defaultMonth,
+              options.defaultYear
+            );
+            hasSelectableText = localParsed.hasSelectableText;
+            sampleText = localParsed.sampleText;
+            const usableRecords = localParsed.records.filter(
+              (rec) => Array.isArray(rec.entries) && rec.entries.length > 0
+            );
+            if (usableRecords.length > 0) {
+              result = {
+                ok: true,
+                fileName: file.name,
+                records: usableRecords.map((rec) => ({ ...rec, sourceFileDataUrl })),
+              };
+              options.onItemComplete?.(result, index);
+              return result;
+            }
+          } catch (localErr) {
+            localParseError = localErr instanceof Error ? localErr.message : String(localErr);
+            workerBlocked = isPdfWorkerInitError(localErr);
           }
-        } catch (localErr) {
-          localParseError = localErr instanceof Error ? localErr.message : String(localErr);
         }
       }
 
@@ -273,31 +292,35 @@ export async function parseDtrFilesBatch(
 
       // 3. Built-in free OCR fallback (Tesseract.js) for scanned/image PDFs and photos
       let ocrError: string | null = null;
-      try {
-        const { parseDtrFileWithLocalOcr } = await import('./offlineDtrOcr');
-        const ocrRecords = await parseDtrFileWithLocalOcr(
-          file,
-          options.defaultMonth,
-          options.defaultYear
-        );
-        const usableOcr = ocrRecords.filter(
-          (rec) => Array.isArray(rec.entries) && rec.entries.length > 0
-        );
-        if (usableOcr.length > 0) {
-          result = {
-            ok: true,
-            fileName: file.name,
-            records: usableOcr.map((rec) => ({ ...rec, sourceFileDataUrl })),
-          };
-          options.onItemComplete?.(result, index);
-          return result;
+      if (!(isPdf && workerBlocked)) {
+        try {
+          const { parseDtrFileWithLocalOcr } = await import('./offlineDtrOcr');
+          const ocrRecords = await parseDtrFileWithLocalOcr(
+            file,
+            options.defaultMonth,
+            options.defaultYear
+          );
+          const usableOcr = ocrRecords.filter(
+            (rec) => Array.isArray(rec.entries) && rec.entries.length > 0
+          );
+          if (usableOcr.length > 0) {
+            result = {
+              ok: true,
+              fileName: file.name,
+              records: usableOcr.map((rec) => ({ ...rec, sourceFileDataUrl })),
+            };
+            options.onItemComplete?.(result, index);
+            return result;
+          }
+        } catch (err) {
+          ocrError = err instanceof Error ? err.message : String(err);
         }
-      } catch (err) {
-        ocrError = err instanceof Error ? err.message : String(err);
       }
 
       const detailParts: string[] = [];
-      if (!isPdf) {
+      if (isPdf && workerBlocked && localParseError) {
+        detailParts.push(localParseError);
+      } else if (!isPdf) {
         detailParts.push(`Could not read Form 48 punch rows from image ${file.name}.`);
       } else if (localParseError) {
         detailParts.push(`Could not read PDF text from ${file.name} (${localParseError}).`);
@@ -312,7 +335,11 @@ export async function parseDtrFilesBatch(
           `${file.name} appears to be a scanned/image PDF with no selectable text.`
         );
       }
-      if (ocrError) {
+      if (isPdf && workerBlocked) {
+        if (cloudFailed) {
+          detailParts.push('Cloud OCR also returned no readable rows.');
+        }
+      } else if (ocrError) {
         detailParts.push(
           `Built-in OCR could not run (${ocrError}). On first use, connect to the internet once so the OCR reader can cache locally.`
         );

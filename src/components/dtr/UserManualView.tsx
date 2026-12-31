@@ -581,6 +581,11 @@ const MANUAL_SECTIONS: ManualSection[] = [
               'Digital PDFs are read directly on your computer even in Offline Mode. If a DTR file is a scanned/image PDF or picture (PNG/JPG) with no selectable text, switch to Online Mode to extract the attendance rows automatically.',
           },
           {
+            lead: 'Reliable bulk PDF reading',
+            detail:
+              'The built-in PDF reader loads once per session and is reused across your entire batch so large uploads stay fast and do not drop mid-way. If a message ever says the app was recently updated, refresh the browser tab (or restart the desktop app) and upload the batch again.',
+          },
+          {
             lead: 'Double-check before saving',
             detail:
               'Always glance at the preview times shown on screen before clicking Apply Imported DTRs so you can fix any blurry numbers right away. If DTRs were loaded under another month/year, click the quick switch button to jump to that period.',

@@ -11,16 +11,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { ensurePdfJsReady, pdfjsLib } from '../../utils/pdfjsSetup';
 import {
   decodeSafeDtrSourceFile,
   sanitizeDtrFileName,
 } from '../../utils/dtrFileStore';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
-  import.meta.url
-).href;
 
 interface ActualDtrPreviewModalProps {
   open: boolean;
@@ -187,12 +182,16 @@ export function ActualDtrPreviewModal({
     setRenderError(null);
     setPageCount(0);
 
-    const loadingTask = pdfjsLib.getDocument({
-      data: decoded.bytes.slice(),
-    });
+    let activeLoadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
 
     (async () => {
       try {
+        await ensurePdfJsReady();
+        if (cancelled) return;
+        const loadingTask = pdfjsLib.getDocument({
+          data: decoded.bytes.slice(),
+        });
+        activeLoadingTask = loadingTask;
         const pdf = await loadingTask.promise;
         if (cancelled) {
           await loadingTask.destroy();
@@ -253,7 +252,10 @@ export function ActualDtrPreviewModal({
         }
 
         await pdf.cleanup();
-        await loadingTask.destroy();
+        if (activeLoadingTask) {
+          await activeLoadingTask.destroy();
+          activeLoadingTask = null;
+        }
       } catch (err) {
         if (!cancelled) {
           setRenderError(
@@ -271,7 +273,9 @@ export function ActualDtrPreviewModal({
 
     return () => {
       cancelled = true;
-      void loadingTask.destroy().catch(() => {});
+      if (activeLoadingTask) {
+        void activeLoadingTask.destroy().catch(() => {});
+      }
     };
   }, [open, decoded, dataUrl, zoom, containerWidth]);
 

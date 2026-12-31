@@ -379,9 +379,12 @@ export function DashboardView({
             if (!match.employeeId) {
               skipped.push({
                 fileName: result.fileName,
-                reason: rec.employeeName
-                  ? `"${rec.employeeName}" not in roster or ambiguous`
-                  : 'Unmatched or ambiguous employee',
+                reason:
+                  roster.length === 0
+                    ? 'Your DataSet roster is empty — upload your Employees DataSet Excel first'
+                    : rec.employeeName
+                      ? `"${rec.employeeName}" not in roster (${roster.length} staff) or ambiguous`
+                      : `Unmatched or ambiguous employee (${roster.length} staff in roster)`,
               });
               continue;
             }
@@ -451,9 +454,12 @@ export function DashboardView({
         setUploadModalSummary({
           type: 'warning',
           headline: msg,
-          detail: periodChanged
-            ? `Switched view to ${targetPeriodLabel}. Only DTRs matching employees in your DataSet roster were loaded.`
-            : 'Only DTRs matching employees in your DataSet roster were loaded.',
+          detail:
+            roster.length === 0
+              ? 'Your DataSet roster is currently empty. Upload your Employees DataSet Excel first, then re-import these PDFs.'
+              : periodChanged
+                ? `Switched view to ${targetPeriodLabel}. Checked against ${roster.length} staff in your DataSet roster.`
+                : `Checked against ${roster.length} staff in your DataSet roster — only matching employees were loaded.`,
           skipped,
         });
       } else {
@@ -465,7 +471,9 @@ export function DashboardView({
           type: 'error',
           headline: msg,
           detail:
-            'Only DTRs matching employees in your DataSet roster can be loaded. Please verify your DataSet roster or re-upload readable files.',
+            roster.length === 0
+              ? 'Your DataSet roster is currently empty. Upload your Employees DataSet Excel first, then re-import these PDFs.'
+              : `Checked against ${roster.length} staff in your DataSet roster. Please verify your DataSet roster or re-upload readable files.`,
           skipped,
         });
       }

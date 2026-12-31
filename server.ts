@@ -2183,13 +2183,35 @@ async function startServer() {
       express.static(distDir, {
         index: false,
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('.mjs')) {
+          const normalized = filePath.replace(/\\/g, '/');
+          const baseName = path.basename(normalized);
+          if (normalized.endsWith('.mjs')) {
             res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          }
+          if (
+            baseName === 'index.html' ||
+            baseName === 'sw.js' ||
+            baseName === 'registerSW.js' ||
+            baseName === 'manifest.webmanifest'
+          ) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (
+            normalized.includes('/assets/') &&
+            !normalized.includes('/assets/aistudio/')
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
         },
       })
     );
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|png|jpe?g|webp|svg|ico|woff2?|wasm|json)$/i.test(req.path)
+      ) {
+        res.status(404).type('text/plain').send('Asset not found.');
+        return;
+      }
       const indexHtml = path.join(distDir, 'index.html');
       fs.readFile(indexHtml, 'utf8', (err, html) => {
         if (err) {
@@ -2201,7 +2223,10 @@ async function startServer() {
           res.status(500).send('Unable to read application entry page.');
           return;
         }
-        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
+        res
+          .status(200)
+          .setHeader('Content-Type', 'text/html; charset=utf-8')
+          .setHeader('Cache-Control', 'no-cache');
         res.send(html);
       });
     });

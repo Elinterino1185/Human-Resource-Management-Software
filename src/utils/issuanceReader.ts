@@ -1,15 +1,10 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { ensurePdfJsReady, pdfjsLib } from './pdfjsSetup';
 import type { HrSchoolMemoKind } from '../types/hr';
 import { validateMemoFileDataUrl } from './hrRules';
 import {
   inferIssuanceMetadataFromText,
   type InferredIssuanceMetadata,
 } from './issuanceMeta';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
-  import.meta.url
-).href;
 
 export interface ReadIssuanceResult extends InferredIssuanceMetadata {
   fileName: string;
@@ -33,6 +28,7 @@ async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<{
   text: string;
   pageCount: number;
 }> {
+  await ensurePdfJsReady();
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
   const pdf = await loadingTask.promise;
   try {

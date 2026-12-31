@@ -1,15 +1,10 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
+import { ensurePdfJsReady, pdfjsLib } from './pdfjsSetup';
 import type { ParsedDtrRecordFromApi } from '../types/dtr';
 import {
   cleanOcrTextLines,
   extractRecordFromLines,
 } from './offlineDtrPdfParser';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
-  import.meta.url
-).href;
 
 const MAX_OCR_PAGES = 6;
 const MAX_CANVAS_DIMENSION = 2400;
@@ -340,6 +335,7 @@ export async function parseDtrFileWithLocalOcr(
         return records;
       }
 
+      await ensurePdfJsReady();
       const buffer = await file.arrayBuffer();
       const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
       const pdf = await loadingTask.promise;

@@ -1,4 +1,4 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { ensurePdfJsReady, pdfjsLib } from './pdfjsSetup';
 import type { ParsedDtrRecordFromApi } from '../types/dtr';
 import {
   MONTH_NAMES,
@@ -6,11 +6,6 @@ import {
   repairOutOfOrderDtrPunches,
   sanitizeDtrRemark,
 } from './dtrEngine';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
-  import.meta.url
-).href;
 
 export interface TextSpan {
   x: number;
@@ -659,6 +654,7 @@ export async function parseDtrPdfLocallyOffline(
   sampleText: string;
   records: ParsedDtrRecordFromApi[];
 }> {
+  await ensurePdfJsReady();
   const data = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(data) });
   const pdf = await loadingTask.promise;

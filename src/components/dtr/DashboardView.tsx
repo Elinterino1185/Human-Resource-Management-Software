@@ -350,70 +350,80 @@ export function DashboardView({
           );
         },
         onItemComplete: (result) => {
-          if (!result.ok) {
-            skipped.push({
-              fileName: result.fileName,
-              reason: result.error || 'Could not read file',
-            });
-            return;
-          }
-          if (result.records.length === 0) {
-            skipped.push({
-              fileName: result.fileName,
-              reason: 'No readable DTR rows found',
-            });
-            return;
-          }
-          const itemsForFile: {
-            employeeId: string;
-            fileName: string;
-            record: ParsedDtrRecordFromApi;
-          }[] = [];
-          for (const rec of result.records) {
-            const match = matchEmployeeToRoster(
-              rec.employeeName,
-              rec.empNo,
-              roster,
-              result.fileName
-            );
-            if (!match.employeeId) {
+          try {
+            if (!result.ok) {
               skipped.push({
                 fileName: result.fileName,
-                reason:
-                  roster.length === 0
-                    ? 'Your DataSet roster is empty — upload your Employees DataSet Excel first'
-                    : rec.employeeName
-                      ? `"${rec.employeeName}" not in roster (${roster.length} staff) or ambiguous`
-                      : `Unmatched or ambiguous employee (${roster.length} staff in roster)`,
+                reason: result.error || 'Could not read file',
               });
-              continue;
+              return;
             }
-            const recMonth = rec.month >= 1 && rec.month <= 12 ? rec.month : month;
-            const recYear = rec.year >= 2000 && rec.year <= 2100 ? rec.year : year;
-            const key = `${match.employeeId}:${recMonth}:${recYear}`;
-            if (seenKeys.has(key)) {
+            if (result.records.length === 0) {
               skipped.push({
                 fileName: result.fileName,
-                reason: 'Duplicate DTR copy skipped',
+                reason: 'No readable DTR rows found',
               });
-              continue;
+              return;
             }
-            seenKeys.add(key);
-            const pKey = `${recYear}-${recMonth}`;
-            const prevP = periodCounts.get(pKey);
-            if (prevP) prevP.count += 1;
-            else periodCounts.set(pKey, { m: recMonth, y: recYear, count: 1 });
-            itemsForFile.push({
-              employeeId: match.employeeId,
+            const itemsForFile: {
+              employeeId: string;
+              fileName: string;
+              record: ParsedDtrRecordFromApi;
+            }[] = [];
+            for (const rec of result.records) {
+              const match = matchEmployeeToRoster(
+                rec.employeeName,
+                rec.empNo,
+                roster,
+                result.fileName
+              );
+              if (!match.employeeId) {
+                skipped.push({
+                  fileName: result.fileName,
+                  reason:
+                    roster.length === 0
+                      ? 'Your DataSet roster is empty — upload your Employees DataSet Excel first'
+                      : rec.employeeName
+                        ? `"${rec.employeeName}" not in roster (${roster.length} staff) or ambiguous`
+                        : `Unmatched or ambiguous employee (${roster.length} staff in roster)`,
+                });
+                continue;
+              }
+              const recMonth = rec.month >= 1 && rec.month <= 12 ? rec.month : month;
+              const recYear = rec.year >= 2000 && rec.year <= 2100 ? rec.year : year;
+              const key = `${match.employeeId}:${recMonth}:${recYear}`;
+              if (seenKeys.has(key)) {
+                skipped.push({
+                  fileName: result.fileName,
+                  reason: 'Duplicate DTR copy skipped',
+                });
+                continue;
+              }
+              seenKeys.add(key);
+              const pKey = `${recYear}-${recMonth}`;
+              const prevP = periodCounts.get(pKey);
+              if (prevP) prevP.count += 1;
+              else periodCounts.set(pKey, { m: recMonth, y: recYear, count: 1 });
+              itemsForFile.push({
+                employeeId: match.employeeId,
+                fileName: result.fileName,
+                record: rec,
+              });
+            }
+            if (itemsForFile.length > 0) {
+              appliedCount += itemsForFile.length;
+              onApplyParsedDtrs(itemsForFile, {
+                stayOnImport: true,
+                autoSwitchPeriod: uniqueFiles.length === 1 && result.records.length === 1,
+              });
+            }
+          } catch (itemErr) {
+            skipped.push({
               fileName: result.fileName,
-              record: rec,
-            });
-          }
-          if (itemsForFile.length > 0) {
-            appliedCount += itemsForFile.length;
-            onApplyParsedDtrs(itemsForFile, {
-              stayOnImport: true,
-              autoSwitchPeriod: uniqueFiles.length === 1 && result.records.length === 1,
+              reason:
+                itemErr instanceof Error
+                  ? `Unexpected error while processing file: ${itemErr.message}`
+                  : 'Unexpected error while processing file',
             });
           }
         },
@@ -477,6 +487,20 @@ export function DashboardView({
           skipped,
         });
       }
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : 'An unexpected error interrupted this upload.';
+      const headline =
+        appliedCount > 0
+          ? `Loaded ${appliedCount} DTR${appliedCount === 1 ? '' : 's'} before the upload stopped.`
+          : 'Upload stopped unexpectedly.';
+      setDtrStatus({ type: 'error', text: `${headline} ${reason}`, skipped });
+      setUploadModalSummary({
+        type: appliedCount > 0 ? 'warning' : 'error',
+        headline,
+        detail: `${reason} Any DTRs already loaded behind this window were saved — please re-upload only the remaining files.`,
+        skipped: skipped.length > 0 ? skipped : undefined,
+      });
     } finally {
       setIsParsingDtr(false);
       setDtrProgress('');

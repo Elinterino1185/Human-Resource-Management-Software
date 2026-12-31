@@ -1126,7 +1126,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           {
             lead: 'Temporary connection error during a large upload',
             detail:
-              'If a scanned DTR file shows a temporary connection error during a large batch, simply re-upload the skipped file.',
+              'If one file in a large batch hits a temporary error, it is listed under Skipped / Needs Review with the exact reason while the rest of your batch keeps loading — so you only need to re-upload the skipped file.',
           },
           {
             lead: 'A DTR PDF was skipped as "not in roster"',

@@ -1084,14 +1084,14 @@ export function matchEmployeeToRoster(
   roster: SchoolEmployee[],
   fileNameHint?: string
 ): { employeeId: string | null; confidence: 'exact' | 'surname' | 'empno' | 'unmatched' } {
-  const cleanEmpNo = (rawEmpNo || '').replace(/\D/g, '').replace(/^0+/, '');
-  const rawNameNorm = normalizePersonText(rawName || '');
+  const cleanEmpNo = String(rawEmpNo ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  const rawNameNorm = normalizePersonText(String(rawName ?? ''));
   const rawNameTokens = rawNameNorm.split(' ').filter((t) => t.length >= 2 && !/^\d+$/.test(t));
 
   // Emp No. match: require >= 5 non-zero-padded digits and verify no blatant name contradiction
   if (cleanEmpNo.length >= 5) {
     const byNoMatches = roster.filter(
-      (e) => (e.empNo || '').replace(/\D/g, '').replace(/^0+/, '') === cleanEmpNo
+      (e) => String(e.empNo ?? '').replace(/\D/g, '').replace(/^0+/, '') === cleanEmpNo
     );
     if (byNoMatches.length === 1) {
       const candidate = byNoMatches[0];

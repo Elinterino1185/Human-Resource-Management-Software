@@ -115,7 +115,9 @@ export function UploadProgressModal({
                 : 'Upload Interrupted'}
             </h3>
             <p className="mt-0.5 text-xs text-[var(--app-ink-secondary)]">
-              {isBusy ? statusText : summary?.headline}
+              {isBusy
+                ? statusText
+                : summary?.headline || 'The upload stopped unexpectedly before finishing.'}
             </p>
           </div>
         </div>
@@ -154,9 +156,10 @@ export function UploadProgressModal({
             </div>
           ) : (
             <div className="space-y-4">
-              {summary?.detail && (
+              {(summary?.detail || !summary) && (
                 <p className="text-xs leading-relaxed text-[var(--app-ink-secondary)]">
-                  {summary.detail}
+                  {summary?.detail ||
+                    'Any DTRs already loaded behind this window were saved. Close this box and re-upload any remaining files.'}
                 </p>
               )}
 

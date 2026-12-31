@@ -204,7 +204,7 @@ export async function parseDtrFilesBatch(
   const total = files.length;
 
   return runWithConcurrency<File, DtrBatchParseItem>(files, concurrency, async (file, index) => {
-    let result: DtrBatchParseItem;
+    let result: DtrBatchParseItem | null = null;
     try {
       const mimeTypeGuess = guessMimeType(file);
       const isPdf = mimeTypeGuess === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
@@ -238,8 +238,6 @@ export async function parseDtrFilesBatch(
                 fileName: file.name,
                 records: usableRecords.map((rec) => ({ ...rec, sourceFileDataUrl })),
               };
-              options.onItemComplete?.(result, index);
-              return result;
             }
           } catch (localErr) {
             localParseError = localErr instanceof Error ? localErr.message : String(localErr);
@@ -250,7 +248,7 @@ export async function parseDtrFilesBatch(
 
       // 2. If server cloud OCR is configured & Online Mode is active, use /api/parse-dtr
       let cloudFailed = false;
-      if (allowCloudFallback && cloudOcrAvailable) {
+      if (!result && allowCloudFallback && cloudOcrAvailable) {
         try {
           const { base64, mimeType } = await prepareDtrFilePayload(file);
           const res = await authFetch('/api/parse-dtr', {
@@ -276,10 +274,7 @@ export async function parseDtrFilesBatch(
               fileName: file.name,
               records: payload.records.map((rec) => ({ ...rec, sourceFileDataUrl })),
             };
-            options.onItemComplete?.(result, index);
-            return result;
-          }
-          if (res.status === 503) {
+          } else if (res.status === 503) {
             cachedCloudOcrAvailable = false;
             cachedCloudOcrAt = Date.now();
           } else {
@@ -292,7 +287,7 @@ export async function parseDtrFilesBatch(
 
       // 3. Built-in free OCR fallback (Tesseract.js) for scanned/image PDFs and photos
       let ocrError: string | null = null;
-      if (!(isPdf && workerBlocked)) {
+      if (!result && !(isPdf && workerBlocked)) {
         try {
           const { parseDtrFileWithLocalOcr } = await import('./offlineDtrOcr');
           const ocrRecords = await parseDtrFileWithLocalOcr(
@@ -309,54 +304,54 @@ export async function parseDtrFilesBatch(
               fileName: file.name,
               records: usableOcr.map((rec) => ({ ...rec, sourceFileDataUrl })),
             };
-            options.onItemComplete?.(result, index);
-            return result;
           }
         } catch (err) {
           ocrError = err instanceof Error ? err.message : String(err);
         }
       }
 
-      const detailParts: string[] = [];
-      if (isPdf && workerBlocked && localParseError) {
-        detailParts.push(localParseError);
-      } else if (!isPdf) {
-        detailParts.push(`Could not read Form 48 punch rows from image ${file.name}.`);
-      } else if (localParseError) {
-        detailParts.push(`Could not read PDF text from ${file.name} (${localParseError}).`);
-      } else if (hasSelectableText) {
-        detailParts.push(
-          `Found text in ${file.name}, but no Form 48 day/time rows matched${
-            sampleText ? ` (preview: "${sampleText}")` : ''
-          }.`
-        );
-      } else {
-        detailParts.push(
-          `${file.name} appears to be a scanned/image PDF with no selectable text.`
-        );
-      }
-      if (isPdf && workerBlocked) {
-        if (cloudFailed) {
-          detailParts.push('Cloud OCR also returned no readable rows.');
+      if (!result) {
+        const detailParts: string[] = [];
+        if (isPdf && workerBlocked && localParseError) {
+          detailParts.push(localParseError);
+        } else if (!isPdf) {
+          detailParts.push(`Could not read Form 48 punch rows from image ${file.name}.`);
+        } else if (localParseError) {
+          detailParts.push(`Could not read PDF text from ${file.name} (${localParseError}).`);
+        } else if (hasSelectableText) {
+          detailParts.push(
+            `Found text in ${file.name}, but no Form 48 day/time rows matched${
+              sampleText ? ` (preview: "${sampleText}")` : ''
+            }.`
+          );
+        } else {
+          detailParts.push(
+            `${file.name} appears to be a scanned/image PDF with no selectable text.`
+          );
         }
-      } else if (ocrError) {
-        detailParts.push(
-          `Built-in OCR could not run (${ocrError}). On first use, connect to the internet once so the OCR reader can cache locally.`
-        );
-      } else if (!cloudOcrAvailable && !allowCloudFallback) {
-        detailParts.push('Connect to the internet or try a clearer scan if rows look faint.');
-      } else if (cloudFailed) {
-        detailParts.push('Cloud OCR also returned no readable rows — please try a clearer scan.');
-      } else {
-        detailParts.push('Built-in OCR found no readable Form 48 time rows — check scan clarity or rotate upright.');
-      }
+        if (isPdf && workerBlocked) {
+          if (cloudFailed) {
+            detailParts.push('Cloud OCR also returned no readable rows.');
+          }
+        } else if (ocrError) {
+          detailParts.push(
+            `Built-in OCR could not run (${ocrError}). On first use, connect to the internet once so the OCR reader can cache locally.`
+          );
+        } else if (!cloudOcrAvailable && !allowCloudFallback) {
+          detailParts.push('Connect to the internet or try a clearer scan if rows look faint.');
+        } else if (cloudFailed) {
+          detailParts.push('Cloud OCR also returned no readable rows — please try a clearer scan.');
+        } else {
+          detailParts.push('Built-in OCR found no readable Form 48 time rows — check scan clarity or rotate upright.');
+        }
 
-      result = {
-        ok: false,
-        fileName: file.name,
-        records: [],
-        error: detailParts.join(' '),
-      };
+        result = {
+          ok: false,
+          fileName: file.name,
+          records: [],
+          error: detailParts.join(' '),
+        };
+      }
     } catch (err) {
       result = {
         ok: false,
@@ -366,9 +361,25 @@ export async function parseDtrFilesBatch(
       };
     } finally {
       completed += 1;
-      options.onProgress?.(completed, total);
+      try {
+        options.onProgress?.(completed, total);
+      } catch {
+        // Ignore progress UI errors so batch continues uninterrupted
+      }
     }
-    options.onItemComplete?.(result, index);
+    try {
+      options.onItemComplete?.(result, index);
+    } catch (callbackErr) {
+      result = {
+        ok: false,
+        fileName: file.name,
+        records: [],
+        error:
+          callbackErr instanceof Error
+            ? `Could not save ${file.name}: ${callbackErr.message}`
+            : `Could not save ${file.name}.`,
+      };
+    }
     return result;
   });
 }

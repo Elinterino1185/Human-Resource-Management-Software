@@ -24,6 +24,7 @@ import {
   deleteHrSchoolMemo,
   downloadHrMemoFile,
   fetchHrMemoBlobUrl,
+  fetchHrMemoReads,
   updateHrSchoolMemo,
 } from '../../utils/hrClient';
 import { IssuanceReaderModal } from './IssuanceReaderModal';
@@ -127,6 +128,37 @@ export function HrSchoolIssuancesView({
   const [readerBlobUrl, setReaderBlobUrl] = useState<string | null>(null);
   const [readerMimeType, setReaderMimeType] = useState('application/pdf');
   const [readerLoadingFile, setReaderLoadingFile] = useState(false);
+
+  // Read Confirmations
+  const [readReceipts, setReadReceipts] = useState<
+    { memoId: number; employeeKey: string; employeeName: string; department: string; readAt: string }[]
+  >([]);
+  const [readsModalMemo, setReadsModalMemo] = useState<HrSchoolMemoItem | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchHrMemoReads()
+      .then((rows) => {
+        if (!cancelled) setReadReceipts(rows);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [items.length]);
+
+  const readsByMemoId = useMemo(() => {
+    const map = new Map<
+      number,
+      { memoId: number; employeeKey: string; employeeName: string; department: string; readAt: string }[]
+    >();
+    for (const r of readReceipts) {
+      const list = map.get(r.memoId) || [];
+      list.push(r);
+      map.set(r.memoId, list);
+    }
+    return map;
+  }, [readReceipts]);
 
   useEffect(() => {
     return () => {
@@ -607,6 +639,9 @@ export function HrSchoolIssuancesView({
                   </th>
                   <th className="px-4 py-2.5 font-medium">Title &amp; Guidance Summary</th>
                   <th className="px-4 py-2.5 font-medium">Issued Date</th>
+                  {!isCalendar && (
+                    <th className="px-4 py-2.5 font-medium">Read Confirmations</th>
+                  )}
                   <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
@@ -641,6 +676,18 @@ export function HrSchoolIssuancesView({
                     <td className="px-4 py-3 whitespace-nowrap tabular-nums">
                       {formatShortMonthDate(item.issuedDate)}
                     </td>
+                    {!isCalendar && (
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setReadsModalMemo(item)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium hover:border-teal-600/50 tabular-nums"
+                        >
+                          <CheckCircle2 className="h-3 w-3 text-teal-700 dark:text-[#7fd4b8]" />
+                          {(readsByMemoId.get(item.id) || []).length} acknowledged
+                        </button>
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
                         <button
@@ -1222,6 +1269,64 @@ export function HrSchoolIssuancesView({
         onClose={closeReader}
         onDownload={(m) => void downloadHrMemoFile(m.id, m.fileName)}
       />
+
+      {readsModalMemo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-[var(--app-ink)]">
+                  Read Confirmations
+                </h3>
+                <p className="truncate text-[11px] text-[var(--app-ink-muted)]">
+                  {readsModalMemo.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReadsModalMemo(null)}
+                aria-label="Close read confirmations"
+                className="rounded-lg p-1 text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto px-5 py-3">
+              {(readsByMemoId.get(readsModalMemo.id) || []).length === 0 ? (
+                <p className="py-6 text-center text-xs text-[var(--app-ink-muted)]">
+                  No staff acknowledgments recorded yet. Staff can click{' '}
+                  <strong>Acknowledge</strong> in the Employee Portal after reading.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[var(--app-border)] text-xs">
+                  {(readsByMemoId.get(readsModalMemo.id) || []).map((r) => (
+                    <li key={r.employeeKey} className="flex items-center justify-between gap-2 py-2.5">
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-[var(--app-ink)]">
+                          {r.employeeName || r.employeeKey}
+                        </div>
+                        {r.department && (
+                          <div className="text-[11px] text-[var(--app-ink-muted)]">
+                            {r.department}
+                          </div>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-[10.5px] text-[var(--app-ink-muted)] tabular-nums">
+                        {new Date(r.readAt).toLocaleString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

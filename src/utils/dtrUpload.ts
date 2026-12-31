@@ -201,6 +201,8 @@ export async function parseDtrFilesBatch(
 
       // 1. Offline-first path: try deterministic local PDF text extraction first (instant, zero OCR needed)
       let localParseError: string | null = null;
+      let hasSelectableText = false;
+      let sampleText = '';
       if (isPdf) {
         try {
           const localParsed = await parseDtrPdfLocallyOffline(
@@ -208,6 +210,8 @@ export async function parseDtrFilesBatch(
             options.defaultMonth,
             options.defaultYear
           );
+          hasSelectableText = localParsed.hasSelectableText;
+          sampleText = localParsed.sampleText;
           const usableRecords = localParsed.records.filter(
             (rec) => Array.isArray(rec.entries) && rec.entries.length > 0
           );
@@ -225,7 +229,8 @@ export async function parseDtrFilesBatch(
         }
       }
 
-      // 2. If server cloud OCR is configured & Online Mode is active, use /api/parse-dtr first
+      // 2. If server cloud OCR is configured & Online Mode is active, use /api/parse-dtr
+      let cloudFailed = false;
       if (allowCloudFallback && cloudOcrAvailable) {
         try {
           const { base64, mimeType } = await prepareDtrFilePayload(file);
@@ -258,19 +263,72 @@ export async function parseDtrFilesBatch(
           if (res.status === 503) {
             cachedCloudOcrAvailable = false;
             cachedCloudOcrAt = Date.now();
+          } else {
+            cloudFailed = true;
           }
         } catch {
-          // Fall through cleanly to built-in local OCR
+          cloudFailed = true;
         }
+      }
+
+      // 3. Built-in free OCR fallback (Tesseract.js) for scanned/image PDFs and photos
+      let ocrError: string | null = null;
+      try {
+        const { parseDtrFileWithLocalOcr } = await import('./offlineDtrOcr');
+        const ocrRecords = await parseDtrFileWithLocalOcr(
+          file,
+          options.defaultMonth,
+          options.defaultYear
+        );
+        const usableOcr = ocrRecords.filter(
+          (rec) => Array.isArray(rec.entries) && rec.entries.length > 0
+        );
+        if (usableOcr.length > 0) {
+          result = {
+            ok: true,
+            fileName: file.name,
+            records: usableOcr.map((rec) => ({ ...rec, sourceFileDataUrl })),
+          };
+          options.onItemComplete?.(result, index);
+          return result;
+        }
+      } catch (err) {
+        ocrError = err instanceof Error ? err.message : String(err);
+      }
+
+      const detailParts: string[] = [];
+      if (!isPdf) {
+        detailParts.push(`Could not read Form 48 punch rows from image ${file.name}.`);
+      } else if (localParseError) {
+        detailParts.push(`Could not read PDF text from ${file.name} (${localParseError}).`);
+      } else if (hasSelectableText) {
+        detailParts.push(
+          `Found text in ${file.name}, but no Form 48 day/time rows matched${
+            sampleText ? ` (preview: "${sampleText}")` : ''
+          }.`
+        );
+      } else {
+        detailParts.push(
+          `${file.name} appears to be a scanned/image PDF with no selectable text.`
+        );
+      }
+      if (ocrError) {
+        detailParts.push(
+          `Built-in OCR could not run (${ocrError}). On first use, connect to the internet once so the OCR reader can cache locally.`
+        );
+      } else if (!cloudOcrAvailable && !allowCloudFallback) {
+        detailParts.push('Connect to the internet or try a clearer scan if rows look faint.');
+      } else if (cloudFailed) {
+        detailParts.push('Cloud OCR also returned no readable rows — please try a clearer scan.');
+      } else {
+        detailParts.push('Built-in OCR found no readable Form 48 time rows — check scan clarity or rotate upright.');
       }
 
       result = {
         ok: false,
         fileName: file.name,
         records: [],
-        error: localParseError
-          ? `Could not read DTR rows from ${file.name} (${localParseError}). For scanned PDFs or images, switch to Online Mode.`
-          : `No embedded Form 48 punch rows were detected in ${file.name}. For scanned PDFs or images, switch to Online Mode.`,
+        error: detailParts.join(' '),
       };
     } catch (err) {
       result = {

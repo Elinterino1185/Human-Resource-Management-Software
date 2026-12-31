@@ -448,4 +448,16 @@ export async function downloadEmployeeMemoFile(id: number, fileName: string): Pr
   URL.revokeObjectURL(url);
 }
 
+export async function acknowledgeEmployeeMemo(
+  id: number
+): Promise<{ memoId: number; readAt: string }> {
+  const res = await employeeFetch(`/api/employee/memos/${id}/acknowledge`, {
+    method: 'POST',
+  });
+  return readJson<{ memoId: number; readAt: string }>(
+    res,
+    'Unable to record read confirmation.'
+  );
+}
+
 

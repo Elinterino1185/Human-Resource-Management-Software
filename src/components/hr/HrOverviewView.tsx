@@ -135,17 +135,64 @@ export function HrOverviewView({
         }
       }
     }
-    expiringAlerts.sort((a, b) => a.days - b.days);
+    const missing201Employees = Array.from(knownKeys).filter(
+      (key) => compute201Completeness(docsByEmp.get(key) || []).percentage < 100
+    ).length;
+
+    // Loyalty Awards (10, 15, 20, 25, 30, 35, 40 yrs from original appointment)
+    const today = new Date();
+    const loyaltyMilestones: { key: string; name: string; label: string; date: string; days: number }[] = [];
+    for (const p of personnelRecords) {
+      if (p.dateOfOriginalAppointment) {
+        const appt = new Date(`${p.dateOfOriginalAppointment}T00:00:00`);
+        if (!Number.isNaN(appt.getTime())) {
+          for (const yrs of [10, 15, 20, 25, 30, 35, 40]) {
+            const milestone = new Date(appt.getFullYear() + yrs, appt.getMonth(), appt.getDate());
+            const diffDays = Math.round((milestone.getTime() - today.getTime()) / 86_400_000);
+            if (diffDays >= -30 && diffDays <= 120) {
+              loyaltyMilestones.push({
+                key: `loyalty-${p.employeeKey}-${yrs}`,
+                name: p.fullName,
+                label: `${yrs}-year Loyalty Award`,
+                date: milestone.toISOString().slice(0, 10),
+                days: diffDays,
+              });
+            }
+          }
+        }
+      }
+      // Step Increment eligibility (every 3 years from last promotion or original appointment)
+      const baseDateStr = p.dateOfLastPromotion || p.dateOfOriginalAppointment;
+      if (baseDateStr) {
+        const base = new Date(`${baseDateStr}T00:00:00`);
+        if (!Number.isNaN(base.getTime())) {
+          const nextDue = new Date(base.getFullYear() + 3, base.getMonth(), base.getDate());
+          const diffDays = Math.round((nextDue.getTime() - today.getTime()) / 86_400_000);
+          if (diffDays >= -60 && diffDays <= 90) {
+            loyaltyMilestones.push({
+              key: `step-${p.employeeKey}`,
+              name: p.fullName,
+              label: `Step Increment due (${p.stepIncrement || 'Step 1'})`,
+              date: nextDue.toISOString().slice(0, 10),
+              days: diffDays,
+            });
+          }
+        }
+      }
+    }
+
+    const combinedAlerts = [...expiringAlerts, ...loyaltyMilestones].sort((a, b) => a.days - b.days);
 
     return {
       totalPersonnel,
       complete201,
+      missing201Employees,
       avg201Pct,
       verifiedDocs,
       totalDocs: documents.length,
       pendingLeaves,
       pendingTravels,
-      expiringAlerts: expiringAlerts.slice(0, 6),
+      expiringAlerts: combinedAlerts.slice(0, 8),
     };
   }, [employees, personnelRecords, documents, leaveApplications, travelAuthorities]);
 
@@ -564,17 +611,23 @@ export function HrOverviewView({
           <section className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5">
             <div className="flex items-center justify-between border-b border-[var(--app-border)] pb-3">
               <h3 className="text-sm font-semibold text-[var(--app-ink)]">
-                Renewal &amp; Expiry Notices
+                Alerts, Step &amp; Loyalty Notices
               </h3>
               <span className="font-mono text-xs text-[var(--app-ink-muted)] tabular-nums">
                 {stats.expiringAlerts.length}
               </span>
             </div>
 
+            {stats.missing201Employees > 0 && (
+              <div className="mt-3 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11.5px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                <strong>{stats.missing201Employees}</strong> employee{stats.missing201Employees === 1 ? '' : 's'} still missing required 201 documents.
+              </div>
+            )}
+
             {stats.expiringAlerts.length === 0 ? (
               <div className="flex items-start gap-2.5 py-5 text-xs text-[var(--app-ink-muted)]">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-700 dark:text-[#7fd4b8]" />
-                <span>No PRC licenses or 201 documents expiring within the next 60–90 days.</span>
+                <span>No PRC renewals, 201 expiries, step increments, or loyalty awards due soon.</span>
               </div>
             ) : (
               <ul className="divide-y divide-[var(--app-border)]">
@@ -592,7 +645,7 @@ export function HrOverviewView({
                       }`}
                     >
                       {alert.days < 0
-                        ? `${Math.abs(alert.days)} day(s) overdue`
+                        ? `${Math.abs(alert.days)} day(s) ago / overdue`
                         : `${alert.days} day(s) remaining`}
                     </div>
                   </li>

@@ -123,7 +123,7 @@ export function DesktopPortalModeCard({ onToast }: DesktopPortalModeCardProps) {
             type="url"
             value={cloudUrl}
             onChange={(e) => setCloudUrl(e.target.value)}
-            placeholder="https://your-portal.run.app"
+            placeholder="https://human-resource-management-software.onrender.com"
             className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-xs text-[var(--app-ink)] outline-none focus:border-teal-600"
           />
         </div>

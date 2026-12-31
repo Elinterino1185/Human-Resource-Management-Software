@@ -84,7 +84,7 @@ export function validateSyncServerUrl(raw: string): {
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false, origin: '', error: 'Enter a valid web portal URL (for example, https://your-portal.run.app).' };
+    return { ok: false, origin: '', error: 'Enter a valid web portal URL (for example, https://human-resource-management-software.onrender.com).' };
   }
   if (parsed.protocol !== 'https:') {
     return { ok: false, origin: '', error: 'Portal URL must use HTTPS (https://) to protect credentials and employee records.' };

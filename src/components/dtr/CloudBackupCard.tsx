@@ -489,7 +489,7 @@ export function CloudBackupCard({
           )}
 
           <p className="text-[11px] text-[var(--app-ink-muted)]">
-            Free tier limits reset daily at midnight Pacific (50,000 reads · 40,000 writes). Tip: keep your 3 newest backups and delete old ones to stay well within free storage.
+            Free tier limits reset daily at midnight Pacific (50,000 reads · 40,000 writes). Old backups are cleaned up automatically — only your 3 newest backups are kept to stay well within free storage.
           </p>
         </div>
       )}

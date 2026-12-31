@@ -160,6 +160,8 @@ import {
   readAutoBackupEnabled,
   saveSqliteBackupToFirestore,
 } from './utils/cloudBackup';
+import { CloudRestoreBanner } from './components/dtr/CloudRestoreBanner';
+import { ServerWakeBanner } from './components/dtr/ServerWakeBanner';
 import { OWNER_ADMIN_EMAIL } from './utils/serialLicense';
 import { logoutMotherAccount } from './utils/motherAuth';
 import {
@@ -327,6 +329,7 @@ export default function App() {
 
   // Administrator auth state (token is held strictly in JS memory inside adminAuth.ts)
   const [authChecking, setAuthChecking] = useState(true);
+  const [showCloudRestoreBanner, setShowCloudRestoreBanner] = useState(false);
   const [authNeedsSetup, setAuthNeedsSetup] = useState(false);
   const [authAuthenticated, setAuthAuthenticated] = useState(false);
   const [adminUsername, setAdminUsername] = useState('');
@@ -940,6 +943,7 @@ export default function App() {
         if (state.hasData) {
           applySqliteState(state);
           sqliteHydratedRef.current = true;
+          setShowCloudRestoreBanner(false);
           return;
         }
 
@@ -961,12 +965,16 @@ export default function App() {
         setDbStats(latestStats);
         sqliteHydratedRef.current = true;
 
-        if (
+        const hasLocalData =
           employees.length > 0 ||
           Object.keys(sheetsByMonth).length > 0 ||
-          historyItems.length > 0
-        ) {
+          historyItems.length > 0;
+
+        if (hasLocalData) {
           showToast('Migrated existing payroll data into SQLite database');
+          setShowCloudRestoreBanner(false);
+        } else {
+          setShowCloudRestoreBanner(true);
         }
       } catch {
         // Keep working offline/browser-cache seamlessly if SQLite API is unreachable
@@ -1386,6 +1394,7 @@ export default function App() {
   ): Promise<void> => {
     const freshState = await fetchSqliteState();
     applySqliteState(freshState);
+    setShowCloudRestoreBanner(false);
     showToast(`Restored database from cloud backup (${backup.schoolName || backup.dbFileName})`);
   };
 
@@ -2412,6 +2421,10 @@ export default function App() {
           onClose={() => setMotherConsoleOpen(false)}
           onToast={showToast}
         />
+        <ServerWakeBanner
+          active={authChecking}
+          onRetry={() => window.location.reload()}
+        />
         {toastBanner}
       </>
     );
@@ -3141,6 +3154,11 @@ export default function App() {
                 : 'mx-auto w-full max-w-[1440px] p-4 sm:p-6 lg:px-8 lg:py-7'
             }
           >
+            <CloudRestoreBanner
+              visible={showCloudRestoreBanner}
+              onDismiss={() => setShowCloudRestoreBanner(false)}
+              onRestored={handleCloudBackupRestored}
+            />
             {section === 'hr-overview' && (
               <HrOverviewView
                 employees={employees}
@@ -3184,6 +3202,9 @@ export default function App() {
                 documents={hrDocuments}
                 portalAccounts={hrAccounts}
                 adminUsername={adminUsername}
+                schoolName={settings.schoolName || ''}
+                schoolLogo={safeLogo || ''}
+                divisionName={settings.divisionHeaderLine || ''}
                 loading={hrLoading}
                 onPersonnelSaved={(item) => {
                   setHrPersonnel((prev) => {

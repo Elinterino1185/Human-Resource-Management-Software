@@ -198,6 +198,14 @@ const MANUAL_SECTIONS: ManualSection[] = [
             lead: 'Administrative Officer (Admin) Portal',
             detail: 'For HR & DTR management. Manage the master staff list, 201 documents, employee logins, DTR PDF imports, Form 7, MPWRS, and School Settings.',
           },
+          {
+            lead: 'Printable Employee Portal QR Flyer',
+            detail: 'Open Personnel & 201 → Employee Portal Access and click QR Flyer to print a faculty-room poster with a scannable QR code pointing straight to your live Employee Portal (https://human-resource-management-software.onrender.com/?portal=employee). Works 100% offline to generate.',
+          },
+          {
+            lead: 'HR Overview Alerts, Step & Loyalty Notices',
+            detail: 'The HR Overview dashboard automatically alerts you about missing 201 files, expiring PRC licenses/documents, upcoming 3-year Step Increments, and 10-to-40-year Loyalty Service Awards based on appointment and promotion dates.',
+          },
         ],
       },
     ],
@@ -285,6 +293,10 @@ const MANUAL_SECTIONS: ManualSection[] = [
             lead: 'Where the School ID comes from',
             detail: 'Set your School ID in School Settings → School ID (Tracking Prefix). If left blank, the app falls back to your Station Code automatically. Older previously approved LA/AT/LS numbers remain valid and printable.',
           },
+          {
+            lead: 'Printable Leave & Service Credit Card',
+            detail: 'Open Leave Applications and click Leave Credit Card to view and print an employee’s monthly Leave & Service Credit Ledger (Vacation/Service Credits, VL, SL, SPL, Wellness balances, and chronological leave history).',
+          },
         ],
       },
     ],
@@ -329,6 +341,10 @@ const MANUAL_SECTIONS: ManualSection[] = [
           {
             lead: 'Built-in Reader (Original File & Readable Text)',
             detail: 'Click Read on any memo or calendar in either the Admin Portal or Employee Portal to inspect the original PDF/image or switch to Readable Text mode, copy text, or download the file.',
+          },
+          {
+            lead: 'Memo Read Confirmations ("Mark as Read")',
+            detail: 'Teachers and staff can click Acknowledge (or Mark as Read inside the memo reader) to confirm they received a School Memo. Admins see a Read Confirmations count beside each memo — click it to view everyone who confirmed and the exact date and time.',
           },
         ],
       },
@@ -904,9 +920,19 @@ const MANUAL_SECTIONS: ManualSection[] = [
               'Check Auto-Backup (every 15 min when changed) so edits save quietly in the background while signed in with Google. Unchanged data is skipped automatically to save daily free quota (50,000 reads and 40,000 writes per day, resetting midnight Pacific).',
           },
           {
-            lead: 'Restore anytime in two clicks',
+            lead: 'Automatic cleanup keeps it 100% free',
             detail:
-              'After a server restart or redeploy, open School Settings → Advanced → Firebase Firestore Cloud Backup, sign in with Google, pick your newest backup, and click Restore → Confirm Restore. Keep your 3 newest backups and delete older ones to stay well within free storage.',
+              'Every time a new cloud backup finishes saving, older backups are cleaned up automatically so only your 3 newest backups stay stored. This keeps storage tiny and safely inside the $0/month free tier.',
+          },
+          {
+            lead: 'Automatic Restore Prompt after a Render restart',
+            detail:
+              'If the server starts with an empty database after a free Render restart, a teal notice appears at the top of the Admin Portal offering one-click Check Cloud Backup and Restore Latest Backup.',
+          },
+          {
+            lead: 'Restore manually anytime in two clicks',
+            detail:
+              'You can also open School Settings → Advanced → Firebase Firestore Cloud Backup, sign in with Google, pick any of your 3 saved backups, and click Restore → Confirm Restore.',
           },
           {
             lead: 'First-time Google Sign-In note on Render',
@@ -1075,12 +1101,17 @@ const MANUAL_SECTIONS: ManualSection[] = [
           {
             lead: 'Employee Web Portal link shows "HTTP ERROR 404"',
             detail:
-              'Make sure the web app is published live so its hosted HTTPS address is active. After publishing, confirm the Hosted Web Portal URL in School Settings → Desktop Window Portal Mode matches your published link, then switch to Live Cloud Portal (or manage employee logins directly on the live web portal) so staff accounts work on phones and other computers.',
+              'Old temporary preview links (starting with ais-pre-...run.app) expire when not published there. Bookmark and share your live Render link instead: https://human-resource-management-software.onrender.com/?portal=employee. You can also print a QR Flyer from Personnel & 201 → Employee Portal Access so staff always scan the right address.',
+          },
+          {
+            lead: 'First visit shows "Waking up your school server…"',
+            detail:
+              'On free Render hosting, the server pauses when nobody is using it and wakes up on the first visit in about 30–50 seconds. Keep the page open — it finishes loading automatically, and a Retry button appears if it takes longer than 35 seconds.',
           },
           {
             lead: 'A scanned PDF or blurry camera photo was skipped',
             detail:
-              'Digital and scanned PDFs work automatically offline on every PC without any API setup. If a dim or skewed smartphone photo had trouble reading, try uploading a clearer image or switch to Online Mode.',
+              'Digital PDFs (including split-digit timestamps and date-prefixed rows) read instantly offline. For scanned/image-only PDFs or photos, the app now runs a built-in free OCR reader automatically (the very first OCR run downloads the small English reader file once while online, then caches it). If a dim or skewed scan still fails, upload a clearer upright scan or use the web portal with Cloud OCR enabled.',
           },
           {
             lead: 'Temporary connection error during a large upload',

@@ -85,6 +85,7 @@ import {
 } from '../../utils/hrRules';
 import {
   cancelEmployeeDocRequest,
+  acknowledgeEmployeeMemo,
   cancelEmployeeLeave,
   cancelEmployeeLocator,
   cancelEmployeeTravel,
@@ -970,6 +971,30 @@ export function EmployeeSelfServiceView({
       onToast(err instanceof Error ? err.message : 'Unable to preview document.');
     } finally {
       setMemoPreviewLoading(false);
+    }
+  };
+
+  const [memoAckBusyId, setMemoAckBusyId] = useState<number | null>(null);
+  const handleAcknowledgeMemo = async (memo: HrSchoolMemoItem) => {
+    setMemoAckBusyId(memo.id);
+    try {
+      const receipt = await acknowledgeEmployeeMemo(memo.id);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              memoReads: {
+                ...(prev.memoReads || {}),
+                [receipt.memoId]: receipt.readAt,
+              },
+            }
+          : prev
+      );
+      onToast(`Marked "${memo.title}" as read.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to confirm read receipt.');
+    } finally {
+      setMemoAckBusyId(null);
     }
   };
 
@@ -2663,6 +2688,26 @@ export function EmployeeSelfServiceView({
                                 <Eye className="h-3 w-3" />
                                 Read
                               </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  memoAckBusyId === memo.id ||
+                                  Boolean(data?.memoReads?.[memo.id])
+                                }
+                                onClick={() => void handleAcknowledgeMemo(memo)}
+                                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
+                                  data?.memoReads?.[memo.id]
+                                    ? 'border-teal-600/40 bg-teal-50 text-teal-800 dark:bg-teal-950/40 dark:text-[#7fd4b8]'
+                                    : 'border-[var(--app-border)] hover:border-teal-600/50'
+                                }`}
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                {data?.memoReads?.[memo.id]
+                                  ? 'Read ✓'
+                                  : memoAckBusyId === memo.id
+                                  ? 'Saving...'
+                                  : 'Acknowledge'}
+                              </button>
                               {memo.hasFile && (
                                 <button
                                   type="button"
@@ -3875,6 +3920,11 @@ export function EmployeeSelfServiceView({
         blobUrl={memoPreview?.blobUrl || null}
         mimeType={memoPreview?.mimeType || 'application/pdf'}
         loadingFile={memoPreviewLoading}
+        acknowledgedAt={
+          memoPreview?.memo ? data?.memoReads?.[memoPreview.memo.id] : undefined
+        }
+        acknowledging={memoAckBusyId === memoPreview?.memo?.id}
+        onAcknowledge={(m) => void handleAcknowledgeMemo(m)}
         onClose={() => {
           if (memoPreview?.blobUrl) URL.revokeObjectURL(memoPreview.blobUrl);
           setMemoPreview(null);

@@ -673,6 +673,16 @@ export async function downloadHrMemoFile(id: number, fileName: string): Promise<
   URL.revokeObjectURL(url);
 }
 
+export async function fetchHrMemoReads(): Promise<
+  { memoId: number; employeeKey: string; employeeName: string; department: string; readAt: string }[]
+> {
+  const res = await authFetch('/api/hr/memos/reads', { cache: 'no-store' });
+  const data = await readJson<{
+    items: { memoId: number; employeeKey: string; employeeName: string; department: string; readAt: string }[];
+  }>(res, 'Unable to load memo read confirmations.');
+  return data.items || [];
+}
+
 
 
 

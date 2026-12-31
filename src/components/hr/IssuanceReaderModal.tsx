@@ -16,6 +16,9 @@ interface IssuanceReaderModalProps {
   blobUrl: string | null;
   mimeType: string;
   loadingFile?: boolean;
+  acknowledgedAt?: string;
+  acknowledging?: boolean;
+  onAcknowledge?: (memo: HrSchoolMemoItem) => void;
   onClose: () => void;
   onDownload: (memo: HrSchoolMemoItem) => void;
 }
@@ -25,6 +28,9 @@ export function IssuanceReaderModal({
   blobUrl,
   mimeType,
   loadingFile = false,
+  acknowledgedAt,
+  acknowledging = false,
+  onAcknowledge,
   onClose,
   onDownload,
 }: IssuanceReaderModalProps) {
@@ -112,6 +118,22 @@ export function IssuanceReaderModal({
             >
               {copied ? <Check className="h-3.5 w-3.5 text-teal-300" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? 'Copied' : 'Copy Text'}
+            </button>
+          )}
+
+          {onAcknowledge && (
+            <button
+              type="button"
+              disabled={acknowledging || Boolean(acknowledgedAt)}
+              onClick={() => onAcknowledge(memo)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                acknowledgedAt
+                  ? 'border border-teal-400/50 bg-teal-900/60 text-teal-100'
+                  : 'border border-white/25 bg-white/10 text-white hover:bg-teal-600'
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" />
+              {acknowledgedAt ? 'Read Confirmed' : acknowledging ? 'Saving...' : 'Mark as Read'}
             </button>
           )}
 

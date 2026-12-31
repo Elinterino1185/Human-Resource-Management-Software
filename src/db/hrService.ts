@@ -69,6 +69,9 @@ import {
   createHrSchoolMemoSqlite,
   updateHrSchoolMemoSqlite,
   deleteHrSchoolMemoSqlite,
+  acknowledgeHrMemoSqlite,
+  listEmployeeMemoReadsSqlite,
+  listAllHrMemoReadsSqlite,
   findOverlappingFilingsSqlite,
   supersedeOverlappingFilingsSqlite,
 } from './hrSqliteStore.ts';
@@ -1527,6 +1530,32 @@ export async function deleteHrSchoolMemo(id: number): Promise<boolean> {
     return await deleteHrSchoolMemoSqlite(id);
   } catch (err) {
     wrapDbError('deleteHrSchoolMemo:sqlite', err);
+  }
+}
+
+export async function acknowledgeHrMemo(
+  params: Parameters<typeof acknowledgeHrMemoSqlite>[0]
+) {
+  try {
+    return await acknowledgeHrMemoSqlite(params);
+  } catch (err) {
+    wrapDbError('acknowledgeHrMemo:sqlite', err);
+  }
+}
+
+export async function listEmployeeMemoReads(employeeKey: string) {
+  try {
+    return await listEmployeeMemoReadsSqlite(employeeKey);
+  } catch (err) {
+    wrapDbError('listEmployeeMemoReads:sqlite', err);
+  }
+}
+
+export async function listAllHrMemoReads() {
+  try {
+    return await listAllHrMemoReadsSqlite();
+  } catch (err) {
+    wrapDbError('listAllHrMemoReads:sqlite', err);
   }
 }
 

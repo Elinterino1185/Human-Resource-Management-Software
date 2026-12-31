@@ -29,6 +29,7 @@ export const MAX_BACKUP_ENCODED_CHARS = 20_000_000;
 export const BACKUP_CHUNK_SIZE = 500_000; // 500 KB per Firestore doc (safely under 1 MiB limit)
 export const MAX_BACKUP_CHUNKS = 40;
 export const MAX_CLOUD_BACKUP_LIST = 10;
+export const MAX_RETAINED_CLOUD_BACKUPS = 3;
 export const MAX_BACKUP_SCHOOL_NAME_LEN = 150;
 export const MAX_BACKUP_SCHOOL_ID_LEN = 30;
 export const MAX_BACKUP_FILENAME_LEN = 64;
@@ -461,6 +462,14 @@ export async function saveSqliteBackupToFirestore(options: {
   const nowMs = Date.now();
   writeLastBackupMeta(sha256, nowMs);
 
+  // Best-effort auto-cleanup so free Firestore storage stays well under the limit
+  let prunedCount = 0;
+  try {
+    prunedCount = await pruneOldCloudBackups(MAX_RETAINED_CLOUD_BACKUPS);
+  } catch {
+    prunedCount = 0;
+  }
+
   const nowIso = new Date(nowMs).toISOString();
   return {
     skipped: false,
@@ -478,11 +487,31 @@ export async function saveSqliteBackupToFirestore(options: {
       monthlyPeriodCount,
       snapshotCount,
       sourceHost,
-      note,
+      note: prunedCount > 0 ? `${note ? `${note} · ` : ''}cleaned ${prunedCount} old` : note,
       createdAtIso: nowIso,
       updatedAtIso: nowIso,
     },
   };
+}
+
+export async function pruneOldCloudBackups(
+  keepCount: number = MAX_RETAINED_CLOUD_BACKUPS
+): Promise<number> {
+  const safeKeep = Math.max(1, Math.min(10, Math.floor(keepCount)));
+  const items = await listCloudBackups();
+  if (items.length <= safeKeep) return 0;
+  const toDelete = items.slice(safeKeep);
+  let deleted = 0;
+  for (const old of toDelete) {
+    try {
+      await deleteCloudBackup(old.id);
+      deleted += 1;
+    } catch {
+      // Stop if quota or permission interrupts cleanup
+      break;
+    }
+  }
+  return deleted;
 }
 
 export async function restoreSqliteBackupFromFirestore(

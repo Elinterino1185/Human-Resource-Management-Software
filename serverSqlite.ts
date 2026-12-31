@@ -286,6 +286,18 @@ function ensureSchema(db: Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_hr_school_memos_kind
       ON hr_school_memos(kind, issued_date DESC, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_memo_reads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      memo_id INTEGER NOT NULL,
+      employee_key TEXT NOT NULL,
+      employee_name TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT '',
+      read_at TEXT NOT NULL,
+      UNIQUE(memo_id, employee_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_hr_memo_reads_memo
+      ON hr_memo_reads(memo_id, read_at DESC);
   `);
 
   const ensureColumns = (table: string, columns: [string, string][]) => {

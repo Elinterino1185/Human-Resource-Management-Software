@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CalendarPlus,
   Check,
   Printer,
@@ -37,6 +38,7 @@ import {
   updateHrLeaveStatus,
 } from '../../utils/hrClient';
 import { OfficialHrFormsModal } from './OfficialHrFormsModal';
+import { LeaveCreditLedgerModal } from './LeaveCreditLedgerModal';
 
 interface HrLeaveApplicationsViewProps {
   employees: SchoolEmployee[];
@@ -74,6 +76,7 @@ export function HrLeaveApplicationsView({
   onToast,
 }: HrLeaveApplicationsViewProps) {
   const [statusFilter, setStatusFilter] = useState<'All' | HrRequestStatus>('All');
+  const [ledgerOpen, setLedgerOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -396,14 +399,24 @@ export function HrLeaveApplicationsView({
             File, evaluate, print, and post approved CSC leaves directly into employee DTR worksheets.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNewModal}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
-        >
-          <CalendarPlus className="h-3.5 w-3.5" />
-          File Leave Application
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLedgerOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+            Leave Credit Card
+          </button>
+          <button
+            type="button"
+            onClick={openNewModal}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" />
+            File Leave Application
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -954,6 +967,15 @@ export function HrLeaveApplicationsView({
         record={printTarget ? { kind: 'leave', data: printTarget } : null}
         schoolHeader={schoolHeader}
         onClose={() => setPrintTarget(null)}
+      />
+
+      <LeaveCreditLedgerModal
+        open={ledgerOpen}
+        onClose={() => setLedgerOpen(false)}
+        employees={employees}
+        summariesByEmpId={Object.fromEntries(summaries.map((s) => [s.employee.id, s]))}
+        leaveApplications={leaveApplications}
+        settings={settings}
       />
     </div>
   );

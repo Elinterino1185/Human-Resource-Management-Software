@@ -468,11 +468,26 @@ export interface EmployeeSelfServicePayload {
   hrRequests?: HrDocumentRequest[];
   profileUpdateRequests?: HrProfileUpdateRequest[];
   schoolMemos?: HrSchoolMemoItem[];
+  memoReads?: Record<number, string>;
   balances?: EmployeePortalBalances;
   hasAppointment201?: boolean;
   employeeCompensation?: {
     basicMonthlySalary: number;
     peraAca: number;
   };
+}
+
+export interface HrMemoReadReceipt {
+  memoId: number;
+  employeeKey: string;
+  employeeName: string;
+  department: string;
+  readAt: string;
+}
+
+export interface HrMemoReadSummary {
+  memoId: number;
+  count: number;
+  readers: HrMemoReadReceipt[];
 }
 

@@ -10,6 +10,7 @@ import {
   FolderOpen,
   KeyRound,
   Plus,
+  QrCode,
   RefreshCw,
   Save,
   Search,
@@ -50,6 +51,7 @@ import {
   mergeHrPersonnelFromDataSetRow,
 } from '../../utils/datasetHrRules';
 import { DEFAULT_CLOUD_PORTAL_URL, validateSyncServerUrl } from '../../utils/hrSyncRules';
+import { PortalQrModal } from './PortalQrModal';
 
 interface HrPersonnel201ViewProps {
   employees: SchoolEmployee[];
@@ -57,6 +59,9 @@ interface HrPersonnel201ViewProps {
   documents: Hr201Document[];
   portalAccounts: HrEmployeeAccount[];
   adminUsername: string;
+  schoolName?: string;
+  schoolLogo?: string;
+  divisionName?: string;
   loading: boolean;
   onPersonnelSaved: (item: HrPersonnelRecord) => void;
   onPersonnelBulkSaved?: (items: HrPersonnelRecord[]) => void;
@@ -117,6 +122,9 @@ export function HrPersonnel201View({
   documents,
   portalAccounts,
   adminUsername,
+  schoolName = '',
+  schoolLogo = '',
+  divisionName = '',
   loading,
   onPersonnelSaved,
   onPersonnelBulkSaved,
@@ -133,6 +141,7 @@ export function HrPersonnel201View({
   const [deptFilter, setDeptFilter] = useState<'ALL' | 'JHS' | 'SHS' | 'NTP'>('ALL');
   const [activeTab, setActiveTab] = useState<'profile' | 'vault' | 'access'>('profile');
   const [selectedKey, setSelectedKey] = useState<string>('');
+  const [qrModalOpen, setQrModalOpen] = useState(false);
   const [syncingRoster, setSyncingRoster] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -1273,7 +1282,7 @@ export function HrPersonnel201View({
                           {portalShareUrl}
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <a
                           href={portalShareUrl}
                           target="_blank"
@@ -1289,6 +1298,14 @@ export function HrPersonnel201View({
                         >
                           <Copy className="h-3.5 w-3.5" />
                           Copy Link
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQrModalOpen(true)}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
+                        >
+                          <QrCode className="h-3.5 w-3.5" />
+                          QR Flyer
                         </button>
                       </div>
                     </div>
@@ -1616,6 +1633,15 @@ export function HrPersonnel201View({
           </form>
         </div>
       )}
+
+      <PortalQrModal
+        open={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        portalUrl={portalShareUrl}
+        schoolName={schoolName}
+        schoolLogo={schoolLogo}
+        divisionName={divisionName}
+      />
     </div>
   );
 }

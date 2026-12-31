@@ -2419,9 +2419,73 @@ export async function deleteHrSchoolMemoSqlite(id: number): Promise<boolean> {
   const db = await getSqliteDbHandle();
   const existing = oneRow(db, 'SELECT id FROM hr_school_memos WHERE id = ?', [id]);
   if (!existing) return false;
+  runStmt(db, 'DELETE FROM hr_memo_reads WHERE memo_id = ?', [id]);
   runStmt(db, 'DELETE FROM hr_school_memos WHERE id = ?', [id]);
   commitSqliteChanges();
   return true;
+}
+
+export async function acknowledgeHrMemoSqlite(params: {
+  memoId: number;
+  employeeKey: string;
+  employeeName: string;
+  department: string;
+}): Promise<{ memoId: number; readAt: string }> {
+  const db = await getSqliteDbHandle();
+  const exists = oneRow(db, 'SELECT id FROM hr_school_memos WHERE id = ?', [params.memoId]);
+  if (!exists) {
+    throw new Error('School memorandum not found.');
+  }
+  const existingRead = oneRow(
+    db,
+    'SELECT read_at FROM hr_memo_reads WHERE memo_id = ? AND employee_key = ?',
+    [params.memoId, params.employeeKey]
+  );
+  if (existingRead && typeof existingRead.read_at === 'string') {
+    return { memoId: params.memoId, readAt: existingRead.read_at };
+  }
+  const nowIso = new Date().toISOString();
+  runStmt(
+    db,
+    `INSERT OR IGNORE INTO hr_memo_reads (memo_id, employee_key, employee_name, department, read_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [params.memoId, params.employeeKey, params.employeeName, params.department, nowIso]
+  );
+  commitSqliteChanges();
+  return { memoId: params.memoId, readAt: nowIso };
+}
+
+export async function listEmployeeMemoReadsSqlite(
+  employeeKey: string
+): Promise<Record<number, string>> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(
+    db,
+    'SELECT memo_id, read_at FROM hr_memo_reads WHERE employee_key = ?',
+    [employeeKey]
+  );
+  const map: Record<number, string> = {};
+  for (const r of rows) {
+    map[Number(r.memo_id)] = String(r.read_at || '');
+  }
+  return map;
+}
+
+export async function listAllHrMemoReadsSqlite(): Promise<
+  { memoId: number; employeeKey: string; employeeName: string; department: string; readAt: string }[]
+> {
+  const db = await getSqliteDbHandle();
+  const rows = allRows(
+    db,
+    'SELECT memo_id, employee_key, employee_name, department, read_at FROM hr_memo_reads ORDER BY read_at DESC'
+  );
+  return rows.map((r) => ({
+    memoId: Number(r.memo_id),
+    employeeKey: String(r.employee_key || ''),
+    employeeName: String(r.employee_name || ''),
+    department: String(r.department || ''),
+    readAt: String(r.read_at || ''),
+  }));
 }
 
 // ---- Filing Overlap Detection & Supersede Helpers ----

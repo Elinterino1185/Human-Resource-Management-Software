@@ -20,6 +20,7 @@ import {
   getHrDocRequestAttachment,
   getHrSchoolMemoFile,
   getHrSummary,
+  listAllHrMemoReads,
   listHr201Documents,
   listHrDocRequests,
   listHrEmployeeAccounts,
@@ -1361,6 +1362,17 @@ export function createHrRouter(
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to load school memorandum.',
+      });
+    }
+  });
+
+  router.get('/memos/reads', async (_req: Request, res: Response) => {
+    try {
+      const items = await listAllHrMemoReads();
+      res.json({ items });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load memo read confirmations.',
       });
     }
   });

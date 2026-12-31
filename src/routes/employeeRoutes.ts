@@ -1,5 +1,6 @@
 import express, { NextFunction, Request, Response } from 'express';
 import {
+  acknowledgeHrMemo,
   createHr201Document,
   createHrDocRequest,
   createHrLeaveApplication,
@@ -20,6 +21,7 @@ import {
   getHrPersonnelByKey,
   getHrSchoolMemoFile,
   getHrTravelById,
+  listEmployeeMemoReads,
   listHr201Documents,
   listHrDocRequests,
   listHrLeaveApplicationsForEmployee,
@@ -389,6 +391,7 @@ export function createEmployeeRouter(
         hrRequests,
         profileUpdateRequests,
         schoolMemos,
+        memoReads,
         schoolHeader,
       ] = await Promise.all([
         getHrPersonnelByKey(s.employeeKey),
@@ -399,6 +402,7 @@ export function createEmployeeRouter(
         listHrDocRequests(s.employeeKey),
         listHrProfileUpdates(s.employeeKey),
         listHrSchoolMemos(),
+        listEmployeeMemoReads(s.employeeKey),
         getSchoolHeader(),
       ]);
 
@@ -432,6 +436,7 @@ export function createEmployeeRouter(
         hrRequests,
         profileUpdateRequests,
         schoolMemos,
+        memoReads,
         balances,
         hasAppointment201,
         employeeCompensation,
@@ -1307,6 +1312,32 @@ export function createEmployeeRouter(
       });
     }
   });
+
+  router.post(
+    '/memos/:id/acknowledge',
+    requireEmployeeAuth,
+    async (req: EmployeeRequest, res: Response) => {
+      try {
+        const s = req.employeeSession!;
+        const id = parsePositiveInt(String(req.params.id || ''));
+        if (!id) {
+          res.status(400).json({ error: 'Invalid memo ID.' });
+          return;
+        }
+        const receipt = await acknowledgeHrMemo({
+          memoId: id,
+          employeeKey: s.employeeKey,
+          employeeName: s.employeeName,
+          department: s.department,
+        });
+        res.json({ ok: true, ...receipt });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to record read confirmation.';
+        res.status(message.includes('not found') ? 404 : 500).json({ error: message });
+      }
+    }
+  );
 
   return router;
 }

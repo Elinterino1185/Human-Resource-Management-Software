@@ -226,6 +226,24 @@ async function renderImageToCanvas(file: File): Promise<HTMLCanvasElement> {
   }
 }
 
+function looksLikeDoubledTwoUpText(rawText: string): boolean {
+  const lines = rawText.split(/\r?\n/);
+  for (const line of lines) {
+    const tokens = line
+      .toUpperCase()
+      .replace(/[^A-Z\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 4);
+    if (tokens.length >= 4 && tokens.length % 2 === 0) {
+      const half = tokens.length / 2;
+      if (tokens[0] === tokens[half] && tokens[1] === tokens[half + 1]) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 async function ocrCanvasToRecord(
   worker: Worker,
   canvas: HTMLCanvasElement,
@@ -257,8 +275,36 @@ async function ocrCanvasToRecord(
   const {
     data: { text },
   } = await worker.recognize(canvas);
-  const lines = cleanOcrTextLines(text || '');
-  const rec = extractRecordFromLines(lines, defaultMonth, defaultYear, fileName);
+  const fullText = text || '';
+  const lines = cleanOcrTextLines(fullText);
+  let rec = extractRecordFromLines(lines, defaultMonth, defaultYear, fileName);
+
+  // If no bright center gutter was found (e.g. faint center fold line) yet OCR read
+  // two identical names side-by-side, crop strictly down the center and re-read the left card.
+  if (
+    gutterX === null &&
+    canvas.width >= canvas.height * 0.85 &&
+    looksLikeDoubledTwoUpText(fullText)
+  ) {
+    const leftCanvas = cropCanvasLeft(canvas, Math.floor(canvas.width / 2));
+    try {
+      const leftResult = await worker.recognize(leftCanvas);
+      const leftLines = cleanOcrTextLines(leftResult.data.text || '');
+      const leftRec = extractRecordFromLines(
+        leftLines,
+        defaultMonth,
+        defaultYear,
+        fileName
+      );
+      if (leftRec && (!rec || leftRec.entries.length >= rec.entries.length)) {
+        leftRec.note = 'Parsed via built-in OCR (left Form 48 copy)';
+        return leftRec;
+      }
+    } finally {
+      releaseCanvas(leftCanvas);
+    }
+  }
+
   if (rec) {
     rec.note = 'Parsed via built-in OCR';
   }

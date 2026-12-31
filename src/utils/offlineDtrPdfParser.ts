@@ -290,14 +290,40 @@ export function groupSpansIntoLines(spans: TextSpan[]): string[] {
     .filter(Boolean);
 }
 
+function deduplicateRepeatedName(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 4 && words.length % 2 === 0) {
+    const half = words.length / 2;
+    const norm = (w: string) =>
+      w
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Z0-9]/g, '');
+    let same = true;
+    for (let i = 0; i < half; i++) {
+      if (norm(words[i]) !== norm(words[i + half])) {
+        same = false;
+        break;
+      }
+    }
+    if (same) {
+      return words.slice(0, half).join(' ');
+    }
+  }
+  return name;
+}
+
 function sanitizeDetectedName(raw: string): string {
-  const cleaned = raw
-    .replace(/\b(?:ID|EMP(?:LOYEE)?\s*(?:NO\.?|ID|#)|DEPT\.?|POSITION|OFFICE|STATION)\s*[:#\-].*$/i, '')
-    .replace(/\((?:print\s*name|name|signature|in\s*charge|\s*\d{1,8}\s*)\)/gi, '')
-    .replace(/[_]{2,}/g, ' ')
-    .replace(/^[\s:,\-–—.]+|[\s:,\-–—]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const cleaned = deduplicateRepeatedName(
+    raw
+      .replace(/\b(?:ID|EMP(?:LOYEE)?\s*(?:NO\.?|ID|#)|DEPT\.?|POSITION|OFFICE|STATION)\s*[:#\-].*$/i, '')
+      .replace(/\((?:print\s*name|name|signature|in\s*charge|\s*\d{1,8}\s*)\)/gi, '')
+      .replace(/[_]{2,}/g, ' ')
+      .replace(/^[\s:,\-–—.]+|[\s:,\-–—]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
   const finalName = /\b(?:JR|SR|[A-Z])\.$/i.test(cleaned)
     ? cleaned.replace(/\.+$/, '.')
     : cleaned.replace(/\.+$/, '');

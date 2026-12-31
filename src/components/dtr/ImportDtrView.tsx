@@ -335,9 +335,12 @@ export function ImportDtrView({
                 fileName: result.fileName,
                 employeeName: rec.employeeName || 'Unmatched employee',
                 empNo: rec.empNo || '',
-                reason: rec.employeeName
-                  ? `"${rec.employeeName}" is not in your DataSet roster — skipped`
-                  : 'Not in your DataSet roster — skipped',
+                reason:
+                  employees.length === 0
+                    ? 'Your DataSet roster is empty — upload your Employees DataSet Excel first'
+                    : rec.employeeName
+                    ? `"${rec.employeeName}" did not match any of the ${employees.length} staff in your DataSet — skipped`
+                    : `Did not match any of the ${employees.length} staff in your DataSet — skipped`,
               });
               continue;
             }
@@ -462,11 +465,14 @@ export function ImportDtrView({
         setUploadModalSummary({
           type: appliedTotal > 0 ? 'warning' : 'error',
           headline: msg,
-          detail: periodChanged
-            ? `Switched view to ${targetPeriodLabel}. Only DTRs matching employees in your DataSet roster were loaded.`
-            : appliedTotal > 0
-            ? 'Only DTRs matching employees in your DataSet roster were loaded.'
-            : 'No uploaded DTRs matched employees in your DataSet roster.',
+          detail:
+            employees.length === 0
+              ? 'Your DataSet roster is currently empty. Upload your Employees DataSet Excel first, then re-import these PDFs.'
+              : periodChanged
+              ? `Switched view to ${targetPeriodLabel}. Checked against ${employees.length} staff in your DataSet roster.`
+              : appliedTotal > 0
+              ? `Checked against ${employees.length} staff in your DataSet roster — only matching employees were loaded.`
+              : `Checked against ${employees.length} staff in your DataSet roster — none of the uploaded DTRs matched.`,
           skipped: modalSkipped,
         });
       } else {

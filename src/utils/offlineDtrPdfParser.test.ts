@@ -76,3 +76,18 @@ test('cleanOcrTextLines repairs misread days, punctuation, letters, and merged t
   assert.equal(cleaned[1], '11 07:29 12:01 13:00 17:01');
   assert.equal(cleaned[2], '5 07:30 12:01 13:00 17:05');
 });
+
+test('extractRecordFromLines collapses doubled two-up Form 48 employee names', () => {
+  const rec = extractRecordFromLines(
+    [
+      'Daily Time Record',
+      'For the month of December 2026',
+      'Name: ABUNDABAR, RENE BELLEZA II ABUNDABAR. RENE BELLEZA II',
+      '1 07:29 12:01 13:00 17:02',
+    ],
+    12,
+    2026
+  );
+  assert.ok(rec);
+  assert.equal(rec.employeeName, 'ABUNDABAR, RENE BELLEZA II');
+});

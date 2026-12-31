@@ -44,11 +44,16 @@ import { DesktopPortalModeCard } from './DesktopPortalModeCard';
 import { CloudBackupCard } from './CloudBackupCard';
 import type { CloudBackupSummary } from '../../utils/cloudBackup';
 import {
+  getDaysInMonth,
   getHolidayTargetGroupLabel,
   getMonthKey,
   HOLIDAY_TARGET_GROUP_LABELS,
   MONTH_NAMES,
 } from '../../utils/dtrEngine';
+import {
+  buildHolidayRangeAdditions,
+  formatPreservedHolidaySummary,
+} from '../../utils/holidayScheduler';
 import {
   changeAdminPassword,
   SECURITY_QUESTION_PRESETS,
@@ -506,7 +511,8 @@ export function SettingsView({
   };
   const [plotMonth, setPlotMonth] = useState<number>(month);
   const [plotYear, setPlotYear] = useState<number>(year);
-  const [newHolidayDay, setNewHolidayDay] = useState(1);
+  const [newHolidayStartDay, setNewHolidayStartDay] = useState('1');
+  const [newHolidayEndDay, setNewHolidayEndDay] = useState('');
   const [newHolidayLabel, setNewHolidayLabel] = useState('');
   const [newHolidayTargetGroup, setNewHolidayTargetGroup] = useState<HolidayTargetGroup>('all');
   const [editingHolidayKey, setEditingHolidayKey] = useState<string | null>(null);
@@ -531,6 +537,7 @@ export function SettingsView({
   }, [initialTab, initialTabNonce]);
 
   const plotMonthKey = getMonthKey(plotYear, plotMonth);
+  const daysInPlotMonth = getDaysInMonth(plotYear, plotMonth);
   const plotHolidays = settings.holidaysByMonth[plotMonthKey] || [];
   const totalEventLogCount = eventHistoryCount ?? (settings.eventHistoryLog?.length || 0);
 
@@ -563,35 +570,79 @@ export function SettingsView({
     e.preventDefault();
     const label = newHolidayLabel.trim();
     if (!label) return;
-    const clampedDay = Math.max(1, Math.min(31, Math.round(newHolidayDay) || 1));
+    const parsedStart = newHolidayStartDay.trim() === '' ? NaN : Number(newHolidayStartDay);
+    const parsedEnd = newHolidayEndDay.trim() === '' ? null : Number(newHolidayEndDay);
     const targetGroup = newHolidayTargetGroup;
 
+    const preview = buildHolidayRangeAdditions({
+      existing: settings.holidaysByMonth[plotMonthKey] || [],
+      month: plotMonth,
+      year: plotYear,
+      startDay: parsedStart,
+      endDay: parsedEnd,
+      label,
+      targetGroup,
+    });
+
+    if (!preview.ok) {
+      setPlotNotice({
+        type: 'warn',
+        text: preview.error || 'Please check the Start Day and End Day values.',
+      });
+      return;
+    }
+
+    const monthShort = MONTH_NAMES[plotMonth - 1].slice(0, 3);
+    const groupLabel = getHolidayTargetGroupLabel(targetGroup);
+
+    if (preview.addedDays.length === 0) {
+      const preservedSummary = formatPreservedHolidaySummary(preview.preservedEntries, plotMonth);
+      setPlotNotice({
+        type: 'warn',
+        text: `No new event added because ${preservedSummary || 'existing event(s)'} already occupy the selected date(s) and were preserved. Use the edit icon below to modify an existing event.`,
+      });
+      return;
+    }
+
     onUpdateSettings((prev) => {
-      const existing = prev.holidaysByMonth[plotMonthKey] || [];
-      const isUpdatingSameSlot = existing.some(
-        (h) => h.day === clampedDay && (h.appliesTo || 'all') === targetGroup
+      const latestResult = buildHolidayRangeAdditions({
+        existing: prev.holidaysByMonth[plotMonthKey] || [],
+        month: plotMonth,
+        year: plotYear,
+        startDay: parsedStart,
+        endDay: parsedEnd,
+        label,
+        targetGroup,
+      });
+
+      if (!latestResult.ok || latestResult.addedDays.length === 0) {
+        return prev;
+      }
+
+      const rangeText =
+        latestResult.effectiveStartDay === latestResult.effectiveEndDay
+          ? `${monthShort} ${latestResult.effectiveStartDay}`
+          : `${monthShort} ${latestResult.effectiveStartDay}–${latestResult.effectiveEndDay}`;
+      const latestPreservedSummary = formatPreservedHolidaySummary(
+        latestResult.preservedEntries,
+        plotMonth
       );
-      const next = [
-        ...existing.filter(
-          (h) => !(h.day === clampedDay && (h.appliesTo || 'all') === targetGroup)
-        ),
-        { day: clampedDay, label, appliesTo: targetGroup },
-      ].sort((a, b) => a.day - b.day || (a.appliesTo || 'all').localeCompare(b.appliesTo || 'all'));
 
       const logItem = makeEventHistoryEntry({
-        action: isUpdatingSameSlot ? 'updated' : 'added',
+        action: 'added',
         periodMonth: plotMonth,
         periodYear: plotYear,
-        summary: `${isUpdatingSameSlot ? 'Updated' : 'Added'} ${MONTH_NAMES[plotMonth - 1].slice(0, 3)} ${clampedDay}: ${label}`,
-        details: `Assigned to ${getHolidayTargetGroupLabel(targetGroup)} for ${MONTH_NAMES[plotMonth - 1]} ${plotYear}.`,
+        summary: `Added ${rangeText}: ${label} (${latestResult.addedDays.length} day${latestResult.addedDays.length === 1 ? '' : 's'})`,
+        details: `Assigned to ${groupLabel} for ${MONTH_NAMES[plotMonth - 1]} ${plotYear}. Added: ${latestResult.addedDays.map((d) => `${monthShort} ${d}`).join(', ')}.${latestPreservedSummary ? ` Preserved existing: ${latestPreservedSummary}.` : ''}`,
         targetGroup,
+        affectedDays: latestResult.addedDays.length,
       });
 
       return {
         ...prev,
         holidaysByMonth: {
           ...prev.holidaysByMonth,
-          [plotMonthKey]: next,
+          [plotMonthKey]: latestResult.nextHolidays,
         },
         eventHistoryLog: [logItem, ...(prev.eventHistoryLog || [])].slice(
           0,
@@ -599,10 +650,23 @@ export function SettingsView({
         ),
       };
     });
+
+    const preservedSummary = formatPreservedHolidaySummary(preview.preservedEntries, plotMonth);
+    const rangeText =
+      preview.effectiveStartDay === preview.effectiveEndDay
+        ? `${monthShort} ${preview.effectiveStartDay}`
+        : `${monthShort} ${preview.effectiveStartDay}–${preview.effectiveEndDay}`;
+
     setNewHolidayLabel('');
+    setNewHolidayEndDay('');
     setPlotNotice({
       type: 'ok',
-      text: `Added "${label}" on ${MONTH_NAMES[plotMonth - 1].slice(0, 3)} ${clampedDay}, ${plotYear} (${getHolidayTargetGroupLabel(targetGroup)}). Click Apply Events to Dashboard to load it into blank DTR dates.`,
+      text:
+        preview.preservedEntries.length > 0
+          ? `Added "${label}" on ${preview.addedDays.length} day(s) (${preview.addedDays.map((d) => `${monthShort} ${d}`).join(', ')}) for ${groupLabel}. Preserved ${preview.preservedEntries.length} existing event(s): ${preservedSummary}. Click Apply Rules in Dashboard to load the new dates.`
+          : preview.addedDays.length === 1
+            ? `Added "${label}" on ${monthShort} ${preview.addedDays[0]}, ${plotYear} (${groupLabel}). Click Apply Rules in Dashboard to load it into blank DTR dates.`
+            : `Added "${label}" across ${rangeText}, ${plotYear} (${preview.addedDays.length} days · ${groupLabel}). Click Apply Rules in Dashboard to load them into blank DTR dates.`,
     });
   };
 
@@ -1903,53 +1967,76 @@ export function SettingsView({
           </div>
         )}
 
-        <form onSubmit={handleAddHoliday} className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-12 sm:items-end">
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">Day of Month</label>
-            <input
-              type="number"
-              min={1}
-              max={31}
-              value={newHolidayDay}
-              onChange={(e) => setNewHolidayDay(Number(e.target.value))}
-              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 font-mono text-sm text-[var(--app-ink)] tabular-nums focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
-            />
+        <form onSubmit={handleAddHoliday} className="space-y-2 pt-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
+            <div className="grid grid-cols-2 gap-2 sm:col-span-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">
+                  Start Day
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={daysInPlotMonth}
+                  value={newHolidayStartDay}
+                  onChange={(e) => setNewHolidayStartDay(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2.5 py-2 font-mono text-sm text-[var(--app-ink)] tabular-nums focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">
+                  End Day
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={daysInPlotMonth}
+                  value={newHolidayEndDay}
+                  onChange={(e) => setNewHolidayEndDay(e.target.value)}
+                  placeholder="Optional"
+                  className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2.5 py-2 font-mono text-sm text-[var(--app-ink)] placeholder:font-sans placeholder:text-xs placeholder:text-[var(--app-ink-muted)] tabular-nums focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+                />
+              </div>
+            </div>
+            <div className="sm:col-span-4">
+              <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">
+                Holiday / Reason ({MONTH_NAMES[plotMonth - 1]} {plotYear})
+              </label>
+              <input
+                type="text"
+                value={newHolidayLabel}
+                onChange={(e) => setNewHolidayLabel(e.target.value)}
+                placeholder="e.g., Christmas Break, Typhoon Suspension, INSET"
+                className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">Applies To</label>
+              <select
+                value={newHolidayTargetGroup}
+                onChange={(e) => setNewHolidayTargetGroup(e.target.value as HolidayTargetGroup)}
+                className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2.5 py-2 text-xs font-medium text-[var(--app-ink)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
+              >
+                {HOLIDAY_GROUP_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <button
+                type="submit"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Event
+              </button>
+            </div>
           </div>
-          <div className="sm:col-span-5">
-            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">
-              Holiday / Reason ({MONTH_NAMES[plotMonth - 1]} {plotYear})
-            </label>
-            <input
-              type="text"
-              value={newHolidayLabel}
-              onChange={(e) => setNewHolidayLabel(e.target.value)}
-              placeholder="e.g., Special Non-Working Day, Typhoon Suspension, INSET"
-              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-2 text-sm text-[var(--app-ink)] placeholder:text-[var(--app-ink-muted)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
-            />
-          </div>
-          <div className="sm:col-span-3">
-            <label className="block text-xs font-medium text-[var(--app-ink-secondary)]">Applies To</label>
-            <select
-              value={newHolidayTargetGroup}
-              onChange={(e) => setNewHolidayTargetGroup(e.target.value as HolidayTargetGroup)}
-              className="mt-1 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2.5 py-2 text-xs font-medium text-[var(--app-ink)] focus:border-teal-600 focus:bg-[var(--app-surface)] focus:outline-none dark:focus:border-teal-400"
-            >
-              {HOLIDAY_GROUP_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="sm:col-span-2">
-            <button
-              type="submit"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Event
-            </button>
-          </div>
+          <p className="text-[11px] text-[var(--app-ink-muted)]">
+            Leave <span className="font-medium text-[var(--app-ink-secondary)]">End Day</span> blank for a single-day event. Adding a date range automatically skips and preserves any existing holidays or events on those dates.
+          </p>
         </form>
 
         <div className="divide-y divide-[var(--app-border)]/70 border-t border-[var(--app-border)] pt-2">
@@ -1976,7 +2063,7 @@ export function SettingsView({
                       <input
                         type="number"
                         min={1}
-                        max={31}
+                        max={daysInPlotMonth}
                         value={editHolidayDay}
                         onChange={(e) => setEditHolidayDay(Number(e.target.value))}
                         onKeyDown={(e) => {

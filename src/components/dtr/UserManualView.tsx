@@ -751,9 +751,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Adding Holidays & Adjusting School Rules',
         points: [
           {
-            lead: 'Mark monthly holidays, suspensions & target groups',
+            lead: 'Mark monthly holidays, date ranges & target groups',
             detail:
-              'Click Rules & Holidays on the Dashboard (or open School Settings → Rules & Holidays) to auto-fill national holidays or add custom events. Pick who each event Applies To (All Employees, All Teachers Only, All Non-Teaching Personnel, JHS Personnel Only, or SHS Personnel Only), then click Apply Rules in Dashboard to fill blank DTR dates for the selected groups without overriding existing punches, leaves, or entries. Open Event History anytime to review the saved log of changes and applications.',
+              'Click Rules & Holidays on the Dashboard (or open School Settings → Rules & Holidays) to auto-fill national holidays or add custom events. Enter a Start Day and an optional End Day (for example, 21 to 29 for a break) to schedule multiple days at once—any existing holidays or events already saved on those dates are automatically preserved and never overridden. Pick who each event Applies To (All Employees, All Teachers Only, All Non-Teaching Personnel, JHS Personnel Only, or SHS Personnel Only), then click Apply Rules in Dashboard to fill blank DTR dates for the selected groups without overriding existing punches, leaves, or entries. Open Event History anytime to review the saved log of changes and applications.',
           },
           {
             lead: 'Change grace period or half-day rules',

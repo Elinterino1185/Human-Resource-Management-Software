@@ -82,8 +82,10 @@ const LARGE_JSON_ROUTES = new Set([
   'POST:/api/employee/documents',
   'POST:/api/employee/doc-requests',
 ]);
+const RAW_STREAM_ROUTES = new Set(['POST:/api/hr/memos/upload-file']);
 app.use((req: Request, res: Response, next: express.NextFunction) => {
-  if (LARGE_JSON_ROUTES.has(`${req.method}:${req.path}`)) {
+  const key = `${req.method}:${req.path}`;
+  if (LARGE_JSON_ROUTES.has(key) || RAW_STREAM_ROUTES.has(key)) {
     next();
     return;
   }
@@ -183,13 +185,26 @@ interface StoredAdminCredential {
 }
 
 interface AdminSession {
+  jti: string;
   username: string;
   email: string;
   expiresAt: number;
+  issuedAt: number;
 }
 
-const adminSessions = new Map<string, AdminSession>();
+interface SignedAdminTokenPayload {
+  jti: string;
+  u: string;
+  e: string;
+  fp: string;
+  exp: number;
+  iat: number;
+}
+
+const FALLBACK_ADMIN_SESSION_KEY = crypto.randomBytes(32);
+const revokedAdminTokens = new Map<string, number>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+let minAdminSessionIssuedAt = 0;
 
 function hashPasswordScrypt(password: string, saltHex?: string): { salt: string; hash: string } {
   const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(16);
@@ -330,14 +345,61 @@ function writeStoredAdmin(cred: StoredAdminCredential): void {
   writeFileAtomic(ADMIN_AUTH_FILE, JSON.stringify(cred, null, 2), 0o600);
 }
 
+function getAdminSessionSigningKey(): Buffer {
+  const envSessionSecret = (process.env.SESSION_SECRET || '').trim();
+  if (envSessionSecret) {
+    return crypto.createHmac('sha256', envSessionSecret).update('prg-admin-session-v1').digest();
+  }
+  if (isEnvAdminConfigured()) {
+    const seed = `${process.env.ADMIN_PASSWORD || ''}:${(process.env.ADMIN_USERNAME || 'admin').trim()}`;
+    return crypto.createHmac('sha256', seed).update('prg-admin-session-v1').digest();
+  }
+  return FALLBACK_ADMIN_SESSION_KEY;
+}
+
+function getCurrentAdminCredentialFingerprint(): string {
+  if (isEnvAdminConfigured()) {
+    const envUser = (process.env.ADMIN_USERNAME || 'admin').trim().toLowerCase();
+    const envPass = process.env.ADMIN_PASSWORD || '';
+    return crypto.createHash('sha256').update(`env:${envUser}:${envPass}`).digest('hex').slice(0, 16);
+  }
+  const stored = readStoredAdmin();
+  if (!stored) return '';
+  return crypto
+    .createHash('sha256')
+    .update(`file:${stored.username.toLowerCase()}:${stored.hash}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+function pruneRevokedAdminTokens(now = Date.now()): void {
+  for (const [jti, exp] of revokedAdminTokens.entries()) {
+    if (exp <= now) revokedAdminTokens.delete(jti);
+  }
+  while (revokedAdminTokens.size > 500) {
+    const oldest = revokedAdminTokens.keys().next().value;
+    if (!oldest) break;
+    revokedAdminTokens.delete(oldest);
+  }
+}
+
 function issueSession(username: string, email = ''): string {
   const now = Date.now();
-  for (const [tok, sess] of adminSessions.entries()) {
-    if (sess.expiresAt <= now) adminSessions.delete(tok);
-  }
-  const token = crypto.randomBytes(32).toString('base64url');
-  adminSessions.set(token, { username, email: email.trim(), expiresAt: now + SESSION_TTL_MS });
-  return token;
+  pruneRevokedAdminTokens(now);
+  const payload: SignedAdminTokenPayload = {
+    jti: crypto.randomUUID(),
+    u: username,
+    e: email.trim(),
+    fp: getCurrentAdminCredentialFingerprint(),
+    exp: now + SESSION_TTL_MS,
+    iat: now,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getAdminSessionSigningKey())
+    .update(encoded)
+    .digest('base64url');
+  return `v1.${encoded}.${sig}`;
 }
 
 function extractBearerToken(req: Request): string | null {
@@ -347,16 +409,71 @@ function extractBearerToken(req: Request): string | null {
   return tok || null;
 }
 
+function parseSignedAdminToken(token: string): SignedAdminTokenPayload | null {
+  if (!token.startsWith('v1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const encoded = parts[1];
+  const sig = parts[2];
+  if (!encoded || !sig) return null;
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getAdminSessionSigningKey())
+      .update(encoded)
+      .digest();
+    const actualSig = Buffer.from(sig, 'base64url');
+    if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(actualSig, expectedSig)) {
+      return null;
+    }
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as Partial<SignedAdminTokenPayload>;
+    if (
+      !parsed ||
+      typeof parsed.jti !== 'string' ||
+      typeof parsed.u !== 'string' ||
+      typeof parsed.fp !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      typeof parsed.iat !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      jti: parsed.jti,
+      u: parsed.u,
+      e: typeof parsed.e === 'string' ? parsed.e : '',
+      fp: parsed.fp,
+      exp: parsed.exp,
+      iat: parsed.iat,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function getValidSession(req: Request): { token: string; session: AdminSession } | null {
   const token = extractBearerToken(req);
   if (!token) return null;
-  const session = adminSessions.get(token);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    adminSessions.delete(token);
+  const payload = parseSignedAdminToken(token);
+  if (!payload) return null;
+  const now = Date.now();
+  if (payload.exp <= now) return null;
+  if (payload.iat < minAdminSessionIssuedAt) return null;
+  if (revokedAdminTokens.has(payload.jti)) return null;
+  const currentFp = getCurrentAdminCredentialFingerprint();
+  if (!currentFp || !safeEqualStrings(payload.fp, currentFp)) {
     return null;
   }
-  return { token, session };
+  return {
+    token,
+    session: {
+      jti: payload.jti,
+      username: payload.u,
+      email: payload.e,
+      expiresAt: payload.exp,
+      issuedAt: payload.iat,
+    },
+  };
 }
 
 function requireAdminAuth(req: Request, res: Response, next: express.NextFunction): void {
@@ -535,8 +652,11 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/logout', (req: Request, res: Response) => {
-  const token = extractBearerToken(req);
-  if (token) adminSessions.delete(token);
+  const valid = getValidSession(req);
+  if (valid) {
+    pruneRevokedAdminTokens();
+    revokedAdminTokens.set(valid.session.jti, valid.session.expiresAt);
+  }
   res.json({ ok: true });
 });
 
@@ -583,13 +703,11 @@ app.post('/api/auth/change-password', requireAdminAuth, (req: Request, res: Resp
     updatedAt: new Date().toISOString(),
   });
 
-  // Invalidate all other active sessions for safety
-  const current = getValidSession(req);
-  for (const tok of adminSessions.keys()) {
-    if (tok !== current?.token) adminSessions.delete(tok);
-  }
+  // Invalidate all prior tokens via updated credential fingerprint + minimum issuedAt, then issue a fresh token
+  minAdminSessionIssuedAt = Date.now();
+  const token = issueSession(stored.username, stored.email || '');
 
-  res.json({ ok: true, message: 'Administrator password updated successfully.' });
+  res.json({ ok: true, token, message: 'Administrator password updated successfully.' });
 });
 
 app.post('/api/auth/security-questions', requireAdminAuth, (req: Request, res: Response) => {
@@ -767,7 +885,7 @@ app.post('/api/auth/forgot/reset', async (req: Request, res: Response) => {
   });
 
   // Invalidate all existing sessions and start a fresh session
-  adminSessions.clear();
+  minAdminSessionIssuedAt = Date.now();
   const email = stored.email || '';
   const token = issueSession(stored.username, email);
   res.json({
@@ -2108,7 +2226,8 @@ app.use(
     }
     if (err?.type === 'entity.too.large' || err?.status === 413) {
       res.status(413).json({
-        error: 'Uploaded file is too large. Please upload a smaller PDF or image (under ~20 MB).',
+        error:
+          'Uploaded file is too large. Maximum size is 15 MB for 201 files and 50 MB for school memos/calendars.',
       });
       return;
     }

@@ -39,6 +39,7 @@ import {
   updateHrTravelStatus,
 } from '../db/hrService.ts';
 import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
+import { sendStoredFileResponse } from '../utils/blobHttp.ts';
 import {
   computeEmployeePortalBalancesAndMeta,
   getEmployeeDtrSummaryForPeriod,
@@ -544,48 +545,50 @@ export function createEmployeeRouter(
       try {
         const s = req.employeeSession!;
         const b = (req.body || {}) as Record<string, unknown>;
-        const category = str(b.category, 60);
-        const documentTitle = str(b.documentTitle, 180);
+        try {
+          const category = str(b.category, 60);
+          const documentTitle = str(b.documentTitle, 180);
+          if (!VALID_201_CATEGORIES.has(category)) {
+            res.status(400).json({ error: 'Invalid 201 document category.' });
+            return;
+          }
+          if (!documentTitle) {
+            res.status(400).json({ error: 'Document title is required.' });
+            return;
+          }
 
-        if (!VALID_201_CATEGORIES.has(category)) {
-          res.status(400).json({ error: 'Invalid 201 document category.' });
-          return;
-        }
-        if (!documentTitle) {
-          res.status(400).json({ error: 'Document title is required.' });
-          return;
-        }
+          const rawDataUrl = typeof b.fileDataUrl === 'string' ? b.fileDataUrl.trim() : '';
+          if (!rawDataUrl) {
+            res.status(400).json({ error: 'Attach a PDF, JPEG, PNG, or WebP scan to upload.' });
+            return;
+          }
+          const fileCheck = validate201FileDataUrl(rawDataUrl);
+          if (!fileCheck.ok) {
+            res.status(400).json({ error: fileCheck.error || 'Invalid attachment file.' });
+            return;
+          }
 
-        const rawDataUrl = typeof b.fileDataUrl === 'string' ? b.fileDataUrl.trim() : '';
-        if (!rawDataUrl) {
-          res.status(400).json({ error: 'Attach a PDF, JPEG, PNG, or WebP scan to upload.' });
-          return;
-        }
-        const fileCheck = validate201FileDataUrl(rawDataUrl);
-        if (!fileCheck.ok) {
-          res.status(400).json({ error: fileCheck.error || 'Invalid attachment file.' });
-          return;
-        }
+          const profile = await getHrPersonnelByKey(s.employeeKey);
+          const created = await createHr201Document({
+            employeeKey: s.employeeKey,
+            employeeName: profile?.fullName || s.employeeName,
+            category,
+            documentTitle,
+            documentNumber: str(b.documentNumber, 100),
+            dateIssued: isValidIsoDate(str(b.dateIssued, 20)) ? str(b.dateIssued, 20) : '',
+            expiryDate: isValidIsoDate(str(b.expiryDate, 20)) ? str(b.expiryDate, 20) : '',
+            fileName: sanitizeUploadFileName(str(b.fileName, 140)),
+            mimeType: fileCheck.mimeType,
+            fileSizeBytes: fileCheck.approxBytes,
+            fileDataUrl: rawDataUrl,
+            remarks: str(b.remarks, 500),
+            uploadedBy: `${profile?.fullName || s.employeeName} (Self-Service)`,
+          });
 
-        const profile = await getHrPersonnelByKey(s.employeeKey);
-        const created = await createHr201Document({
-          employeeKey: s.employeeKey,
-          employeeName: profile?.fullName || s.employeeName,
-          category,
-          documentTitle,
-          documentNumber: str(b.documentNumber, 100),
-          dateIssued: isValidIsoDate(str(b.dateIssued, 20)) ? str(b.dateIssued, 20) : '',
-          expiryDate: isValidIsoDate(str(b.expiryDate, 20)) ? str(b.expiryDate, 20) : '',
-          fileName: sanitizeUploadFileName(str(b.fileName, 140)),
-          mimeType: fileCheck.mimeType,
-          fileSizeBytes: fileCheck.approxBytes,
-          fileDataUrl: rawDataUrl,
-          remarks: str(b.remarks, 500),
-          uploadedBy: `${profile?.fullName || s.employeeName} (Self-Service)`,
-        });
-        b.fileDataUrl = undefined;
-
-        res.status(201).json({ item: created });
+          res.status(201).json({ item: created });
+        } finally {
+          b.fileDataUrl = undefined;
+        }
       } catch (err) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Unable to upload 201 document.',
@@ -610,19 +613,14 @@ export function createEmployeeRouter(
           res.status(404).json({ error: 'Document not found.' });
           return;
         }
-        const fileCheck = validate201FileDataUrl(doc.fileDataUrl);
-        if (!fileCheck.ok) {
-          res.status(422).json({ error: 'Stored file format is invalid.' });
-          return;
-        }
-        const commaIdx = doc.fileDataUrl.indexOf(',');
-        const b64 = commaIdx >= 0 ? doc.fileDataUrl.slice(commaIdx + 1) : '';
-        const buffer = Buffer.from(b64, 'base64');
-        const safeName = sanitizeUploadFileName(doc.fileName || 'document');
-        res.setHeader('Content-Type', fileCheck.mimeType || 'application/octet-stream');
-        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.send(buffer);
+        sendStoredFileResponse(res, {
+          storedRef: doc.fileDataUrl,
+          fileName: doc.fileName || 'document',
+          mimeType: doc.mimeType,
+          inline: false,
+          notFoundMessage: 'Document not found.',
+          validateDataUrl: validate201FileDataUrl,
+        });
       } catch (err) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Unable to download document.',
@@ -1113,50 +1111,53 @@ export function createEmployeeRouter(
       try {
         const s = req.employeeSession!;
         const b = (req.body || {}) as Record<string, unknown>;
-        const rawType = str(b.docType, 100);
-        if (!(HR_DOC_REQUEST_TYPES as readonly string[]).includes(rawType)) {
-          res.status(400).json({ error: 'Select a valid document request type.' });
-          return;
-        }
-        const docType = rawType as HrDocRequestType;
-        const otherDocType = str(b.otherDocType, 200);
-        if (docType === 'Others' && !otherDocType) {
-          res.status(400).json({ error: 'Specify the requested document name.' });
-          return;
-        }
-        const purpose = str(b.purpose, 800);
-        if (!purpose) {
-          res.status(400).json({ error: 'State the purpose of your request.' });
-          return;
-        }
-        const firstDayRaw = str(b.firstDayOfService, 20);
-        const firstDayOfService = isValidIsoDate(firstDayRaw) ? firstDayRaw : '';
+        try {
+          const rawType = str(b.docType, 100);
+          if (!(HR_DOC_REQUEST_TYPES as readonly string[]).includes(rawType)) {
+            res.status(400).json({ error: 'Select a valid document request type.' });
+            return;
+          }
+          const docType = rawType as HrDocRequestType;
+          const otherDocType = str(b.otherDocType, 200);
+          if (docType === 'Others' && !otherDocType) {
+            res.status(400).json({ error: 'Specify the requested document name.' });
+            return;
+          }
+          const purpose = str(b.purpose, 800);
+          if (!purpose) {
+            res.status(400).json({ error: 'State the purpose of your request.' });
+            return;
+          }
+          const firstDayRaw = str(b.firstDayOfService, 20);
+          const firstDayOfService = isValidIsoDate(firstDayRaw) ? firstDayRaw : '';
 
-        const rawAtt = typeof b.attachmentDataUrl === 'string' ? b.attachmentDataUrl.trim() : '';
-        const attCheck = validateMemoFileDataUrl(rawAtt);
-        if (!attCheck.ok) {
-          res.status(400).json({ error: attCheck.error || 'Invalid attachment.' });
-          return;
-        }
+          const rawAtt = typeof b.attachmentDataUrl === 'string' ? b.attachmentDataUrl.trim() : '';
+          const attCheck = validateMemoFileDataUrl(rawAtt);
+          if (!attCheck.ok) {
+            res.status(400).json({ error: attCheck.error || 'Invalid attachment.' });
+            return;
+          }
 
-        const profile = await getHrPersonnelByKey(s.employeeKey);
-        const created = await createHrDocRequest({
-          employeeKey: s.employeeKey,
-          employeeName: profile?.fullName || s.employeeName,
-          empNo: profile?.empNo || s.empNo,
-          department: profile?.department || s.department || 'JHS',
-          positionTitle: profile?.positionTitle || s.positionTitle,
-          docType,
-          otherDocType,
-          purpose,
-          firstDayOfService,
-          attachmentFileName: rawAtt ? sanitizeUploadFileName(str(b.attachmentFileName, 140)) : '',
-          attachmentMimeType: attCheck.mimeType,
-          attachmentSizeBytes: attCheck.approxBytes,
-          attachmentDataUrl: rawAtt,
-        });
-        b.attachmentDataUrl = undefined;
-        res.status(201).json({ item: created });
+          const profile = await getHrPersonnelByKey(s.employeeKey);
+          const created = await createHrDocRequest({
+            employeeKey: s.employeeKey,
+            employeeName: profile?.fullName || s.employeeName,
+            empNo: profile?.empNo || s.empNo,
+            department: profile?.department || s.department || 'JHS',
+            positionTitle: profile?.positionTitle || s.positionTitle,
+            docType,
+            otherDocType,
+            purpose,
+            firstDayOfService,
+            attachmentFileName: rawAtt ? sanitizeUploadFileName(str(b.attachmentFileName, 140)) : '',
+            attachmentMimeType: attCheck.mimeType,
+            attachmentSizeBytes: attCheck.approxBytes,
+            attachmentDataUrl: rawAtt,
+          });
+          res.status(201).json({ item: created });
+        } finally {
+          b.attachmentDataUrl = undefined;
+        }
       } catch (err) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Unable to submit document request.',
@@ -1181,18 +1182,14 @@ export function createEmployeeRouter(
           res.status(404).json({ error: 'Attachment not found.' });
           return;
         }
-        const check = validateMemoFileDataUrl(att.fileDataUrl);
-        if (!check.ok) {
-          res.status(422).json({ error: 'Stored attachment format is invalid.' });
-          return;
-        }
-        const commaIdx = att.fileDataUrl.indexOf(',');
-        const buffer = Buffer.from(commaIdx >= 0 ? att.fileDataUrl.slice(commaIdx + 1) : '', 'base64');
-        const safeName = sanitizeUploadFileName(att.fileName || 'attachment');
-        res.setHeader('Content-Type', check.mimeType || 'application/octet-stream');
-        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.send(buffer);
+        sendStoredFileResponse(res, {
+          storedRef: att.fileDataUrl,
+          fileName: att.fileName || 'attachment',
+          mimeType: att.mimeType,
+          inline: false,
+          notFoundMessage: 'Attachment not found.',
+          validateDataUrl: validateMemoFileDataUrl,
+        });
       } catch (err) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Unable to download attachment.',
@@ -1292,22 +1289,14 @@ export function createEmployeeRouter(
         res.status(404).json({ error: 'Memorandum file not found.' });
         return;
       }
-      const check = validateMemoFileDataUrl(memo.fileDataUrl);
-      if (!check.ok) {
-        res.status(422).json({ error: 'Stored file format is invalid.' });
-        return;
-      }
-      const commaIdx = memo.fileDataUrl.indexOf(',');
-      const buffer = Buffer.from(commaIdx >= 0 ? memo.fileDataUrl.slice(commaIdx + 1) : '', 'base64');
-      const safeName = sanitizeUploadFileName(memo.fileName || 'memorandum');
-      const isDownload = req.query.download === '1';
-      res.setHeader('Content-Type', check.mimeType || 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `${isDownload ? 'attachment' : 'inline'}; filename="${safeName}"`
-      );
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(buffer);
+      sendStoredFileResponse(res, {
+        storedRef: memo.fileDataUrl,
+        fileName: memo.fileName || 'memorandum',
+        mimeType: memo.mimeType || 'application/pdf',
+        inline: req.query.download !== '1',
+        notFoundMessage: 'Memorandum file not found.',
+        validateDataUrl: validateMemoFileDataUrl,
+      });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to load school memorandum.',

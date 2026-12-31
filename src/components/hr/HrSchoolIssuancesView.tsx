@@ -44,7 +44,7 @@ interface BulkQueueItem {
   fileName: string;
   mimeType: string;
   fileSizeBytes: number;
-  fileDataUrl: string;
+  rawFile: File | null;
   title: string;
   memoNumber: string;
   series: string;
@@ -88,7 +88,17 @@ export function HrSchoolIssuancesView({
   const [readingSingle, setReadingSingle] = useState(false);
   const [singleReadStatus, setSingleReadStatus] = useState('');
   const [publishError, setPublishError] = useState<string | null>(null);
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<{
+    title: string;
+    memoNumber: string;
+    series: string;
+    calendarMonth: string;
+    issuedDate: string;
+    description: string;
+    extractedText: string;
+    fileName: string;
+    rawFile: File | null;
+  }>({
     title: '',
     memoNumber: '',
     series: String(new Date().getFullYear()),
@@ -97,7 +107,7 @@ export function HrSchoolIssuancesView({
     description: '',
     extractedText: '',
     fileName: '',
-    fileDataUrl: '',
+    rawFile: null,
   });
 
   // Bulk Import Modal
@@ -211,7 +221,7 @@ export function HrSchoolIssuancesView({
       description: '',
       extractedText: '',
       fileName: '',
-      fileDataUrl: '',
+      rawFile: null,
     });
     setPublishOpen(true);
   };
@@ -224,11 +234,12 @@ export function HrSchoolIssuancesView({
     try {
       const parsed = await readIssuanceFile(file, kind, {
         onStatus: setSingleReadStatus,
+        skipDataUrl: true,
       });
       setForm((prev) => ({
         ...prev,
         fileName: parsed.fileName,
-        fileDataUrl: parsed.fileDataUrl,
+        rawFile: file,
         title: prev.title.trim() ? prev.title : parsed.title,
         memoNumber: prev.memoNumber.trim() ? prev.memoNumber : parsed.memoNumber,
         series: parsed.series || prev.series,
@@ -271,9 +282,10 @@ export function HrSchoolIssuancesView({
         description: form.description.trim(),
         extractedText: form.extractedText.trim(),
         fileName: form.fileName,
-        fileDataUrl: form.fileDataUrl,
+        file: form.rawFile,
       });
       onCreated(created);
+      setForm((prev) => ({ ...prev, rawFile: null, extractedText: '' }));
       setPublishOpen(false);
       onToast(`Published "${created.title}" to the Employee Portal.`);
     } catch (err) {
@@ -293,13 +305,13 @@ export function HrSchoolIssuancesView({
       const file = list[i];
       setBulkReadProgress(`Reading ${i + 1} of ${list.length}: ${file.name}`);
       try {
-        const parsed = await readIssuanceFile(file, kind);
+        const parsed = await readIssuanceFile(file, kind, { skipDataUrl: true });
         const queueItem: BulkQueueItem = {
           localId: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
           fileName: parsed.fileName,
           mimeType: parsed.mimeType,
           fileSizeBytes: parsed.fileSizeBytes,
-          fileDataUrl: parsed.fileDataUrl,
+          rawFile: file,
           title: parsed.title,
           memoNumber: parsed.memoNumber,
           series: parsed.series,
@@ -357,10 +369,10 @@ export function HrSchoolIssuancesView({
           description: row.description.trim(),
           extractedText: row.extractedText.trim(),
           fileName: row.fileName,
-          fileDataUrl: row.fileDataUrl,
+          file: row.rawFile,
         });
         onCreated(created);
-        updateBulkRow(row.localId, { status: 'saved' });
+        updateBulkRow(row.localId, { status: 'saved', rawFile: null, extractedText: '' });
         savedCount++;
       } catch (err) {
         updateBulkRow(row.localId, {
@@ -778,7 +790,7 @@ export function HrSchoolIssuancesView({
                     setForm((prev) => ({
                       ...prev,
                       fileName: '',
-                      fileDataUrl: '',
+                      rawFile: null,
                     }));
                     setSingleReadStatus('');
                   }}

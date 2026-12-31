@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'sql.js';
-import { commitSqliteChanges, getSqliteDbHandle } from '../../serverSqlite.ts';
+import {
+  commitSqliteChanges,
+  deleteBlobRef,
+  getSqliteDbHandle,
+  isBlobRef,
+  saveBlobFromDataUrl,
+} from '../../serverSqlite.ts';
 import {
   compute201Completeness,
   computeNextYearlySequence,
@@ -539,6 +545,8 @@ export async function createHr201DocumentSqlite(input: {
 }): Promise<Hr201Document> {
   const db = await getSqliteDbHandle();
   const nowIso = new Date().toISOString();
+  const savedBlob = saveBlobFromDataUrl('doc201', input.fileDataUrl);
+  const createdNewBlob = Boolean(savedBlob.blobRef && !isBlobRef(input.fileDataUrl));
   db.run('BEGIN TRANSACTION');
   let newId = 0;
   try {
@@ -558,9 +566,9 @@ export async function createHr201DocumentSqlite(input: {
         input.dateIssued,
         input.expiryDate,
         input.fileName,
-        input.mimeType,
-        input.fileSizeBytes,
-        input.fileDataUrl,
+        input.mimeType || savedBlob.mimeType,
+        input.fileSizeBytes || savedBlob.fileSizeBytes,
+        savedBlob.blobRef,
         input.remarks,
         input.uploadedBy,
         nowIso,
@@ -570,6 +578,9 @@ export async function createHr201DocumentSqlite(input: {
     db.run('COMMIT');
   } catch (err) {
     db.run('ROLLBACK');
+    if (createdNewBlob) {
+      deleteBlobRef(savedBlob.blobRef);
+    }
     throw err;
   }
   commitSqliteChanges();
@@ -639,10 +650,12 @@ export async function updateHr201DocumentStatusSqlite(
 
 export async function deleteHr201DocumentSqlite(id: number): Promise<boolean> {
   const db = await getSqliteDbHandle();
-  const existing = oneRow(db, 'SELECT id FROM hr_201_documents WHERE id = ?', [id]);
+  const existing = oneRow(db, 'SELECT id, file_data_url FROM hr_201_documents WHERE id = ?', [id]);
   if (!existing) return false;
+  const oldBlobRef = str(existing['file_data_url']);
   runStmt(db, 'DELETE FROM hr_201_documents WHERE id = ?', [id]);
   commitSqliteChanges();
+  deleteBlobRef(oldBlobRef);
   return true;
 }
 
@@ -1308,6 +1321,8 @@ export async function applySyncSnapshotToSqlite(payload: {
   let leavesUpserted = 0;
   let travelsUpserted = 0;
   let accountsUpserted = 0;
+  const oldBlobRefsToDelete: string[] = [];
+  const createdBlobRefs: string[] = [];
 
   db.run('BEGIN TRANSACTION');
   try {
@@ -1357,9 +1372,9 @@ export async function applySyncSnapshotToSqlite(payload: {
 
     const existingDocs = allRows(
       db,
-      'SELECT id, employee_key, category, document_title, document_number, created_at FROM hr_201_documents'
+      'SELECT id, employee_key, category, document_title, document_number, created_at, file_data_url FROM hr_201_documents'
     );
-    const existingDocByKey = new Map<string, number>();
+    const existingDocByKey = new Map<string, { id: number; fileDataUrl: string }>();
     for (const row of existingDocs) {
       existingDocByKey.set(
         buildDocumentSyncKey({
@@ -1369,7 +1384,7 @@ export async function applySyncSnapshotToSqlite(payload: {
           documentNumber: str(row['document_number']),
           createdAt: str(row['created_at']),
         }),
-        Number(row['id'])
+        { id: Number(row['id']), fileDataUrl: str(row['file_data_url']) }
       );
     }
 
@@ -1383,6 +1398,12 @@ export async function applySyncSnapshotToSqlite(payload: {
         ? validate201FileDataUrl(rawDataUrl)
         : { ok: true, mimeType: s(d.mimeType, 80), approxBytes: Number(d.fileSizeBytes) || 0 };
       const safeDataUrl = validFile.ok ? rawDataUrl : '';
+      const savedBlob = safeDataUrl
+        ? saveBlobFromDataUrl('doc201', safeDataUrl)
+        : { blobRef: '', mimeType: '', fileSizeBytes: 0 };
+      if (savedBlob.blobRef && !isBlobRef(safeDataUrl)) {
+        createdBlobRefs.push(savedBlob.blobRef);
+      }
       const status = VALID_DOC_STATUSES.has(s(d.verificationStatus, 40))
         ? s(d.verificationStatus, 40)
         : 'Pending';
@@ -1393,9 +1414,13 @@ export async function applySyncSnapshotToSqlite(payload: {
         documentNumber: s(d.documentNumber, 100),
         createdAt: s(d.createdAt, 40),
       });
-      const existingId = existingDocByKey.get(syncKey);
+      const existingEntry = existingDocByKey.get(syncKey);
+      const existingId = existingEntry?.id;
       if (existingId) {
-        if (safeDataUrl) {
+        if (savedBlob.blobRef) {
+          if (existingEntry.fileDataUrl && existingEntry.fileDataUrl !== savedBlob.blobRef) {
+            oldBlobRefsToDelete.push(existingEntry.fileDataUrl);
+          }
           runStmt(
             db,
             `UPDATE hr_201_documents
@@ -1404,9 +1429,9 @@ export async function applySyncSnapshotToSqlite(payload: {
             [
               status,
               s(d.remarks, 500),
-              safeDataUrl,
-              validFile.mimeType || s(d.mimeType, 80),
-              validFile.approxBytes || Number(d.fileSizeBytes) || 0,
+              savedBlob.blobRef,
+              validFile.mimeType || savedBlob.mimeType || s(d.mimeType, 80),
+              validFile.approxBytes || savedBlob.fileSizeBytes || Number(d.fileSizeBytes) || 0,
               existingId,
             ]
           );
@@ -1438,9 +1463,11 @@ export async function applySyncSnapshotToSqlite(payload: {
             isValidIsoDate(s(d.dateIssued, 20)) ? s(d.dateIssued, 20) : '',
             isValidIsoDate(s(d.expiryDate, 20)) ? s(d.expiryDate, 20) : '',
             sanitizeUploadFileName(s(d.fileName, 140)),
-            validFile.mimeType || s(d.mimeType, 80),
-            safeDataUrl ? validFile.approxBytes : Number(d.fileSizeBytes) || 0,
-            safeDataUrl,
+            validFile.mimeType || savedBlob.mimeType || s(d.mimeType, 80),
+            savedBlob.blobRef
+              ? validFile.approxBytes || savedBlob.fileSizeBytes
+              : Number(d.fileSizeBytes) || 0,
+            savedBlob.blobRef,
             status,
             s(d.remarks, 500),
             s(d.uploadedBy, 100) || 'Cloud Sync',
@@ -1448,7 +1475,7 @@ export async function applySyncSnapshotToSqlite(payload: {
           ]
         );
         const insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
-        existingDocByKey.set(syncKey, insertedId);
+        existingDocByKey.set(syncKey, { id: insertedId, fileDataUrl: savedBlob.blobRef });
       }
       documentsUpserted += 1;
     }
@@ -1675,10 +1702,16 @@ export async function applySyncSnapshotToSqlite(payload: {
     db.run('COMMIT');
   } catch (err) {
     db.run('ROLLBACK');
+    for (const ref of createdBlobRefs) {
+      deleteBlobRef(ref);
+    }
     throw err;
   }
 
   commitSqliteChanges();
+  for (const oldRef of oldBlobRefsToDelete) {
+    deleteBlobRef(oldRef);
+  }
   return {
     personnelUpserted,
     documentsUpserted,
@@ -1959,6 +1992,9 @@ export async function createHrDocRequestSqlite(input: {
   const year = Number(nowIso.slice(0, 4)) || new Date().getFullYear();
   let insertedId = 0;
 
+  const savedBlob = saveBlobFromDataUrl('docreq', input.attachmentDataUrl);
+  const createdNewBlob = Boolean(savedBlob.blobRef && !isBlobRef(input.attachmentDataUrl));
+
   db.run('BEGIN TRANSACTION');
   try {
     runStmt(
@@ -1980,10 +2016,10 @@ export async function createHrDocRequestSqlite(input: {
         s(input.otherDocType, 200),
         s(input.purpose, 800),
         isValidIsoDate(input.firstDayOfService) ? input.firstDayOfService : '',
-        input.attachmentDataUrl ? sanitizeUploadFileName(input.attachmentFileName) : '',
-        s(input.attachmentMimeType, 80),
-        Math.max(0, Number(input.attachmentSizeBytes) || 0),
-        input.attachmentDataUrl || '',
+        savedBlob.blobRef ? sanitizeUploadFileName(input.attachmentFileName) : '',
+        s(input.attachmentMimeType, 80) || savedBlob.mimeType,
+        Math.max(0, Number(input.attachmentSizeBytes) || savedBlob.fileSizeBytes || 0),
+        savedBlob.blobRef,
         nowIso,
         nowIso,
       ]
@@ -1994,6 +2030,9 @@ export async function createHrDocRequestSqlite(input: {
     db.run('COMMIT');
   } catch (err) {
     db.run('ROLLBACK');
+    if (createdNewBlob) {
+      deleteBlobRef(savedBlob.blobRef);
+    }
     throw err;
   }
   commitSqliteChanges();
@@ -2052,10 +2091,16 @@ export async function updateHrDocRequestStatusSqlite(
 
 export async function deleteHrDocRequestSqlite(id: number): Promise<boolean> {
   const db = await getSqliteDbHandle();
-  const existing = oneRow(db, 'SELECT id FROM hr_doc_requests WHERE id = ?', [id]);
+  const existing = oneRow(
+    db,
+    'SELECT id, attachment_data_url FROM hr_doc_requests WHERE id = ?',
+    [id]
+  );
   if (!existing) return false;
+  const oldBlobRef = str(existing['attachment_data_url']);
   runStmt(db, 'DELETE FROM hr_doc_requests WHERE id = ?', [id]);
   commitSqliteChanges();
+  deleteBlobRef(oldBlobRef);
   return true;
 }
 
@@ -2355,32 +2400,42 @@ export async function createHrSchoolMemoSqlite(input: {
 }): Promise<HrSchoolMemoItem> {
   const db = await getSqliteDbHandle();
   const nowIso = new Date().toISOString();
-  runStmt(
-    db,
-    `INSERT INTO hr_school_memos (
-       title, memo_number, series, kind, calendar_month, issued_date, description,
-       extracted_text, file_name, mime_type, file_size_bytes, file_data_url, uploaded_by,
-       created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      s(input.title, 220),
-      s(input.memoNumber, 80),
-      s(input.series, 20),
-      input.kind === 'calendar' ? 'calendar' : 'memo',
-      s(input.calendarMonth, 40),
-      isValidIsoDate(input.issuedDate) ? input.issuedDate : nowIso.slice(0, 10),
-      s(input.description, 1000),
-      s(input.extractedText || '', 25000),
-      input.fileDataUrl ? sanitizeUploadFileName(input.fileName) : '',
-      s(input.mimeType, 80),
-      Math.max(0, Number(input.fileSizeBytes) || 0),
-      input.fileDataUrl || '',
-      s(input.uploadedBy, 140) || 'HR Administrator',
-      nowIso,
-      nowIso,
-    ]
-  );
-  const insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+  const savedBlob = saveBlobFromDataUrl('memo', input.fileDataUrl);
+  const createdNewBlob = Boolean(savedBlob.blobRef && !isBlobRef(input.fileDataUrl));
+  let insertedId = 0;
+  try {
+    runStmt(
+      db,
+      `INSERT INTO hr_school_memos (
+         title, memo_number, series, kind, calendar_month, issued_date, description,
+         extracted_text, file_name, mime_type, file_size_bytes, file_data_url, uploaded_by,
+         created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        s(input.title, 220),
+        s(input.memoNumber, 80),
+        s(input.series, 20),
+        input.kind === 'calendar' ? 'calendar' : 'memo',
+        s(input.calendarMonth, 40),
+        isValidIsoDate(input.issuedDate) ? input.issuedDate : nowIso.slice(0, 10),
+        s(input.description, 1000),
+        s(input.extractedText || '', 25000),
+        savedBlob.blobRef ? sanitizeUploadFileName(input.fileName) : '',
+        s(input.mimeType, 80) || savedBlob.mimeType,
+        Math.max(0, Number(input.fileSizeBytes) || savedBlob.fileSizeBytes || 0),
+        savedBlob.blobRef,
+        s(input.uploadedBy, 140) || 'HR Administrator',
+        nowIso,
+        nowIso,
+      ]
+    );
+    insertedId = Number(oneRow(db, 'SELECT last_insert_rowid() AS id')?.['id'] || 0);
+  } catch (err) {
+    if (createdNewBlob) {
+      deleteBlobRef(savedBlob.blobRef);
+    }
+    throw err;
+  }
   commitSqliteChanges();
   const saved = oneRow(db, `SELECT ${MEMO_META_COLS} FROM hr_school_memos WHERE id = ?`, [
     insertedId,
@@ -2433,11 +2488,13 @@ export async function updateHrSchoolMemoSqlite(
 
 export async function deleteHrSchoolMemoSqlite(id: number): Promise<boolean> {
   const db = await getSqliteDbHandle();
-  const existing = oneRow(db, 'SELECT id FROM hr_school_memos WHERE id = ?', [id]);
+  const existing = oneRow(db, 'SELECT id, file_data_url FROM hr_school_memos WHERE id = ?', [id]);
   if (!existing) return false;
+  const oldBlobRef = str(existing['file_data_url']);
   runStmt(db, 'DELETE FROM hr_memo_reads WHERE memo_id = ?', [id]);
   runStmt(db, 'DELETE FROM hr_school_memos WHERE id = ?', [id]);
   commitSqliteChanges();
+  deleteBlobRef(oldBlobRef);
   return true;
 }
 

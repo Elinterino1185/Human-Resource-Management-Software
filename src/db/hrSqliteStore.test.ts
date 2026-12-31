@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initSqliteStore } from '../../serverSqlite';
+import { initSqliteStore, isBlobRef, resolveBlobPath } from '../../serverSqlite';
 import {
   applySyncSnapshotToSqlite,
   bulkUpsertHrPersonnelSqlite,
@@ -16,6 +16,7 @@ import {
   updateHrSchoolMemoSqlite,
   createHrTravelAuthoritySqlite,
   deleteHr201DocumentSqlite,
+  deleteHrSchoolMemoSqlite,
   findOverlappingFilingsSqlite,
   getHr201DocumentFileSqlite,
   getHrDocRequestAttachmentSqlite,
@@ -132,6 +133,9 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
     assert.equal(verified?.verificationStatus, 'Verified');
     const filePayload = await getHr201DocumentFileSqlite(doc.id);
     assert.equal(filePayload?.fileName, 'pds.pdf');
+    assert.equal(isBlobRef(filePayload?.fileDataUrl || ''), true);
+    const docBlobPath = resolveBlobPath(filePayload?.fileDataUrl || '');
+    assert.ok(docBlobPath && fs.existsSync(docBlobPath));
 
     const leave = await createHrLeaveApplicationSqlite({
       employeeKey: 'emp-001',
@@ -311,7 +315,13 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
     assert.equal(updatedMemo?.description, 'Updated monthly schedule');
     assert.match(updatedMemo?.extractedText || '', /Faculty Meeting/);
     assert.equal((await listHrSchoolMemosSqlite('calendar')).length, 1);
-    assert.equal((await getHrSchoolMemoFileSqlite(memo.id))?.fileName, 'cal.pdf');
+    const memoFilePayload = await getHrSchoolMemoFileSqlite(memo.id);
+    assert.equal(memoFilePayload?.fileName, 'cal.pdf');
+    assert.equal(isBlobRef(memoFilePayload?.fileDataUrl || ''), true);
+    const memoBlobPath = resolveBlobPath(memoFilePayload?.fileDataUrl || '');
+    assert.ok(memoBlobPath && fs.existsSync(memoBlobPath));
+    assert.equal(await deleteHrSchoolMemoSqlite(memo.id), true);
+    assert.equal(Boolean(memoBlobPath && fs.existsSync(memoBlobPath)), false);
 
     // Filing Overlap Detection & Supersede
     const locator = await createHrLocatorSlipSqlite({

@@ -397,6 +397,73 @@ export const MAX_201_FILE_BYTES = MAX_201_FILE_MB * 1024 * 1024;
 export const MAX_MEMO_FILE_MB = 50;
 export const MAX_MEMO_FILE_BYTES = MAX_MEMO_FILE_MB * 1024 * 1024;
 
+export function detectSupportedFileMimeFromHeader(
+  header: Uint8Array,
+  kind: '201' | 'memo' = 'memo'
+): { ok: boolean; mimeType: string; error?: string } {
+  if (!header || header.length < 3) {
+    return {
+      ok: false,
+      mimeType: '',
+      error:
+        kind === '201'
+          ? 'Only PDF, JPEG, PNG, and WebP files are accepted for 201 File uploads.'
+          : 'Only PDF, JPEG, PNG, and WebP files are accepted.',
+    };
+  }
+  // PDF: %PDF-
+  if (
+    header.length >= 5 &&
+    header[0] === 0x25 &&
+    header[1] === 0x50 &&
+    header[2] === 0x44 &&
+    header[3] === 0x46 &&
+    header[4] === 0x2d
+  ) {
+    return { ok: true, mimeType: 'application/pdf' };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    header.length >= 8 &&
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47 &&
+    header[4] === 0x0d &&
+    header[5] === 0x0a &&
+    header[6] === 0x1a &&
+    header[7] === 0x0a
+  ) {
+    return { ok: true, mimeType: 'image/png' };
+  }
+  // JPEG: FF D8 FF
+  if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+    return { ok: true, mimeType: 'image/jpeg' };
+  }
+  // WebP: RIFF....WEBP
+  if (
+    header.length >= 12 &&
+    header[0] === 0x52 &&
+    header[1] === 0x49 &&
+    header[2] === 0x46 &&
+    header[3] === 0x46 &&
+    header[8] === 0x57 &&
+    header[9] === 0x45 &&
+    header[10] === 0x42 &&
+    header[11] === 0x50
+  ) {
+    return { ok: true, mimeType: 'image/webp' };
+  }
+  return {
+    ok: false,
+    mimeType: '',
+    error:
+      kind === '201'
+        ? 'Only PDF, JPEG, PNG, and WebP files are accepted for 201 File uploads.'
+        : 'Only PDF, JPEG, PNG, and WebP files are accepted.',
+  };
+}
+
 export function validate201FileDataUrl(dataUrl: string): {
   ok: boolean;
   mimeType: string;

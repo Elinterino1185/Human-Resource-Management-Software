@@ -336,7 +336,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
         points: [
           {
             lead: 'Bulk Import multiple files at once',
-            detail: 'In School Memos or School Calendars, click Bulk Import to drag and drop multiple PDFs or images (up to 50 MB each). The app reads text directly from digital PDFs, pre-fills the memo number, title, series, and date, and lets you edit every row (including adding a summary or text for scanned images) before publishing.',
+            detail: 'In School Memos or School Calendars, click Bulk Import to drag and drop multiple PDFs or images (up to 50 MB each). Files stream straight to server storage to keep memory usage low on free hosting, while the app reads text from digital PDFs and pre-fills the memo number, title, series, and date before publishing.',
           },
           {
             lead: 'Built-in Reader (Original File & Readable Text)',
@@ -1119,9 +1119,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
               'On free Render hosting, the server pauses when nobody is using it and wakes up on the first visit in about 30–50 seconds. Keep the page open — it finishes loading automatically, and a Retry button appears if it takes longer than 35 seconds.',
           },
           {
-            lead: 'Signed out mid-upload with "No administrator account exists yet"',
+            lead: 'Signed out mid-upload or asked to sign up again after publishing large files',
             detail:
-              'This happens when a free Render server restarts or finishes a new deployment while you are working (its temporary disk resets), or when the desktop app temporarily switches to your separate Local PC workspace because the cloud site could not be reached. Both DTR saves and Report History snapshots now stay lightweight, the server uses a strict memory cap inside free 512 MB hosting, and login files save crash-safely. If the app ever falls back to your Local PC workspace, a notice tells you right away so you can reconnect under School Settings → Desktop Portal Mode. To keep your Admin login permanent across Render restarts, add ADMIN_USERNAME and ADMIN_PASSWORD inside Render → Environment.',
+              'On free Render hosting (512 MB RAM), a server restart clears temporary files inside the server folder, which asks for first-use admin sign-up again if your credentials are not saved as Render Environment Variables. Large School Memos, Calendars, 201 files, and requests now stream directly to disk storage outside the database so publishing does not spike memory, and signed login sessions stay active across restarts whenever ADMIN_USERNAME and ADMIN_PASSWORD are set in Render → Environment. If using the Desktop App offline/online switch, check School Settings → Desktop Portal Mode if the app briefly falls back to your Local PC workspace.',
           },
           {
             lead: 'A scanned PDF or blurry camera photo was skipped or looks incomplete',

@@ -9,6 +9,7 @@ import {
   computeNextYearlySequence,
   computeProfileCompleteness,
   daysUntilDate,
+  detectSupportedFileMimeFromHeader,
   findOverlappingActiveFilings,
   formatControlNumber,
   formatShortDateRange,
@@ -138,6 +139,35 @@ test('validate201FileDataUrl and validateMemoFileDataUrl enforce safe formats an
   assert.equal(validateMemoFileDataUrl(sixteenMbPdf).ok, true);
   const fiftyOneMbPdf = `data:application/pdf;base64,${'AAAA'.repeat(17_500_000)}`;
   assert.equal(validateMemoFileDataUrl(fiftyOneMbPdf).ok, false);
+});
+
+test('detectSupportedFileMimeFromHeader validates PDF, PNG, JPEG, WebP without base64 conversion', () => {
+  assert.deepEqual(
+    detectSupportedFileMimeFromHeader(Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]), 'memo'),
+    { ok: true, mimeType: 'application/pdf' }
+  );
+  assert.deepEqual(
+    detectSupportedFileMimeFromHeader(
+      Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      'memo'
+    ),
+    { ok: true, mimeType: 'image/png' }
+  );
+  assert.deepEqual(
+    detectSupportedFileMimeFromHeader(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]), '201'),
+    { ok: true, mimeType: 'image/jpeg' }
+  );
+  assert.deepEqual(
+    detectSupportedFileMimeFromHeader(
+      Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]),
+      'memo'
+    ),
+    { ok: true, mimeType: 'image/webp' }
+  );
+  assert.equal(
+    detectSupportedFileMimeFromHeader(Uint8Array.from([0x3c, 0x73, 0x76, 0x67, 0x3e]), 'memo').ok,
+    false
+  );
 });
 
 test('validateLeaveFilingRules enforces non-backdating, Wellness caps, SPL cap, teaching rules, and VL LWOP warning', () => {

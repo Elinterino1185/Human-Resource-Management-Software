@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
@@ -9,6 +10,8 @@ const nodeRequire =
     : createRequire(import.meta.url);
 const DB_FILENAME = 'payroll-reports.db';
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
+export const BLOB_REF_PREFIX = 'blob:';
+const BLOB_NAME_RE = /^[a-z0-9_-]{3,80}\.bin$/i;
 
 export interface SqliteDbStats {
   dbEngine: 'sqlite';
@@ -371,6 +374,257 @@ function stripLargeBlobsFromSnapshotObj(
   };
 }
 
+export function isBlobRef(val: string): boolean {
+  return typeof val === 'string' && val.startsWith(BLOB_REF_PREFIX);
+}
+
+export function getBlobsDir(): string {
+  if (!dbDataDir) {
+    throw new Error('SQLite store is not initialized yet.');
+  }
+  const blobsDir = path.resolve(dbDataDir, 'blobs');
+  if (!blobsDir.startsWith(dbDataDir + path.sep)) {
+    throw new Error('Invalid blobs directory path.');
+  }
+  if (!fs.existsSync(blobsDir)) {
+    fs.mkdirSync(blobsDir, { recursive: true });
+  }
+  return blobsDir;
+}
+
+export function resolveBlobPath(blobRef: string): string | null {
+  if (!dbDataDir || !isBlobRef(blobRef)) return null;
+  const fileName = blobRef.slice(BLOB_REF_PREFIX.length).trim();
+  if (!BLOB_NAME_RE.test(fileName)) return null;
+  const blobsDir = path.resolve(dbDataDir, 'blobs');
+  const resolved = path.resolve(blobsDir, fileName);
+  if (!resolved.startsWith(blobsDir + path.sep)) return null;
+  return resolved;
+}
+
+function normalizeBlobPrefix(prefix: string): string {
+  const cleaned = String(prefix || 'file')
+    .replace(/[^a-z0-9_-]/gi, '')
+    .slice(0, 20);
+  return cleaned || 'file';
+}
+
+export function saveBlobBuffer(prefix: string, buffer: Buffer): string {
+  const blobsDir = getBlobsDir();
+  const safePrefix = normalizeBlobPrefix(prefix);
+  const fileName = `${safePrefix}_${crypto.randomUUID().replace(/-/g, '')}.bin`;
+  const targetPath = path.resolve(blobsDir, fileName);
+  if (!targetPath.startsWith(blobsDir + path.sep)) {
+    throw new Error('Blob path outside configured directory.');
+  }
+  const tmpPath = `${targetPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, buffer);
+  fs.renameSync(tmpPath, targetPath);
+  return `${BLOB_REF_PREFIX}${fileName}`;
+}
+
+export function saveBlobFromDataUrl(
+  prefix: string,
+  dataUrl: string
+): { blobRef: string; mimeType: string; fileSizeBytes: number } {
+  const trimmed = String(dataUrl || '').trim();
+  if (!trimmed) {
+    return { blobRef: '', mimeType: '', fileSizeBytes: 0 };
+  }
+  if (isBlobRef(trimmed)) {
+    const resolved = resolveBlobPath(trimmed);
+    if (!resolved || !fs.existsSync(resolved)) {
+      throw new Error('Referenced attachment file is missing on disk.');
+    }
+    return {
+      blobRef: trimmed,
+      mimeType: '',
+      fileSizeBytes: fs.statSync(resolved).size,
+    };
+  }
+  const match = trimmed.match(/^data:([a-zA-Z0-9.+\-\/]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) {
+    throw new Error('Invalid base64 data URL attachment.');
+  }
+  const mimeType = match[1].toLowerCase();
+  const buffer = Buffer.from(match[2], 'base64');
+  const blobRef = saveBlobBuffer(prefix, buffer);
+  return {
+    blobRef,
+    mimeType,
+    fileSizeBytes: buffer.length,
+  };
+}
+
+export function createStagedBlobWriteStream(): {
+  tempPath: string;
+  stream: fs.WriteStream;
+} {
+  const blobsDir = getBlobsDir();
+  const fileName = `_stage_${crypto.randomUUID().replace(/-/g, '')}.tmp`;
+  const tempPath = path.resolve(blobsDir, fileName);
+  if (!tempPath.startsWith(blobsDir + path.sep)) {
+    throw new Error('Invalid staged blob path.');
+  }
+  return {
+    tempPath,
+    stream: fs.createWriteStream(tempPath, { flags: 'wx' }),
+  };
+}
+
+export function promoteStagedBlob(tempPath: string, prefix: string): string {
+  const blobsDir = getBlobsDir();
+  const resolvedTemp = path.resolve(tempPath);
+  if (!resolvedTemp.startsWith(blobsDir + path.sep) || !fs.existsSync(resolvedTemp)) {
+    throw new Error('Uploaded temporary file was not found.');
+  }
+  const safePrefix = normalizeBlobPrefix(prefix);
+  const fileName = `${safePrefix}_${crypto.randomUUID().replace(/-/g, '')}.bin`;
+  const finalPath = path.resolve(blobsDir, fileName);
+  if (!finalPath.startsWith(blobsDir + path.sep)) {
+    throw new Error('Final blob path outside configured directory.');
+  }
+  fs.renameSync(resolvedTemp, finalPath);
+  return `${BLOB_REF_PREFIX}${fileName}`;
+}
+
+export function deleteStagedBlobFile(tempPath: string): void {
+  try {
+    if (!dbDataDir || !tempPath) return;
+    const blobsDir = path.resolve(dbDataDir, 'blobs');
+    const resolvedTemp = path.resolve(tempPath);
+    if (!resolvedTemp.startsWith(blobsDir + path.sep)) return;
+    if (fs.existsSync(resolvedTemp)) {
+      fs.unlinkSync(resolvedTemp);
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+export function deleteBlobRef(blobRef: string): void {
+  try {
+    const resolved = resolveBlobPath(blobRef);
+    if (resolved && fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+export function resolveBlobDownloadTarget(
+  storedRef: string,
+  fallbackMimeType = 'application/octet-stream'
+):
+  | { kind: 'file'; filePath: string; mimeType: string }
+  | { kind: 'dataUrl'; dataUrl: string; mimeType: string }
+  | null {
+  const trimmed = String(storedRef || '').trim();
+  if (!trimmed) return null;
+  if (isBlobRef(trimmed)) {
+    const resolved = resolveBlobPath(trimmed);
+    if (!resolved || !fs.existsSync(resolved)) return null;
+    return {
+      kind: 'file',
+      filePath: resolved,
+      mimeType: fallbackMimeType || 'application/octet-stream',
+    };
+  }
+  if (trimmed.startsWith('data:')) {
+    return {
+      kind: 'dataUrl',
+      dataUrl: trimmed,
+      mimeType: fallbackMimeType || '',
+    };
+  }
+  return null;
+}
+
+function cleanupStaleStagedBlobs(): void {
+  try {
+    const blobsDir = getBlobsDir();
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const entry of fs.readdirSync(blobsDir)) {
+      if (!entry.startsWith('_stage_') || !entry.endsWith('.tmp')) continue;
+      const fullPath = path.resolve(blobsDir, entry);
+      if (!fullPath.startsWith(blobsDir + path.sep)) continue;
+      try {
+        const stat = fs.statSync(fullPath);
+        if (stat.mtimeMs < cutoff) {
+          fs.unlinkSync(fullPath);
+        }
+      } catch {
+        // Ignore stat/unlink error on stale stage file
+      }
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function offloadInlineHrBlobsTable(
+  db: Database,
+  params: {
+    table: 'hr_school_memos' | 'hr_201_documents' | 'hr_doc_requests';
+    dataCol: 'file_data_url' | 'attachment_data_url';
+    mimeCol: 'mime_type' | 'attachment_mime_type';
+    sizeCol: 'file_size_bytes' | 'attachment_size_bytes';
+    prefix: string;
+  }
+): boolean {
+  const selectStmt = db.prepare(
+    `SELECT id, ${params.dataCol}, ${params.mimeCol}, ${params.sizeCol}
+     FROM ${params.table}
+     WHERE ${params.dataCol} LIKE 'data:%'`
+  );
+  const updates: {
+    id: number;
+    blobRef: string;
+    mimeType: string;
+    fileSizeBytes: number;
+  }[] = [];
+  try {
+    while (selectStmt.step()) {
+      const row = selectStmt.get();
+      const id = Number(row[0] || 0);
+      const dataUrl = String(row[1] || '');
+      const existingMime = String(row[2] || '');
+      const existingSize = Number(row[3] || 0);
+      if (!id || !dataUrl.startsWith('data:')) continue;
+      try {
+        const saved = saveBlobFromDataUrl(params.prefix, dataUrl);
+        if (saved.blobRef) {
+          updates.push({
+            id,
+            blobRef: saved.blobRef,
+            mimeType: existingMime || saved.mimeType,
+            fileSizeBytes: existingSize > 0 ? existingSize : saved.fileSizeBytes,
+          });
+        }
+      } catch {
+        // Leave malformed legacy rows untouched
+      }
+    }
+  } finally {
+    selectStmt.free();
+  }
+  if (updates.length === 0) return false;
+  const updStmt = db.prepare(
+    `UPDATE ${params.table}
+     SET ${params.dataCol} = ?, ${params.mimeCol} = ?, ${params.sizeCol} = ?
+     WHERE id = ?`
+  );
+  try {
+    for (const u of updates) {
+      updStmt.run([u.blobRef, u.mimeType, u.fileSizeBytes, u.id]);
+    }
+  } finally {
+    updStmt.free();
+  }
+  return true;
+}
+
 function compactLegacyBlobsIfNeeded(db: Database): boolean {
   let mutated = false;
   const sheetsStmt = db.prepare(
@@ -444,6 +698,40 @@ function compactLegacyBlobsIfNeeded(db: Database): boolean {
     mutated = true;
   }
 
+  if (
+    offloadInlineHrBlobsTable(db, {
+      table: 'hr_school_memos',
+      dataCol: 'file_data_url',
+      mimeCol: 'mime_type',
+      sizeCol: 'file_size_bytes',
+      prefix: 'memo',
+    })
+  ) {
+    mutated = true;
+  }
+  if (
+    offloadInlineHrBlobsTable(db, {
+      table: 'hr_201_documents',
+      dataCol: 'file_data_url',
+      mimeCol: 'mime_type',
+      sizeCol: 'file_size_bytes',
+      prefix: 'doc201',
+    })
+  ) {
+    mutated = true;
+  }
+  if (
+    offloadInlineHrBlobsTable(db, {
+      table: 'hr_doc_requests',
+      dataCol: 'attachment_data_url',
+      mimeCol: 'attachment_mime_type',
+      sizeCol: 'attachment_size_bytes',
+      prefix: 'docreq',
+    })
+  ) {
+    mutated = true;
+  }
+
   if (mutated) {
     db.run('VACUUM');
   }
@@ -480,6 +768,7 @@ export async function initSqliteStore(dataDir: string): Promise<void> {
       if (!fs.existsSync(dbDataDir)) {
         fs.mkdirSync(dbDataDir, { recursive: true });
       }
+      cleanupStaleStagedBlobs();
       const wasmDir = resolveWasmDir();
       sqlStatic = await initSqlJs({
         locateFile: (file: string) => path.join(wasmDir, file),
@@ -889,6 +1178,7 @@ export async function importSqliteDatabaseBuffer(
     }
 
     ensureSchema(candidateDb);
+    compactLegacyBlobsIfNeeded(candidateDb);
     dbInstance?.close();
     dbInstance = candidateDb;
     candidateDb = null;

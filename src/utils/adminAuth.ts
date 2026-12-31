@@ -185,9 +185,12 @@ export async function changeAdminPassword(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ currentPassword, newPassword }),
   });
-  const data = await readJsonSafe<{ message?: string; error?: string }>(res);
+  const data = await readJsonSafe<{ message?: string; error?: string; token?: string }>(res);
   if (!res.ok) {
     throw new Error(data.error || 'Could not update password.');
+  }
+  if (typeof data.token === 'string' && data.token.trim()) {
+    setAdminToken(data.token.trim());
   }
   return {
     ok: true,

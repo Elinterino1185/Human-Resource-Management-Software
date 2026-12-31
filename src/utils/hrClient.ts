@@ -601,11 +601,42 @@ export async function createHrSchoolMemo(input: {
   extractedText?: string;
   fileName?: string;
   fileDataUrl?: string;
+  file?: File | null;
 }): Promise<HrSchoolMemoItem> {
+  const { file, ...rest } = input;
+  let uploadToken: string | undefined;
+
+  if (file) {
+    const uploadRes = await authFetch('/api/hr/memos/upload-file', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name || rest.fileName || 'memorandum'),
+      },
+      body: file,
+    });
+    const uploaded = await readJson<{
+      uploadToken: string;
+      fileName: string;
+      mimeType: string;
+      fileSizeBytes: number;
+    }>(uploadRes, 'Unable to upload memorandum attachment.');
+    uploadToken = uploaded.uploadToken;
+  }
+
+  const payload = uploadToken
+    ? {
+        ...rest,
+        fileDataUrl: undefined,
+        uploadToken,
+        fileName: rest.fileName || file?.name || '',
+      }
+    : rest;
+
   const res = await authFetch('/api/hr/memos', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+    body: JSON.stringify(payload),
   });
   const data = await readJson<{ item: HrSchoolMemoItem }>(
     res,

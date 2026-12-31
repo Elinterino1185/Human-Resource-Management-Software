@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import express, { Request, Response } from 'express';
 import {
   bulkUpsertHrPersonnel,
@@ -42,7 +43,14 @@ import {
 } from '../db/hrService.ts';
 import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
 import { validateLeaveFilingRules } from '../utils/cscLeaveRules.ts';
-import { loadAllSqliteState } from '../../serverSqlite.ts';
+import {
+  createStagedBlobWriteStream,
+  deleteBlobRef,
+  deleteStagedBlobFile,
+  loadAllSqliteState,
+  promoteStagedBlob,
+} from '../../serverSqlite.ts';
+import { sendStoredFileResponse } from '../utils/blobHttp.ts';
 import { matchSchoolEmployeeFromRoster } from '../utils/employeeDtrServer.ts';
 import type { SchoolEmployee } from '../types/dtr.ts';
 import { hashEmployeePassword } from '../utils/employeeAuthServer.ts';
@@ -52,12 +60,15 @@ import {
   validateEmployeeUsername,
 } from '../utils/employeeAuthRules.ts';
 import {
+  detectSupportedFileMimeFromHeader,
   HR_201_CHECKLIST,
   HR_LOCATOR_TYPES,
   HR_TRAVEL_FUND_SOURCES,
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
   isValidIsoDate,
+  MAX_MEMO_FILE_BYTES,
+  MAX_MEMO_FILE_MB,
   sanitizeUploadFileName,
   validate201FileDataUrl,
   validateMemoFileDataUrl,
@@ -102,6 +113,35 @@ function parsePositiveInt(raw: string): number | null {
   if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+interface StagedMemoUpload {
+  tempPath: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  createdAt: number;
+}
+
+const STAGED_UPLOAD_TTL_MS = 15 * 60 * 1000;
+const MAX_STAGED_UPLOADS = 30;
+const stagedMemoUploads = new Map<string, StagedMemoUpload>();
+
+function pruneStagedMemoUploads(): void {
+  const now = Date.now();
+  for (const [token, entry] of stagedMemoUploads.entries()) {
+    if (now - entry.createdAt > STAGED_UPLOAD_TTL_MS) {
+      stagedMemoUploads.delete(token);
+      deleteStagedBlobFile(entry.tempPath);
+    }
+  }
+  while (stagedMemoUploads.size >= MAX_STAGED_UPLOADS) {
+    const oldestKey = stagedMemoUploads.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = stagedMemoUploads.get(oldestKey);
+    stagedMemoUploads.delete(oldestKey);
+    if (oldest) deleteStagedBlobFile(oldest.tempPath);
+  }
 }
 
 export function createHrRouter(
@@ -282,8 +322,8 @@ export function createHrRouter(
   });
 
   router.post('/documents', largeJsonParser, async (req: Request, res: Response) => {
+    const b = (req.body || {}) as Record<string, unknown>;
     try {
-      const b = (req.body || {}) as Record<string, unknown>;
       const employeeKey = str(b.employeeKey, 160);
       const employeeName = str(b.employeeName, 180);
       const category = str(b.category, 60);
@@ -324,13 +364,14 @@ export function createHrRouter(
         remarks: str(b.remarks, 500),
         uploadedBy: str(b.uploadedBy, 100) || 'HR Administrator',
       });
-      b.fileDataUrl = undefined;
 
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to save 201 document.',
       });
+    } finally {
+      b.fileDataUrl = undefined;
     }
   });
 
@@ -346,19 +387,14 @@ export function createHrRouter(
         res.status(404).json({ error: 'Attachment file not found.' });
         return;
       }
-      const fileCheck = validate201FileDataUrl(doc.fileDataUrl);
-      if (!fileCheck.ok) {
-        res.status(422).json({ error: 'Stored file format is invalid.' });
-        return;
-      }
-      const commaIdx = doc.fileDataUrl.indexOf(',');
-      const b64 = commaIdx >= 0 ? doc.fileDataUrl.slice(commaIdx + 1) : '';
-      const buffer = Buffer.from(b64, 'base64');
-      const safeName = sanitizeUploadFileName(doc.fileName || 'document');
-      res.setHeader('Content-Type', fileCheck.mimeType || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(buffer);
+      sendStoredFileResponse(res, {
+        storedRef: doc.fileDataUrl,
+        fileName: doc.fileName || 'document',
+        mimeType: doc.mimeType,
+        inline: false,
+        notFoundMessage: 'Attachment file not found.',
+        validateDataUrl: validate201FileDataUrl,
+      });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to download file.',
@@ -1110,18 +1146,14 @@ export function createHrRouter(
         res.status(404).json({ error: 'Attachment not found.' });
         return;
       }
-      const check = validateMemoFileDataUrl(att.fileDataUrl);
-      if (!check.ok) {
-        res.status(422).json({ error: 'Stored attachment format is invalid.' });
-        return;
-      }
-      const commaIdx = att.fileDataUrl.indexOf(',');
-      const buffer = Buffer.from(commaIdx >= 0 ? att.fileDataUrl.slice(commaIdx + 1) : '', 'base64');
-      const safeName = sanitizeUploadFileName(att.fileName || 'attachment');
-      res.setHeader('Content-Type', check.mimeType || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(buffer);
+      sendStoredFileResponse(res, {
+        storedRef: att.fileDataUrl,
+        fileName: att.fileName || 'attachment',
+        mimeType: att.mimeType,
+        inline: false,
+        notFoundMessage: 'Attachment not found.',
+        validateDataUrl: validateMemoFileDataUrl,
+      });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to download attachment.',
@@ -1258,15 +1290,187 @@ export function createHrRouter(
     }
   });
 
-  router.post('/memos', largeJsonParser, async (req: Request, res: Response) => {
+  router.post('/memos/upload-file', async (req: Request, res: Response) => {
+    pruneStagedMemoUploads();
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_MEMO_FILE_BYTES) {
+      req.resume();
+      res.status(413).json({
+        error: `File size exceeds the ${MAX_MEMO_FILE_MB} MB limit.`,
+      });
+      return;
+    }
+
+    const rawNameHeader = typeof req.headers['x-file-name'] === 'string' ? req.headers['x-file-name'] : '';
+    let decodedName = rawNameHeader;
     try {
-      const b = (req.body || {}) as Record<string, unknown>;
+      decodedName = decodeURIComponent(rawNameHeader);
+    } catch {
+      decodedName = rawNameHeader;
+    }
+    const fileName = sanitizeUploadFileName(decodedName || 'memorandum');
+
+    let tempPath = '';
+    let stream: ReturnType<typeof createStagedBlobWriteStream>['stream'];
+    try {
+      const staged = createStagedBlobWriteStream();
+      tempPath = staged.tempPath;
+      stream = staged.stream;
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to prepare temporary upload storage.',
+      });
+      return;
+    }
+
+    let totalBytes = 0;
+    const headerBuf = Buffer.alloc(16);
+    let headerCaptured = 0;
+    let settled = false;
+
+    const cleanupFailure = (status: number, message: string) => {
+      if (settled) return;
+      settled = true;
+      try {
+        req.pause();
+        req.unpipe?.();
+      } catch {
+        // Ignore stream pause error
+      }
+      try {
+        stream.destroy();
+      } catch {
+        // Ignore destroy error
+      }
+      deleteStagedBlobFile(tempPath);
+      if (!res.headersSent) {
+        res.status(status).json({ error: message });
+      }
+    };
+
+    stream.on('error', () => {
+      cleanupFailure(500, 'Unable to save streamed memorandum file.');
+    });
+
+    req.on('aborted', () => {
+      if (settled) return;
+      settled = true;
+      try {
+        stream.destroy();
+      } catch {
+        // Ignore
+      }
+      deleteStagedBlobFile(tempPath);
+    });
+
+    req.on('error', () => {
+      cleanupFailure(400, 'Upload connection interrupted.');
+    });
+
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_MEMO_FILE_BYTES) {
+        cleanupFailure(413, `File size exceeds the ${MAX_MEMO_FILE_MB} MB limit.`);
+        return;
+      }
+      if (headerCaptured < 16) {
+        const take = Math.min(16 - headerCaptured, chunk.length);
+        chunk.copy(headerBuf, headerCaptured, 0, take);
+        headerCaptured += take;
+      }
+      if (!stream.write(chunk)) {
+        req.pause();
+        stream.once('drain', () => {
+          if (!settled) req.resume();
+        });
+      }
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      stream.end(() => {
+        if (settled) return;
+        if (totalBytes <= 0) {
+          cleanupFailure(400, 'Uploaded file is empty.');
+          return;
+        }
+        const headerCheck = detectSupportedFileMimeFromHeader(
+          headerBuf.subarray(0, headerCaptured),
+          'memo'
+        );
+        if (!headerCheck.ok) {
+          cleanupFailure(400, headerCheck.error || 'Only PDF, JPEG, PNG, and WebP files are accepted.');
+          return;
+        }
+        settled = true;
+        const uploadToken = randomUUID();
+        stagedMemoUploads.set(uploadToken, {
+          tempPath,
+          fileName,
+          mimeType: headerCheck.mimeType,
+          fileSizeBytes: totalBytes,
+          createdAt: Date.now(),
+        });
+        res.status(201).json({
+          uploadToken,
+          fileName,
+          mimeType: headerCheck.mimeType,
+          fileSizeBytes: totalBytes,
+        });
+      });
+    });
+  });
+
+  router.post('/memos', largeJsonParser, async (req: Request, res: Response) => {
+    const b = (req.body || {}) as Record<string, unknown>;
+    try {
       const title = str(b.title, 220);
       if (!title) {
         res.status(400).json({ error: 'Enter a memorandum or calendar title.' });
         return;
       }
       const kind: HrSchoolMemoKind = b.kind === 'calendar' ? 'calendar' : 'memo';
+      const issuedDateRaw = str(b.issuedDate, 20);
+      const uploadToken = typeof b.uploadToken === 'string' ? b.uploadToken.trim() : '';
+
+      if (uploadToken) {
+        pruneStagedMemoUploads();
+        const staged = stagedMemoUploads.get(uploadToken);
+        if (!staged) {
+          res.status(400).json({
+            error: 'Uploaded file session expired or was not found. Please attach the file again.',
+          });
+          return;
+        }
+        stagedMemoUploads.delete(uploadToken);
+        const blobRef = promoteStagedBlob(staged.tempPath, 'memo');
+        try {
+          const created = await createHrSchoolMemo({
+            title,
+            memoNumber: str(b.memoNumber, 80),
+            series: str(b.series, 20) || String(new Date().getFullYear()),
+            kind,
+            calendarMonth: str(b.calendarMonth, 40),
+            issuedDate: isValidIsoDate(issuedDateRaw)
+              ? issuedDateRaw
+              : new Date().toISOString().slice(0, 10),
+            description: str(b.description, 1000),
+            extractedText: str(b.extractedText, 25000),
+            fileName: sanitizeUploadFileName(staged.fileName || str(b.fileName, 140)),
+            mimeType: staged.mimeType,
+            fileSizeBytes: staged.fileSizeBytes,
+            fileDataUrl: blobRef,
+            uploadedBy: str(b.uploadedBy, 140) || 'HR Administrator',
+          });
+          res.status(201).json({ item: created });
+          return;
+        } catch (err) {
+          deleteBlobRef(blobRef);
+          throw err;
+        }
+      }
+
       const rawFile = typeof b.fileDataUrl === 'string' ? b.fileDataUrl.trim() : '';
       const check = validateMemoFileDataUrl(rawFile);
       if (!check.ok) {
@@ -1274,7 +1478,6 @@ export function createHrRouter(
         return;
       }
 
-      const issuedDateRaw = str(b.issuedDate, 20);
       const created = await createHrSchoolMemo({
         title,
         memoNumber: str(b.memoNumber, 80),
@@ -1292,12 +1495,13 @@ export function createHrRouter(
         fileDataUrl: rawFile,
         uploadedBy: str(b.uploadedBy, 140) || 'HR Administrator',
       });
-      b.fileDataUrl = undefined;
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to publish school memorandum.',
       });
+    } finally {
+      b.fileDataUrl = undefined;
     }
   });
 
@@ -1345,22 +1549,14 @@ export function createHrRouter(
         res.status(404).json({ error: 'Memorandum file not found.' });
         return;
       }
-      const check = validateMemoFileDataUrl(memo.fileDataUrl);
-      if (!check.ok) {
-        res.status(422).json({ error: 'Stored file format is invalid.' });
-        return;
-      }
-      const commaIdx = memo.fileDataUrl.indexOf(',');
-      const buffer = Buffer.from(commaIdx >= 0 ? memo.fileDataUrl.slice(commaIdx + 1) : '', 'base64');
-      const safeName = sanitizeUploadFileName(memo.fileName || 'memorandum');
-      const isDownload = req.query.download === '1';
-      res.setHeader('Content-Type', check.mimeType || 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `${isDownload ? 'attachment' : 'inline'}; filename="${safeName}"`
-      );
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(buffer);
+      sendStoredFileResponse(res, {
+        storedRef: memo.fileDataUrl,
+        fileName: memo.fileName || 'memorandum',
+        mimeType: memo.mimeType || 'application/pdf',
+        inline: req.query.download !== '1',
+        notFoundMessage: 'Memorandum file not found.',
+        validateDataUrl: validateMemoFileDataUrl,
+      });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to load school memorandum.',

@@ -1,6 +1,7 @@
 import { ensurePdfJsReady, pdfjsLib } from './pdfjsSetup';
 import type { HrSchoolMemoKind } from '../types/hr';
 import {
+  detectSupportedFileMimeFromHeader,
   MAX_MEMO_FILE_BYTES,
   MAX_MEMO_FILE_MB,
   validateMemoFileDataUrl,
@@ -26,6 +27,12 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(new Error(`Unable to read "${file.name}".`));
     reader.readAsDataURL(file);
   });
+}
+
+async function readFileHeaderBytes(file: File, maxBytes = 16): Promise<Uint8Array> {
+  const slice = file.slice(0, maxBytes);
+  const buffer = await slice.arrayBuffer();
+  return new Uint8Array(buffer);
 }
 
 async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<{
@@ -92,26 +99,42 @@ async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<{
 export async function readIssuanceFile(
   file: File,
   kind: HrSchoolMemoKind,
-  options?: { onStatus?: (status: string) => void }
+  options?: { onStatus?: (status: string) => void; skipDataUrl?: boolean }
 ): Promise<ReadIssuanceResult> {
   if (file.size > MAX_MEMO_FILE_BYTES) {
     throw new Error(`"${file.name}" exceeds the ${MAX_MEMO_FILE_MB} MB upload limit.`);
   }
-  const fileDataUrl = await readFileAsDataUrl(file);
-  const check = validateMemoFileDataUrl(fileDataUrl);
-  if (!check.ok) {
-    throw new Error(check.error || `"${file.name}" is not a supported PDF or image.`);
+
+  let fileDataUrl = '';
+  let mimeType = '';
+  let fileSizeBytes = file.size;
+
+  if (options?.skipDataUrl) {
+    const header = await readFileHeaderBytes(file, 16);
+    const headerCheck = detectSupportedFileMimeFromHeader(header, 'memo');
+    if (!headerCheck.ok) {
+      throw new Error(headerCheck.error || `"${file.name}" is not a supported PDF or image.`);
+    }
+    mimeType = headerCheck.mimeType;
+  } else {
+    fileDataUrl = await readFileAsDataUrl(file);
+    const check = validateMemoFileDataUrl(fileDataUrl);
+    if (!check.ok) {
+      throw new Error(check.error || `"${file.name}" is not a supported PDF or image.`);
+    }
+    mimeType = check.mimeType;
+    fileSizeBytes = check.approxBytes;
   }
 
   let extractedText = '';
   let readMethod: ReadIssuanceResult['readMethod'] = 'filename';
   let pageCount = 1;
 
-  if (check.mimeType === 'application/pdf') {
+  if (mimeType === 'application/pdf') {
     options?.onStatus?.('Reading PDF text...');
-    const buffer = await file.arrayBuffer();
     try {
-      const parsed = await extractTextFromPdfBuffer(buffer.slice(0));
+      const buffer: ArrayBuffer | null = await file.arrayBuffer();
+      const parsed = await extractTextFromPdfBuffer(buffer);
       extractedText = parsed.text;
       pageCount = parsed.pageCount;
       if (extractedText.length >= 20) {
@@ -126,8 +149,8 @@ export async function readIssuanceFile(
   return {
     ...meta,
     fileName: file.name,
-    mimeType: check.mimeType,
-    fileSizeBytes: check.approxBytes,
+    mimeType,
+    fileSizeBytes,
     fileDataUrl,
     readMethod,
     pageCount,

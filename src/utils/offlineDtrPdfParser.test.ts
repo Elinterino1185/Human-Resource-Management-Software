@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cleanOcrTextLines,
   extractRecordFromLines,
   groupSpansIntoLines,
   inferIdentityFromFileName,
@@ -61,4 +62,17 @@ test('extractRecordFromLines handles date-prefixed rows, spaced colons, and A/P 
   assert.equal(rec.entries[1].pmOut, '17:01');
   assert.equal(rec.entries[2].day, 3);
   assert.equal(rec.entries[2].amIn, '07:35');
+});
+
+test('cleanOcrTextLines repairs misread days, punctuation, letters, and merged timestamps', () => {
+  const cleaned = cleanOcrTextLines(
+    [
+      '| I | O7;29 l2:OO 13,01 17:02 |',
+      'll 07291201 13:00 17:0l',
+      'S 07:3O 12:01 13:00 1705',
+    ].join('\n')
+  );
+  assert.equal(cleaned[0], '1 07:29 12:00 13:01 17:02');
+  assert.equal(cleaned[1], '11 07:29 12:01 13:00 17:01');
+  assert.equal(cleaned[2], '5 07:30 12:01 13:00 17:05');
 });

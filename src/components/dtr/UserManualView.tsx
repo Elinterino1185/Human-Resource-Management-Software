@@ -1109,9 +1109,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
               'On free Render hosting, the server pauses when nobody is using it and wakes up on the first visit in about 30–50 seconds. Keep the page open — it finishes loading automatically, and a Retry button appears if it takes longer than 35 seconds.',
           },
           {
-            lead: 'A scanned PDF or blurry camera photo was skipped',
+            lead: 'A scanned PDF or blurry camera photo was skipped or looks incomplete',
             detail:
-              'Digital PDFs (including split-digit timestamps and date-prefixed rows) read instantly offline. For scanned/image-only PDFs or photos, the app now runs a built-in free OCR reader automatically (the very first OCR run downloads the small English reader file once while online, then caches it). If a dim or skewed scan still fails, upload a clearer upright scan or use the web portal with Cloud OCR enabled.',
+              'Digital PDFs (including split-digit timestamps and date-prefixed rows) read instantly offline. For scanned/image-only PDFs or photos, the app runs a free built-in OCR reader that automatically crops two-up side-by-side Form 48 sheets and cleans common scan errors (the very first OCR run downloads the small English reader file once while online, then caches it). Always review rows with unusually high late/undertime using the Open button, and try uploading in smaller batches (or using the web portal with Cloud OCR enabled) if a scan is faint.',
           },
           {
             lead: 'Temporary connection error during a large upload',

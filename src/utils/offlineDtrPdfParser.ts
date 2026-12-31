@@ -560,6 +560,69 @@ function mergeRecordEntries(
   return true;
 }
 
+/**
+ * Repairs common Tesseract OCR noise inside DepEd Form 48 table lines:
+ * - Grid bars (`|`, `¦`, `[`, `]`)
+ * - Misread digits inside timestamps (`O`→`0`, `I`/`l`→`1`, `;`/`,`/`·`→`:`)
+ * - Merged timestamps (`07:2912:01` → `07:29 12:01`)
+ * - Misread leading day numbers (`I`/`l`→`1`, `ll`→`11`, `Z`→`2`, `S`→`5`, `B`→`8`)
+ */
+export function cleanOcrTextLines(rawText: string): string[] {
+  return rawText
+    .split(/\r?\n/)
+    .map((raw) => {
+      let line = raw
+        .replace(/[¦\[\]{}]/g, ' ')
+        // Replace stray vertical grid bars, keeping a leading bar away from digits
+        .replace(/\|+/g, ' ')
+        // Split merged double timestamps like "07:2912:01" or "07291201"
+        .replace(/(\d{1,2}[:.]\d{2})(\d{2}[:.]\d{2})/g, '$1 $2')
+        .replace(
+          /(^|\s)(0[5-9]|1[0-8])([0-5]\d)(0[5-9]|1[0-8])([0-5]\d)(?=\s|$|[APap])/g,
+          (_m, lead, h1, m1, h2, m2) => `${lead}${h1}:${m1} ${h2}:${m2}`
+        )
+        // Fix common OCR punctuation & letter substitutions inside HH:MM tokens
+        .replace(
+          /(^|\s)([0-2OoIlZzSsBb]?[0-9OoIlZzSsBb])\s*[;:,.·•]\s*([0-5OoIl][0-9OoIl])(?=\s|$|[APap])/g,
+          (_m, lead, h, mm) => {
+            const cleanH = String(h)
+              .replace(/[Oo]/g, '0')
+              .replace(/[Il]/g, '1')
+              .replace(/[Zz]/g, '2')
+              .replace(/[Ss]/g, '5')
+              .replace(/[Bb]/g, '8');
+            const cleanM = String(mm).replace(/[Oo]/g, '0').replace(/[Il]/g, '1');
+            return `${lead}${cleanH}:${cleanM}`;
+          }
+        )
+        // Fix bare 4-digit biometric timestamps (e.g. "0729", "1201", "1702"), ignoring years 19xx/20xx
+        .replace(
+          /(^|\s)(0[5-9]|1[0-8])([0-5]\d)(?=\s|$|[APap])/g,
+          (_m, lead, hh, mm) => `${lead}${hh}:${mm}`
+        )
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      // Fix OCR-garbled leading day numbers when clearly followed by a time token
+      if (/\d{1,2}:\d{2}/.test(line)) {
+        line = line.replace(/^([Il]{1,2}|[Oo][1-9]|[Il]\d|[ZzSsBb])\s+(?=\d{1,2}:\d{2})/, (tok) => {
+          const fixed = tok
+            .trim()
+            .replace(/[Il]/g, '1')
+            .replace(/[Oo]/g, '0')
+            .replace(/[Zz]/g, '2')
+            .replace(/[Ss]/g, '5')
+            .replace(/[Bb]/g, '8');
+          const n = Number(fixed);
+          return n >= 1 && n <= 31 ? `${n} ` : tok;
+        });
+      }
+
+      return line;
+    })
+    .filter(Boolean);
+}
+
 export async function parseDtrPdfLocallyOffline(
   file: File,
   defaultMonth: number,
@@ -583,103 +646,107 @@ export async function parseDtrPdfLocallyOffline(
   const effectiveDefaultMonth = fileInfo.month;
   const effectiveDefaultYear = fileInfo.year;
 
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 1 });
-    const textContent = await page.getTextContent();
+  try {
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 1 });
+      const textContent = await page.getTextContent();
 
-    const allSpans: TextSpan[] = [];
-    for (const item of textContent.items) {
-      if (!('str' in item) || !item.str.trim()) continue;
-      totalTextItems += 1;
-      const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-      const fontHeight = Math.max(
-        4,
-        Math.hypot(tx[2] || 0, tx[3] || 0) || Math.abs(item.height || 0) || 8
-      );
-      const rawWidth = Number((item as { width?: number }).width || 0);
-      allSpans.push({
-        x: tx[4],
-        y: tx[5],
-        w: rawWidth > 0 ? rawWidth * Math.max(0.5, viewport.scale) : 0,
-        h: fontHeight,
-        str: item.str,
-      });
-    }
-
-    const splitX = detectTwoUpSplitX(allSpans, viewport.width);
-    let spansToParse = allSpans;
-    if (splitX !== null) {
-      const leftSpans = allSpans.filter((s) => s.x < splitX);
-      const rightSpans = allSpans.filter((s) => s.x >= splitX);
-      const leftLines = groupSpansIntoLines(leftSpans);
-      const rightLines = groupSpansIntoLines(rightSpans);
-
-      const dayWithTimeRe =
-        /^[\s|]*([1-9]|[12]\d|3[01])[.)]?(?:\s+|\|).*\d{1,2}[:.]\d{2}/;
-      const leftDayRows = leftLines.filter((l) => dayWithTimeRe.test(l)).length;
-      const rightDayRows = rightLines.filter((l) => dayWithTimeRe.test(l)).length;
-      if (leftDayRows >= 3 && rightDayRows >= 3) {
-        spansToParse = leftSpans;
+      const allSpans: TextSpan[] = [];
+      for (const item of textContent.items) {
+        if (!('str' in item) || !item.str.trim()) continue;
+        totalTextItems += 1;
+        const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+        const fontHeight = Math.max(
+          4,
+          Math.hypot(tx[2] || 0, tx[3] || 0) || Math.abs(item.height || 0) || 8
+        );
+        const rawWidth = Number((item as { width?: number }).width || 0);
+        allSpans.push({
+          x: tx[4],
+          y: tx[5],
+          w: rawWidth > 0 ? rawWidth * Math.max(0.5, viewport.scale) : 0,
+          h: fontHeight,
+          str: item.str,
+        });
       }
-    }
 
-    const lines = groupSpansIntoLines(spansToParse);
-    if (!sampleText && lines.length > 0) {
-      sampleText = lines.slice(0, 3).join(' / ').slice(0, 140);
-    }
+      const splitX = detectTwoUpSplitX(allSpans, viewport.width);
+      let spansToParse = allSpans;
+      if (splitX !== null) {
+        const leftSpans = allSpans.filter((s) => s.x < splitX);
+        const rightSpans = allSpans.filter((s) => s.x >= splitX);
+        const leftLines = groupSpansIntoLines(leftSpans);
+        const rightLines = groupSpansIntoLines(rightSpans);
 
-    let rec = extractRecordFromLines(
-      lines,
-      effectiveDefaultMonth,
-      effectiveDefaultYear,
-      file.name
-    );
+        const dayWithTimeRe =
+          /^[\s|]*([1-9]|[12]\d|3[01])[.)]?(?:\s+|\|).*\d{1,2}[:.]\d{2}/;
+        const leftDayRows = leftLines.filter((l) => dayWithTimeRe.test(l)).length;
+        const rightDayRows = rightLines.filter((l) => dayWithTimeRe.test(l)).length;
+        if (leftDayRows >= 3 && rightDayRows >= 3) {
+          spansToParse = leftSpans;
+        }
+      }
 
-    // Fallback: if two-up crop failed to extract rows, retry the full page
-    if (!rec && spansToParse !== allSpans) {
-      const fullLines = groupSpansIntoLines(allSpans);
-      rec = extractRecordFromLines(
-        fullLines,
+      const lines = groupSpansIntoLines(spansToParse);
+      if (!sampleText && lines.length > 0) {
+        sampleText = lines.slice(0, 3).join(' / ').slice(0, 140);
+      }
+
+      let rec = extractRecordFromLines(
+        lines,
         effectiveDefaultMonth,
         effectiveDefaultYear,
         file.name
       );
-    }
 
-    if (!rec) continue;
+      // Fallback: if two-up crop failed to extract rows, retry the full page
+      if (!rec && spansToParse !== allSpans) {
+        const fullLines = groupSpansIntoLines(allSpans);
+        rec = extractRecordFromLines(
+          fullLines,
+          effectiveDefaultMonth,
+          effectiveDefaultYear,
+          file.name
+        );
+      }
 
-    const normName = normalizeRecordNameKey(rec.employeeName);
-    if (normName) {
-      const key = `${normName}_${rec.month}_${rec.year}`;
-      const existingIdx = recordIndexByKey.get(key);
-      if (existingIdx !== undefined) {
-        mergeRecordEntries(records[existingIdx], rec);
+      if (!rec) continue;
+
+      const normName = normalizeRecordNameKey(rec.employeeName);
+      if (normName) {
+        const key = `${normName}_${rec.month}_${rec.year}`;
+        const existingIdx = recordIndexByKey.get(key);
+        if (existingIdx !== undefined) {
+          mergeRecordEntries(records[existingIdx], rec);
+        } else {
+          recordIndexByKey.set(key, records.length);
+          records.push(rec);
+        }
+      } else if (records.length > 0) {
+        const prev = records[records.length - 1];
+        const prevMaxDay =
+          prev.entries.length > 0 ? Math.max(...prev.entries.map((e) => e.day)) : 0;
+        const currMinDay =
+          rec.entries.length > 0 ? Math.min(...rec.entries.map((e) => e.day)) : 0;
+        const looksLikeContinuation =
+          prevMaxDay <= 18 && currMinDay >= 15 && currMinDay > prevMaxDay;
+        if (looksLikeContinuation && mergeRecordEntries(prev, rec)) {
+          continue;
+        }
+        records.push(rec);
       } else {
-        recordIndexByKey.set(key, records.length);
         records.push(rec);
       }
-    } else if (records.length > 0) {
-      const prev = records[records.length - 1];
-      const prevMaxDay =
-        prev.entries.length > 0 ? Math.max(...prev.entries.map((e) => e.day)) : 0;
-      const currMinDay =
-        rec.entries.length > 0 ? Math.min(...rec.entries.map((e) => e.day)) : 0;
-      const looksLikeContinuation =
-        prevMaxDay <= 18 && currMinDay >= 15 && currMinDay > prevMaxDay;
-      if (looksLikeContinuation && mergeRecordEntries(prev, rec)) {
-        continue;
-      }
-      records.push(rec);
-    } else {
-      records.push(rec);
     }
-  }
 
-  return {
-    hasSelectableText: totalTextItems >= 12,
-    pageCount: pdf.numPages,
-    sampleText,
-    records,
-  };
+    return {
+      hasSelectableText: totalTextItems >= 12,
+      pageCount: pdf.numPages,
+      sampleText,
+      records,
+    };
+  } finally {
+    await loadingTask.destroy().catch(() => {});
+  }
 }

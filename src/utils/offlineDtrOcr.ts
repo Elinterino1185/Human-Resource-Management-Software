@@ -1,7 +1,10 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { createWorker, type Worker } from 'tesseract.js';
+import { createWorker, PSM, type Worker } from 'tesseract.js';
 import type { ParsedDtrRecordFromApi } from '../types/dtr';
-import { extractRecordFromLines } from './offlineDtrPdfParser';
+import {
+  cleanOcrTextLines,
+  extractRecordFromLines,
+} from './offlineDtrPdfParser';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
@@ -9,7 +12,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 ).href;
 
 const MAX_OCR_PAGES = 6;
-const MAX_CANVAS_DIMENSION = 2200;
+const MAX_CANVAS_DIMENSION = 2400;
 const WORKER_IDLE_TIMEOUT_MS = 60_000;
 
 let sharedWorkerPromise: Promise<Worker> | null = null;
@@ -38,6 +41,8 @@ async function getOcrWorker(): Promise<Worker> {
       const worker = await createWorker('eng');
       await worker.setParameters({
         preserve_interword_spaces: '1',
+        // Treat structured Form 48 tables as a uniform block read straight left-to-right
+        tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
       });
       return worker;
     })().catch((err) => {
@@ -49,8 +54,8 @@ async function getOcrWorker(): Promise<Worker> {
 }
 
 /**
- * Serializes OCR calls onto a single WASM worker to avoid exhausting RAM
- * when schools drop 40+ scanned Form 48 PDFs at once.
+ * Serializes OCR calls onto a single WASM worker so RAM stays flat
+ * even when dropping 40+ scanned Form 48 PDFs at once.
  */
 function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
   const next = ocrQueue.then(fn, fn);
@@ -58,16 +63,53 @@ function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function boostCanvasContrast(canvas: HTMLCanvasElement): void {
-  const ctx = canvas.getContext('2d');
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+/**
+ * Gentle grayscale percentile stretch preserves thin ink digits on scanned DTRs
+ * instead of clipping faint strokes to pure white.
+ */
+function normalizeCanvasForOcr(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   try {
     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const d = imgData.data;
+    const hist = new Uint32Array(256);
+    const totalPixels = Math.floor(d.length / 4);
+    for (let i = 0; i < d.length; i += 4) {
+      const gray = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      hist[gray] += 1;
+    }
+
+    const lowTarget = Math.floor(totalPixels * 0.015);
+    const highTarget = Math.floor(totalPixels * 0.90);
+    let acc = 0;
+    let low = 0;
+    let high = 255;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= lowTarget) {
+        low = v;
+        break;
+      }
+    }
+    acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= highTarget) {
+        high = v;
+        break;
+      }
+    }
+
+    const range = Math.max(40, high - low);
     for (let i = 0; i < d.length; i += 4) {
       const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      // Gentle linear contrast boost keeps faint thermal/ink timestamps sharp
-      const stretched = Math.max(0, Math.min(255, (gray - 128) * 1.45 + 140));
+      const stretched = Math.max(0, Math.min(255, ((gray - low) * 255) / range));
       d[i] = stretched;
       d[i + 1] = stretched;
       d[i + 2] = stretched;
@@ -76,6 +118,85 @@ function boostCanvasContrast(canvas: HTMLCanvasElement): void {
   } catch {
     // Ignore if canvas pixel access is unavailable
   }
+}
+
+/**
+ * Detects a vertical white gutter in the central band [42%, 58%] of a page,
+ * which indicates two side-by-side DepEd Form 48 copies printed on one sheet.
+ * Cropping the left copy alone doubles effective DPI AND roughly doubles OCR speed.
+ */
+function detectTwoUpVerticalGutterX(canvas: HTMLCanvasElement): number | null {
+  if (canvas.width < canvas.height * 0.85) return null;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  try {
+    const startX = Math.floor(canvas.width * 0.42);
+    const endX = Math.floor(canvas.width * 0.58);
+    const sampleYStart = Math.floor(canvas.height * 0.15);
+    const sampleHeight = Math.floor(canvas.height * 0.7);
+    const bandW = endX - startX;
+    if (bandW <= 8 || sampleHeight <= 40) return null;
+
+    const data = ctx.getImageData(startX, sampleYStart, bandW, sampleHeight).data;
+    // Measure average darkness per column inside the middle band
+    const colDark = new Float32Array(bandW);
+    for (let y = 0; y < sampleHeight; y += 2) {
+      const rowOffset = y * bandW * 4;
+      for (let x = 0; x < bandW; x++) {
+        const idx = rowOffset + x * 4;
+        const lum = data[idx];
+        if (lum < 215) colDark[x] += 1;
+      }
+    }
+
+    const sampleRows = Math.ceil(sampleHeight / 2);
+    // Find the cleanest near-empty vertical strip at least 1.5% of page width wide
+    const minStripWidth = Math.max(6, Math.floor(canvas.width * 0.015));
+    let bestLen = 0;
+    let bestCenter = -1;
+    let runStart = -1;
+    for (let x = 0; x < bandW; x++) {
+      const darkRatio = colDark[x] / sampleRows;
+      if (darkRatio < 0.025) {
+        if (runStart < 0) runStart = x;
+      } else if (runStart >= 0) {
+        const len = x - runStart;
+        if (len > bestLen) {
+          bestLen = len;
+          bestCenter = runStart + Math.floor(len / 2);
+        }
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0) {
+      const len = bandW - runStart;
+      if (len > bestLen) {
+        bestLen = len;
+        bestCenter = runStart + Math.floor(len / 2);
+      }
+    }
+
+    if (bestLen >= minStripWidth && bestCenter >= 0) {
+      return startX + bestCenter;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function cropCanvasLeft(src: HTMLCanvasElement, splitX: number): HTMLCanvasElement {
+  const outW = Math.max(1, Math.min(src.width, Math.floor(splitX)));
+  const out = document.createElement('canvas');
+  out.width = outW;
+  out.height = src.height;
+  const ctx = out.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(src, 0, 0, outW, src.height, 0, 0, outW, src.height);
+  }
+  return out;
 }
 
 async function renderImageToCanvas(file: File): Promise<HTMLCanvasElement> {
@@ -98,56 +219,11 @@ async function renderImageToCanvas(file: File): Promise<HTMLCanvasElement> {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    boostCanvasContrast(canvas);
+    normalizeCanvasForOcr(canvas);
     return canvas;
   } finally {
     URL.revokeObjectURL(url);
   }
-}
-
-function cropCanvasHalf(
-  src: HTMLCanvasElement,
-  side: 'left' | 'right'
-): HTMLCanvasElement {
-  const halfW = Math.floor(src.width / 2);
-  const out = document.createElement('canvas');
-  out.width = side === 'left' ? halfW : src.width - halfW;
-  out.height = src.height;
-  const ctx = out.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, out.width, out.height);
-    ctx.drawImage(
-      src,
-      side === 'left' ? 0 : halfW,
-      0,
-      out.width,
-      src.height,
-      0,
-      0,
-      out.width,
-      src.height
-    );
-  }
-  return out;
-}
-
-function cleanOcrTextLines(rawText: string): string[] {
-  return rawText
-    .split(/\r?\n/)
-    .map((line) =>
-      line
-        .replace(/[|¦]/g, ' ')
-        // Common OCR digit-confusion fixes inside HH:MM tokens
-        .replace(/\b([0-2]?[0-9OoIl])[;:.]([0-5OoIl][0-9OoIl])\b/g, (_m, h, mm) => {
-          const cleanH = String(h).replace(/[Oo]/g, '0').replace(/[Il]/g, '1');
-          const cleanM = String(mm).replace(/[Oo]/g, '0').replace(/[Il]/g, '1');
-          return `${cleanH}:${cleanM}`;
-        })
-        .replace(/\s+/g, ' ')
-        .trim()
-    )
-    .filter(Boolean);
 }
 
 async function ocrCanvasToRecord(
@@ -157,24 +233,32 @@ async function ocrCanvasToRecord(
   defaultYear: number,
   fileName: string
 ): Promise<ParsedDtrRecordFromApi | null> {
+  const gutterX = detectTwoUpVerticalGutterX(canvas);
+  if (gutterX !== null) {
+    const leftCanvas = cropCanvasLeft(canvas, gutterX);
+    try {
+      const leftResult = await worker.recognize(leftCanvas);
+      const leftLines = cleanOcrTextLines(leftResult.data.text || '');
+      const leftRec = extractRecordFromLines(
+        leftLines,
+        defaultMonth,
+        defaultYear,
+        fileName
+      );
+      if (leftRec && leftRec.entries.length >= 5) {
+        leftRec.note = 'Parsed via built-in OCR (left Form 48 copy)';
+        return leftRec;
+      }
+    } finally {
+      releaseCanvas(leftCanvas);
+    }
+  }
+
   const {
     data: { text },
   } = await worker.recognize(canvas);
   const lines = cleanOcrTextLines(text || '');
-  let rec = extractRecordFromLines(lines, defaultMonth, defaultYear, fileName);
-
-  // Many DepEd Form 48 PDFs place two identical copies side-by-side on one sheet.
-  // If full-page OCR yielded few rows on a landscape/wide scan, try the left half alone.
-  if ((!rec || rec.entries.length < 4) && canvas.width >= canvas.height * 0.85) {
-    const leftCanvas = cropCanvasHalf(canvas, 'left');
-    const leftResult = await worker.recognize(leftCanvas);
-    const leftLines = cleanOcrTextLines(leftResult.data.text || '');
-    const leftRec = extractRecordFromLines(leftLines, defaultMonth, defaultYear, fileName);
-    if (leftRec && (!rec || leftRec.entries.length > rec.entries.length)) {
-      rec = leftRec;
-    }
-  }
-
+  const rec = extractRecordFromLines(lines, defaultMonth, defaultYear, fileName);
   if (rec) {
     rec.note = 'Parsed via built-in OCR';
   }
@@ -195,47 +279,59 @@ export async function parseDtrFileWithLocalOcr(
     try {
       if (!isPdf) {
         const canvas = await renderImageToCanvas(file);
-        const rec = await ocrCanvasToRecord(
-          worker,
-          canvas,
-          defaultMonth,
-          defaultYear,
-          file.name
-        );
-        if (rec) records.push(rec);
+        try {
+          const rec = await ocrCanvasToRecord(
+            worker,
+            canvas,
+            defaultMonth,
+            defaultYear,
+            file.name
+          );
+          if (rec) records.push(rec);
+        } finally {
+          releaseCanvas(canvas);
+        }
         return records;
       }
 
       const buffer = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
-      const pagesToRead = Math.min(pdf.numPages, MAX_OCR_PAGES);
+      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+      const pdf = await loadingTask.promise;
+      try {
+        const pagesToRead = Math.min(pdf.numPages, MAX_OCR_PAGES);
+        for (let p = 1; p <= pagesToRead; p++) {
+          const page = await pdf.getPage(p);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const maxSide = Math.max(baseViewport.width, baseViewport.height, 1);
+          const scale = Math.min(2.6, MAX_CANVAS_DIMENSION / maxSide);
+          const viewport = page.getViewport({ scale });
 
-      for (let p = 1; p <= pagesToRead; p++) {
-        const page = await pdf.getPage(p);
-        const baseViewport = page.getViewport({ scale: 1 });
-        const maxSide = Math.max(baseViewport.width, baseViewport.height, 1);
-        const scale = Math.min(2.2, MAX_CANVAS_DIMENSION / maxSide);
-        const viewport = page.getViewport({ scale });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(viewport.width));
+          canvas.height = Math.max(1, Math.round(viewport.height));
+          try {
+            const ctx = canvas.getContext('2d');
+            if (!ctx) continue;
 
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(viewport.width));
-        canvas.height = Math.max(1, Math.round(viewport.height));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) continue;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+            normalizeCanvasForOcr(canvas);
 
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-        boostCanvasContrast(canvas);
-
-        const rec = await ocrCanvasToRecord(
-          worker,
-          canvas,
-          defaultMonth,
-          defaultYear,
-          file.name
-        );
-        if (rec) records.push(rec);
+            const rec = await ocrCanvasToRecord(
+              worker,
+              canvas,
+              defaultMonth,
+              defaultYear,
+              file.name
+            );
+            if (rec) records.push(rec);
+          } finally {
+            releaseCanvas(canvas);
+          }
+        }
+      } finally {
+        await loadingTask.destroy().catch(() => {});
       }
       return records;
     } finally {

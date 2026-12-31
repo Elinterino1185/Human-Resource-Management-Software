@@ -583,6 +583,7 @@ export function createEmployeeRouter(
           remarks: str(b.remarks, 500),
           uploadedBy: `${profile?.fullName || s.employeeName} (Self-Service)`,
         });
+        b.fileDataUrl = undefined;
 
         res.status(201).json({ item: created });
       } catch (err) {
@@ -1154,6 +1155,7 @@ export function createEmployeeRouter(
           attachmentSizeBytes: attCheck.approxBytes,
           attachmentDataUrl: rawAtt,
         });
+        b.attachmentDataUrl = undefined;
         res.status(201).json({ item: created });
       } catch (err) {
         res.status(500).json({

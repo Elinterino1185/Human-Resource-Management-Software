@@ -114,7 +114,7 @@ export function createReportHistorySnapshot(params: {
   const defaultTitle = `${MONTH_NAMES[params.month - 1] || 'Month'} ${params.year} — Payroll Report`;
   const trimmedTitle = (params.title || '').trim() || defaultTitle;
 
-  // Omit duplicate large raster logo & employee portrait blobs inside snapshots to preserve browser storage quota
+  // Omit duplicate large raster logo, employee portrait, & source PDF blobs inside snapshots
   const settingsWithoutLogo: SchoolSettings = {
     ...cloneDeep(params.settings),
     schoolLogoDataUrl: undefined,
@@ -123,6 +123,15 @@ export function createReportHistorySnapshot(params: {
     ...emp,
     photoDataUrl: undefined,
   }));
+  const cleanMonthSheets: Record<string, EmployeeMonthlySheet> = {};
+  for (const [empId, sheet] of Object.entries(cloneDeep(params.monthSheets || {}))) {
+    if (sheet && sheet.sourceFileDataUrl) {
+      const { sourceFileDataUrl: _drop, ...rest } = sheet;
+      cleanMonthSheets[empId] = rest;
+    } else if (sheet) {
+      cleanMonthSheets[empId] = sheet;
+    }
+  }
 
   return {
     id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -134,7 +143,7 @@ export function createReportHistorySnapshot(params: {
     note: params.note?.trim() || undefined,
     autoSaved: params.autoSaved,
     employees: employeesWithoutPhotos,
-    monthSheets: cloneDeep(params.monthSheets),
+    monthSheets: cleanMonthSheets,
     settingsSnapshot: settingsWithoutLogo,
     dataSetStartRow: params.dataSetStartRow,
     dataSetEndRow: params.dataSetEndRow,

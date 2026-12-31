@@ -343,6 +343,113 @@ function ensureSchema(db: Database): void {
   ]);
 }
 
+function stripSourceDataUrlFromMonthObj(
+  monthSheets: Record<string, unknown>
+): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [empId, rawSheet] of Object.entries(monthSheets || {})) {
+    if (rawSheet && typeof rawSheet === 'object' && 'sourceFileDataUrl' in rawSheet) {
+      const { sourceFileDataUrl: _drop, ...rest } = rawSheet as Record<string, unknown>;
+      cleaned[empId] = rest;
+    } else {
+      cleaned[empId] = rawSheet;
+    }
+  }
+  return cleaned;
+}
+
+function stripLargeBlobsFromSnapshotObj(
+  snapshot: SnapshotRecordInput & Record<string, unknown>
+): SnapshotRecordInput & Record<string, unknown> {
+  const rawMonthSheets = snapshot.monthSheets;
+  if (!rawMonthSheets || typeof rawMonthSheets !== 'object') {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    monthSheets: stripSourceDataUrlFromMonthObj(rawMonthSheets as Record<string, unknown>),
+  };
+}
+
+function compactLegacyBlobsIfNeeded(db: Database): boolean {
+  let mutated = false;
+  const sheetsStmt = db.prepare(
+    "SELECT month_key, sheets_json FROM monthly_sheets WHERE sheets_json LIKE '%sourceFileDataUrl%'"
+  );
+  const sheetUpdates: [string, string][] = [];
+  try {
+    while (sheetsStmt.step()) {
+      const row = sheetsStmt.get();
+      const mKey = String(row[0] || '');
+      try {
+        const parsed = JSON.parse(String(row[1] || '{}')) as Record<string, unknown>;
+        const cleaned = stripSourceDataUrlFromMonthObj(parsed);
+        const nextJson = JSON.stringify(cleaned);
+        if (nextJson.length < String(row[1] || '').length) {
+          sheetUpdates.push([nextJson, mKey]);
+        }
+      } catch {
+        // Ignore malformed JSON row
+      }
+    }
+  } finally {
+    sheetsStmt.free();
+  }
+
+  if (sheetUpdates.length > 0) {
+    const upd = db.prepare('UPDATE monthly_sheets SET sheets_json = ? WHERE month_key = ?');
+    try {
+      for (const [jsonStr, mKey] of sheetUpdates) {
+        upd.run([jsonStr, mKey]);
+      }
+    } finally {
+      upd.free();
+    }
+    mutated = true;
+  }
+
+  const histStmt = db.prepare(
+    "SELECT id, snapshot_json FROM report_history WHERE snapshot_json LIKE '%sourceFileDataUrl%'"
+  );
+  const histUpdates: [string, string][] = [];
+  try {
+    while (histStmt.step()) {
+      const row = histStmt.get();
+      const id = String(row[0] || '');
+      try {
+        const parsed = JSON.parse(String(row[1] || '{}')) as SnapshotRecordInput &
+          Record<string, unknown>;
+        const cleaned = stripLargeBlobsFromSnapshotObj(parsed);
+        const nextJson = JSON.stringify(cleaned);
+        if (nextJson.length < String(row[1] || '').length) {
+          histUpdates.push([nextJson, id]);
+        }
+      } catch {
+        // Ignore malformed JSON snapshot
+      }
+    }
+  } finally {
+    histStmt.free();
+  }
+
+  if (histUpdates.length > 0) {
+    const upd = db.prepare('UPDATE report_history SET snapshot_json = ? WHERE id = ?');
+    try {
+      for (const [jsonStr, id] of histUpdates) {
+        upd.run([jsonStr, id]);
+      }
+    } finally {
+      upd.free();
+    }
+    mutated = true;
+  }
+
+  if (mutated) {
+    db.run('VACUUM');
+  }
+  return mutated;
+}
+
 function persistDbAtomic(): void {
   if (!dbInstance || !dbFilePath || !dbDataDir) return;
   if (!dbFilePath.startsWith(dbDataDir + path.sep)) {
@@ -351,7 +458,8 @@ function persistDbAtomic(): void {
   if (!fs.existsSync(dbDataDir)) {
     fs.mkdirSync(dbDataDir, { recursive: true });
   }
-  const bytes = Buffer.from(dbInstance.export());
+  // Write Uint8Array directly to avoid duplicating the entire SQLite buffer in Node heap
+  const bytes = dbInstance.export();
   const tmpPath = `${dbFilePath}.tmp`;
   fs.writeFileSync(tmpPath, bytes);
   fs.renameSync(tmpPath, dbFilePath);
@@ -383,8 +491,9 @@ export async function initSqliteStore(dataDir: string): Promise<void> {
         ? new sqlStatic.Database(new Uint8Array(existingBytes))
         : new sqlStatic.Database();
       ensureSchema(db);
+      const compacted = compactLegacyBlobsIfNeeded(db);
       dbInstance = db;
-      if (!existingBytes) {
+      if (!existingBytes || compacted) {
         persistDbAtomic();
       }
       return db;
@@ -618,7 +727,13 @@ export async function saveSqliteMonthSheets(
          updated_at = excluded.updated_at`
     );
     try {
-      upsertStmt.run([monthKey, year, month, JSON.stringify(monthSheets), now]);
+      upsertStmt.run([
+        monthKey,
+        year,
+        month,
+        JSON.stringify(stripSourceDataUrlFromMonthObj(monthSheets)),
+        now,
+      ]);
     } finally {
       upsertStmt.free();
     }
@@ -648,7 +763,7 @@ export async function saveAllSqliteSheets(
           mKey,
           Number(match[1]),
           Number(match[2]),
-          JSON.stringify(monthSheets),
+          JSON.stringify(stripSourceDataUrlFromMonthObj(monthSheets)),
           now,
         ]);
       }
@@ -702,7 +817,7 @@ export async function upsertSqliteHistorySnapshot(
       snapshot.autoSaved ? 1 : 0,
       snapshot.createdAt,
       snapshot.updatedAt,
-      JSON.stringify(snapshot),
+      JSON.stringify(stripLargeBlobsFromSnapshotObj(snapshot)),
     ]);
   } finally {
     stmt.free();
@@ -729,8 +844,9 @@ export async function exportSqliteDatabaseBuffer(): Promise<{
 }> {
   const db = await getDb();
   persistDbAtomic();
+  const exported = db.export();
   return {
-    buffer: Buffer.from(db.export()),
+    buffer: Buffer.from(exported.buffer, exported.byteOffset, exported.byteLength),
     fileName: DB_FILENAME,
   };
 }

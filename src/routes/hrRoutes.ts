@@ -324,6 +324,7 @@ export function createHrRouter(
         remarks: str(b.remarks, 500),
         uploadedBy: str(b.uploadedBy, 100) || 'HR Administrator',
       });
+      b.fileDataUrl = undefined;
 
       res.status(201).json({ item: created });
     } catch (err) {
@@ -1291,6 +1292,7 @@ export function createHrRouter(
         fileDataUrl: rawFile,
         uploadedBy: str(b.uploadedBy, 140) || 'HR Administrator',
       });
+      b.fileDataUrl = undefined;
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({

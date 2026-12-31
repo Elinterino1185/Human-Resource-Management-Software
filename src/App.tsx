@@ -1252,10 +1252,20 @@ export default function App() {
         ...emp,
         photoDataUrl: undefined,
       })),
-      monthSheets: JSON.parse(JSON.stringify(activeMonthSheets)) as Record<
-        string,
-        EmployeeMonthlySheet
-      >,
+      monthSheets: Object.fromEntries(
+        Object.entries(
+          JSON.parse(JSON.stringify(activeMonthSheets)) as Record<
+            string,
+            EmployeeMonthlySheet
+          >
+        ).map(([empId, sheet]) => {
+          if (sheet && sheet.sourceFileDataUrl) {
+            const { sourceFileDataUrl: _drop, ...rest } = sheet;
+            return [empId, rest];
+          }
+          return [empId, sheet];
+        })
+      ),
       settingsSnapshot: {
         ...(JSON.parse(JSON.stringify(settings)) as SchoolSettings),
         schoolLogoDataUrl: undefined,

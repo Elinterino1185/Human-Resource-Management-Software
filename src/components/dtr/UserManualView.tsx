@@ -1121,7 +1121,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           {
             lead: 'Signed out mid-upload with "No administrator account exists yet"',
             detail:
-              'This happens when a free Render server restarts or finishes a new deployment while you are working (its temporary disk resets), or when the desktop app temporarily switches to your separate Local PC workspace because the cloud site could not be reached. DTR saves are now lightweight so bulk uploads no longer overload free Render memory, and login files save crash-safely. If the app ever falls back to your Local PC workspace, a notice tells you right away so you can reconnect under School Settings → Desktop Portal Mode. To keep your Admin login permanent across Render restarts, add ADMIN_USERNAME and ADMIN_PASSWORD inside Render → Environment.',
+              'This happens when a free Render server restarts or finishes a new deployment while you are working (its temporary disk resets), or when the desktop app temporarily switches to your separate Local PC workspace because the cloud site could not be reached. Both DTR saves and Report History snapshots now stay lightweight, the server uses a strict memory cap inside free 512 MB hosting, and login files save crash-safely. If the app ever falls back to your Local PC workspace, a notice tells you right away so you can reconnect under School Settings → Desktop Portal Mode. To keep your Admin login permanent across Render restarts, add ADMIN_USERNAME and ADMIN_PASSWORD inside Render → Environment.',
           },
           {
             lead: 'A scanned PDF or blurry camera photo was skipped or looks incomplete',

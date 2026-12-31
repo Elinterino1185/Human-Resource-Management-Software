@@ -69,7 +69,7 @@ app.use((_req: Request, res: Response, next: express.NextFunction) => {
   next();
 });
 const defaultJsonParser = express.json({ limit: '1mb' });
-const largeJsonParser = express.json({ limit: '150mb' });
+const largeJsonParser = express.json({ limit: '80mb' });
 const LARGE_JSON_ROUTES = new Set([
   'PUT:/api/db/workspace',
   'PUT:/api/db/sheets',
@@ -1506,7 +1506,7 @@ interface NormalizedDtrRecord {
 }
 
 // Bounded in-memory cache so re-uploading the same file returns in milliseconds
-const DTR_CACHE_MAX = 100;
+const DTR_CACHE_MAX = 40;
 const dtrParseCache = new Map<string, NormalizedDtrRecord[]>();
 
 function getCachedDtr(key: string): NormalizedDtrRecord[] | null {
@@ -1741,6 +1741,7 @@ RULES:
             mime_type: normalizedMime,
             data: base64Data,
           };
+    body.fileBase64 = undefined;
 
     const responseFormat = {
       type: 'text' as const,

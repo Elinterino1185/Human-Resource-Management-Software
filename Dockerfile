@@ -15,6 +15,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV BIND_HOST=0.0.0.0
 ENV PORT=8080
+ENV NODE_OPTIONS="--max-old-space-size=256"
 
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/server.js ./

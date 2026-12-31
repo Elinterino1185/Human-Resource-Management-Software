@@ -118,10 +118,16 @@ export async function syncAllSheetsToSqlite(
 export async function saveHistorySnapshotToSqlite(
   snapshot: ReportHistorySnapshot
 ): Promise<SqliteDbStats> {
+  const lightSnapshot: ReportHistorySnapshot = snapshot.monthSheets
+    ? {
+        ...snapshot,
+        monthSheets: stripSourceDataUrlFromMonth(snapshot.monthSheets),
+      }
+    : snapshot;
   const res = await authFetch('/api/db/history', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ snapshot }),
+    body: JSON.stringify({ snapshot: lightSnapshot }),
   });
   const data = await parseResponseJson<{ ok: boolean; dbStats: SqliteDbStats }>(
     res,

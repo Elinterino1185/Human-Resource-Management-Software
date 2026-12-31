@@ -573,7 +573,15 @@ export async function createHr201DocumentSqlite(input: {
     throw err;
   }
   commitSqliteChanges();
-  const row = oneRow(db, 'SELECT * FROM hr_201_documents WHERE id = ?', [newId]);
+  const row = oneRow(
+    db,
+    `SELECT id, employee_key, employee_name, category, document_title, document_number,
+            date_issued, expiry_date, file_name, mime_type, file_size_bytes,
+            (length(file_data_url) > 0) AS has_file,
+            verification_status, remarks, uploaded_by, created_at
+     FROM hr_201_documents WHERE id = ?`,
+    [newId]
+  );
   if (!row) throw new Error('Failed to load created 201 document.');
   return mapDoc(row);
 }
@@ -615,7 +623,15 @@ export async function updateHr201DocumentStatusSqlite(
       id,
     ]);
   }
-  const updated = oneRow(db, 'SELECT * FROM hr_201_documents WHERE id = ?', [id]);
+  const updated = oneRow(
+    db,
+    `SELECT id, employee_key, employee_name, category, document_title, document_number,
+            date_issued, expiry_date, file_name, mime_type, file_size_bytes,
+            (length(file_data_url) > 0) AS has_file,
+            verification_status, remarks, uploaded_by, created_at
+     FROM hr_201_documents WHERE id = ?`,
+    [id]
+  );
   if (!updated) return null;
   commitSqliteChanges();
   return mapDoc(updated);

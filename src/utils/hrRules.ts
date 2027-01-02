@@ -896,6 +896,14 @@ export function getStatusLabelClass(status: string): string {
   }
 }
 
+export const DEFAULT_SCHOOL_FOOTER = {
+  schoolMotto: 'TNHS: Building Character, Cultivating Success.',
+  schoolAddress: 'Zone 5, Tinawagan, Tigaon, Camarines Sur',
+  schoolEmail: '302029@deped.gov.ph',
+  schoolPhone: '09209441419',
+  schoolFacebook: 'https://www.facebook.com/TinawaganNationalHighSchool',
+} as const;
+
 export function buildSchoolHeaderFromSettings(s: SchoolSettings): SchoolHeaderInfo {
   return {
     schoolName: s.schoolName,

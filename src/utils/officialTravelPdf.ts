@@ -1,15 +1,17 @@
 import { jsPDF } from 'jspdf';
 import type {
+  HrDocumentRequest,
   HrLocatorSlip,
   HrTravelAuthority,
   SchoolHeaderInfo,
 } from '../types/hr';
 import {
+  DEFAULT_SCHOOL_FOOTER,
   formatPeso,
   formatShortDateRange,
   formatShortMonthDate,
   isApprovedForOfficialForm,
-} from './hrRules';
+} from './hrRules.ts';
 import { loadDepEdSealDataUrl } from './depedSeal';
 
 // A4 Portrait in points (210mm x 297mm)
@@ -35,6 +37,126 @@ export function buildTravelAuthorityPdfFilename(travel: HrTravelAuthority): stri
   const emp = sanitizeFileSegment(travel.employeeName) || 'EMPLOYEE';
   const ctrl = sanitizeFileSegment(travel.controlNo) || travel.startDate || 'TRAVEL';
   return `Travel_Authority_${emp}_${ctrl}.pdf`;
+}
+
+export function buildCertificatePdfFilename(request: HrDocumentRequest): string {
+  const emp = sanitizeFileSegment(request.employeeName) || 'EMPLOYEE';
+  const ctrl = sanitizeFileSegment(request.controlNo) || 'CERT';
+  const kind =
+    request.docType === 'Certificate of Employment With Compensation'
+      ? 'COE_With_Compensation'
+      : request.docType === 'Certificate of First Day of Service'
+      ? 'Certificate_First_Day'
+      : 'Certificate_of_Employment';
+  return `${kind}_${emp}_${ctrl}.pdf`;
+}
+
+function formatEmploymentStatusWord(raw?: string): string {
+  const val = String(raw || '').trim();
+  if (!val) return 'permanent';
+  const upper = val.toUpperCase();
+  if (upper === 'P' || upper === 'PERM') return 'permanent';
+  if (upper === 'C' || upper === 'CAS') return 'casual';
+  if (upper === 'T' || upper === 'TEMP') return 'temporary';
+  if (upper === 'S' || upper === 'SUB') return 'substitute';
+  if (upper === 'JO') return 'job order';
+  return val.toLowerCase();
+}
+
+function formatPurposeClause(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'official reference purposes';
+  if (/\bpurposes?\.?$/i.test(clean)) return clean.replace(/\.+$/, '');
+  return `${clean} purposes`;
+}
+
+function formatSignatoryDisplayName(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'SCHOOL HEAD';
+  // Preserve mixed-case suffixes like "PhD" while keeping all-lowercase entries capitalized
+  if (clean === clean.toLowerCase()) return clean.toUpperCase();
+  return clean;
+}
+
+function formatSchoolDisplayName(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'Tinawagan National High School';
+  if (clean === clean.toUpperCase() && clean.length > 4) {
+    return clean
+      .toLowerCase()
+      .replace(/\b([a-z])/g, (_, ch: string) => ch.toUpperCase())
+      .replace(/\b(Ng|Na|Sa|Of|And|The|For|In|At)\b/g, (w) => w.toLowerCase());
+  }
+  return clean;
+}
+
+interface RichSegment {
+  text: string;
+  bold?: boolean;
+}
+
+/**
+ * Draws an indented paragraph containing mixed bold and regular inline spans
+ * wrapped cleanly inside maxWidth.
+ */
+function drawRichParagraph(
+  doc: jsPDF,
+  segments: RichSegment[],
+  x: number,
+  startY: number,
+  maxWidth: number,
+  lineHeight: number,
+  firstLineIndent: number
+): number {
+  const tokens: { text: string; bold: boolean; isSpace: boolean }[] = [];
+  for (const seg of segments) {
+    const parts = seg.text.split(/(\s+)/);
+    for (const part of parts) {
+      if (!part) continue;
+      tokens.push({
+        text: part,
+        bold: Boolean(seg.bold),
+        isSpace: /^\s+$/.test(part),
+      });
+    }
+  }
+
+  let curY = startY;
+  let lineTokens: typeof tokens = [];
+  let curW = 0;
+  let isFirstLine = true;
+
+  const flushLine = () => {
+    while (lineTokens.length && lineTokens[lineTokens.length - 1].isSpace) {
+      lineTokens.pop();
+    }
+    let drawX = x + (isFirstLine ? firstLineIndent : 0);
+    for (const tk of lineTokens) {
+      doc.setFont('helvetica', tk.bold ? 'bold' : 'normal');
+      doc.text(tk.text, drawX, curY);
+      drawX += doc.getTextWidth(tk.text);
+    }
+    curY += lineHeight;
+    lineTokens = [];
+    curW = 0;
+    isFirstLine = false;
+  };
+
+  for (const tk of tokens) {
+    doc.setFont('helvetica', tk.bold ? 'bold' : 'normal');
+    const w = doc.getTextWidth(tk.text);
+    const limit = isFirstLine ? maxWidth - firstLineIndent : maxWidth;
+    if (tk.isSpace && lineTokens.length === 0) continue;
+    if (!tk.isSpace && curW + w > limit && lineTokens.length > 0) {
+      flushLine();
+    }
+    lineTokens.push(tk);
+    curW += w;
+  }
+  if (lineTokens.length > 0) {
+    flushLine();
+  }
+  return curY;
 }
 
 function fitTextSingleLine(doc: jsPDF, text: string, maxWidth: number): string {
@@ -173,14 +295,11 @@ function drawDepEdFooter(
     header.schoolLogoDataUrl && header.schoolLogoDataUrl.startsWith('data:image/')
       ? header.schoolLogoDataUrl
       : '';
-  const hasFooterText = Boolean(
-    header.schoolMotto ||
-      header.schoolAddress ||
-      header.schoolEmail ||
-      header.schoolPhone ||
-      header.schoolFacebook
-  );
-  if (!hasFooterText && !customLogo && !sealDataUrl) return;
+  const motto = header.schoolMotto?.trim() || DEFAULT_SCHOOL_FOOTER.schoolMotto;
+  const address = header.schoolAddress?.trim() || DEFAULT_SCHOOL_FOOTER.schoolAddress;
+  const email = header.schoolEmail?.trim() || DEFAULT_SCHOOL_FOOTER.schoolEmail;
+  const phone = header.schoolPhone?.trim() || DEFAULT_SCHOOL_FOOTER.schoolPhone;
+  const facebook = header.schoolFacebook?.trim() || DEFAULT_SCHOOL_FOOTER.schoolFacebook;
 
   const ruleY = A4_HEIGHT - 68;
   doc.setDrawColor(NAVY_HEX);
@@ -214,11 +333,9 @@ function drawDepEdFooter(
   doc.setTextColor(0, 0, 0);
   doc.setFontSize(7.6);
 
-  if (header.schoolMotto) {
-    doc.setFont('helvetica', 'bolditalic');
-    doc.text(fitTextSingleLine(doc, header.schoolMotto, A4_WIDTH - textX - 36), textX, ty);
-    ty += 8.8;
-  }
+  doc.setFont('helvetica', 'bolditalic');
+  doc.text(fitTextSingleLine(doc, motto, A4_WIDTH - textX - 36), textX, ty);
+  ty += 8.8;
 
   const drawContact = (label: string, value: string, underlineValue = false) => {
     doc.setFont('helvetica', 'bold');
@@ -235,10 +352,10 @@ function drawDepEdFooter(
     ty += 8.6;
   };
 
-  if (header.schoolAddress) drawContact('Address', header.schoolAddress);
-  if (header.schoolEmail) drawContact('Email', header.schoolEmail);
-  if (header.schoolPhone) drawContact('Cellphone Number', header.schoolPhone);
-  if (header.schoolFacebook) drawContact('Facebook Page', header.schoolFacebook, true);
+  drawContact('Address', address);
+  drawContact('Email', email);
+  drawContact('Cellphone Number', phone);
+  drawContact('Facebook Page', facebook, true);
 }
 
 async function prepareHeaderAssets(header: SchoolHeaderInfo) {
@@ -822,5 +939,256 @@ export async function buildTravelAuthorityPdfBlob(
   return {
     blob: doc.output('blob'),
     filename: buildTravelAuthorityPdfFilename(travel),
+  };
+}
+
+export function buildCertificatePdfDoc(
+  request: HrDocumentRequest,
+  header: SchoolHeaderInfo,
+  options: {
+    employeeCompensation?: { basicMonthlySalary: number; peraAca: number };
+    employeeStatus?: string;
+  } = {},
+  assets: {
+    sealDataUrl: string | null;
+    republikaImg: { dataUrl: string; widthPt: number; heightPt: number } | null;
+    kagawaranImg: { dataUrl: string; widthPt: number; heightPt: number } | null;
+    titleImg?: { dataUrl: string; widthPt: number; heightPt: number } | null;
+    subtitleImg?: { dataUrl: string; widthPt: number; heightPt: number } | null;
+  } = { sealDataUrl: null, republikaImg: null, kagawaranImg: null }
+): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+    compress: true,
+  });
+
+  const left = 64;
+  const contentW = A4_WIDTH - left * 2;
+  const centerX = A4_WIDTH / 2;
+
+  let y = drawDepEdLetterhead(doc, header, assets);
+  y += 38;
+
+  const isWithComp = request.docType === 'Certificate of Employment With Compensation';
+  const isFirstDay = request.docType === 'Certificate of First Day of Service';
+  const mainTitle = isFirstDay
+    ? 'Certificate of First Day of Service'
+    : request.docType === 'Others' && request.otherDocType.trim()
+    ? request.otherDocType.trim()
+    : 'Certificate of Employment';
+
+  // Centered Old English title (NO underline — matches uploaded COE template)
+  if (assets.titleImg) {
+    const { widthPt: w, heightPt: h } = assets.titleImg;
+    doc.addImage(assets.titleImg.dataUrl, 'PNG', centerX - w / 2, y, w, h);
+    y += h + (isWithComp ? 2 : 28);
+  } else {
+    doc.setFont('times', 'bold');
+    doc.setFontSize(26);
+    doc.setTextColor(0, 0, 0);
+    doc.text(fitTextSingleLine(doc, mainTitle, contentW), centerX, y + 20, { align: 'center' });
+    y += isWithComp ? 28 : 50;
+  }
+
+  if (isWithComp) {
+    if (assets.subtitleImg) {
+      const { widthPt: w, heightPt: h } = assets.subtitleImg;
+      doc.addImage(assets.subtitleImg.dataUrl, 'PNG', centerX - w / 2, y, w, h);
+      y += h + 22;
+    } else {
+      doc.setFont('times', 'bold');
+      doc.setFontSize(17);
+      doc.text('with Compensation', centerX, y + 12, { align: 'center' });
+      y += 36;
+    }
+  }
+
+  const schoolName = formatSchoolDisplayName(header.schoolName);
+  const empName = (request.employeeName || '').trim() || 'EMPLOYEE NAME';
+  const positionTitle = (request.positionTitle || '').trim() || 'DepEd Personnel';
+  const statusWord = formatEmploymentStatusWord(options.employeeStatus);
+  const firstDayText = request.firstDayOfService
+    ? formatShortMonthDate(request.firstDayOfService)
+    : 'the date recorded in the school 201 file';
+  const issuedDate = formatShortMonthDate(
+    (request.processedAt || request.createdAt || new Date().toISOString()).slice(0, 10)
+  );
+  const purposeClause = formatPurposeClause(request.purpose);
+
+  // Salutation
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(11.5);
+  doc.setTextColor(0, 0, 0);
+  doc.text('To whom it may concern:', left, y);
+  y += 32;
+
+  const lineH = 16.8;
+  const indent = 36;
+
+  if (isFirstDay) {
+    y = drawRichParagraph(
+      doc,
+      [
+        { text: 'This is to certify that ' },
+        { text: empName, bold: true },
+        { text: ' is currently employed as ' },
+        { text: positionTitle, bold: true },
+        { text: ` at ${schoolName} and officially reported for duty on ${firstDayText}, based on official school attendance and personnel records on file.` },
+      ],
+      left,
+      y,
+      contentW,
+      lineH,
+      indent
+    );
+  } else if (isWithComp) {
+    y = drawRichParagraph(
+      doc,
+      [
+        { text: 'This is to certify that ' },
+        { text: empName, bold: true },
+        { text: ' is currently employed as ' },
+        { text: positionTitle, bold: true },
+        { text: ` on ${statusWord} status at ${schoolName} from ${firstDayText} to present, receiving the following monthly and annualized compensation:` },
+      ],
+      left,
+      y,
+      contentW,
+      lineH,
+      indent
+    );
+
+    // Clean Compensation Table
+    const basicMonthly = Math.max(0, Number(options.employeeCompensation?.basicMonthlySalary) || 0);
+    const peraAca = Math.max(0, Number(options.employeeCompensation?.peraAca) || 0);
+    const monthlyGross = basicMonthly + peraAca;
+    const annualGross = monthlyGross * 12;
+
+    y += 14;
+    const tblW = contentW * 0.9;
+    const tblX = centerX - tblW / 2;
+    const col1W = tblW * 0.72;
+    const col2W = tblW - col1W;
+    const rowH = 22;
+
+    const compRows: { label: string; amount: string; bold?: boolean }[] = [
+      { label: 'Basic Monthly Salary', amount: formatPeso(basicMonthly) },
+      { label: 'Personnel Economic Relief Allowance (PERA / ACA)', amount: formatPeso(peraAca) },
+      { label: 'Gross Monthly Compensation', amount: formatPeso(monthlyGross), bold: true },
+      {
+        label: 'Estimated Gross Annual Compensation (12 Months)',
+        amount: formatPeso(annualGross),
+        bold: true,
+      },
+    ];
+
+    // Header
+    doc.setFillColor(242, 244, 247);
+    doc.rect(tblX, y, col1W, rowH, 'FD');
+    doc.rect(tblX + col1W, y, col2W, rowH, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('Compensation Component', tblX + 8, y + 14.5);
+    doc.text('Amount (PHP)', tblX + tblW - 8, y + 14.5, { align: 'right' });
+    y += rowH;
+
+    for (const r of compRows) {
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(0.7);
+      doc.rect(tblX, y, col1W, rowH);
+      doc.rect(tblX + col1W, y, col2W, rowH);
+      doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+      doc.setFontSize(10);
+      doc.text(r.label, tblX + 8, y + 14.5);
+      doc.text(r.amount, tblX + tblW - 8, y + 14.5, { align: 'right' });
+      y += rowH;
+    }
+    y += 10;
+  } else {
+    y = drawRichParagraph(
+      doc,
+      [
+        { text: 'This is to certify that ' },
+        { text: empName, bold: true },
+        { text: ' is currently employed as ' },
+        { text: positionTitle, bold: true },
+        { text: ` on ${statusWord} status at ${schoolName} from ${firstDayText} to present.` },
+      ],
+      left,
+      y,
+      contentW,
+      lineH,
+      indent
+    );
+  }
+
+  y += 14;
+  y = drawRichParagraph(
+    doc,
+    [
+      { text: `This certification is being issued on ${issuedDate}, at the request of ` },
+      { text: empName, bold: true },
+      { text: ` for ${purposeClause}.` },
+    ],
+    left,
+    y,
+    contentW,
+    lineH,
+    indent
+  );
+
+  // Single centered signatory block (NO underline — matches uploaded COE PDFs)
+  const headName = formatSignatoryDisplayName(
+    header.certifiedByName || header.approvedByName || 'SCHOOL HEAD'
+  );
+  const headTitle = header.certifiedByTitle || header.approvedByTitle || 'Secondary School Principal II';
+
+  y += isWithComp ? 62 : 84;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(headName, centerX, y, { align: 'center' });
+  y += 15;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(11);
+  doc.text(headTitle, centerX, y, { align: 'center' });
+
+  drawDepEdFooter(doc, header, assets.sealDataUrl);
+
+  return doc;
+}
+
+export async function buildCertificatePdfBlob(
+  request: HrDocumentRequest,
+  header: SchoolHeaderInfo,
+  options: {
+    employeeCompensation?: { basicMonthlySalary: number; peraAca: number };
+    employeeStatus?: string;
+  } = {}
+): Promise<{ blob: Blob; filename: string }> {
+  const isWithComp = request.docType === 'Certificate of Employment With Compensation';
+  const isFirstDay = request.docType === 'Certificate of First Day of Service';
+  const mainTitle = isFirstDay
+    ? 'Certificate of First Day of Service'
+    : request.docType === 'Others' && request.otherDocType.trim()
+    ? request.otherDocType.trim()
+    : 'Certificate of Employment';
+
+  const [baseAssets, titleImg, subtitleImg] = await Promise.all([
+    prepareHeaderAssets(header),
+    renderOldEnglishImage(mainTitle, isFirstDay ? 30 : 35),
+    isWithComp ? renderOldEnglishImage('with Compensation', 22) : Promise.resolve(null),
+  ]);
+
+  const doc = buildCertificatePdfDoc(request, header, options, {
+    ...baseAssets,
+    titleImg,
+    subtitleImg,
+  });
+
+  return {
+    blob: doc.output('blob'),
+    filename: buildCertificatePdfFilename(request),
   };
 }

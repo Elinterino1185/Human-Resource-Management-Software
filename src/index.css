@@ -666,7 +666,8 @@
 
   .hr-leave-form-sheet,
   .hr-locator-sheet,
-  .hr-travel-sheet {
+  .hr-travel-sheet,
+  .hr-certificate-sheet {
     min-height: 0 !important;
     height: 11.28in !important;
     max-height: 11.29in !important;

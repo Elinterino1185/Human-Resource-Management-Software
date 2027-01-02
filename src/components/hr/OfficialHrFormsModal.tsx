@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Download, FileText, Lock, Printer, X } from 'lucide-react';
 import { buildCsForm48PdfBlob, buildCsForm48PdfFilename } from '../../utils/csForm48Pdf';
 import {
+  buildCertificatePdfBlob,
   buildLocatorSlipPdfBlob,
   buildTravelAuthorityPdfBlob,
 } from '../../utils/officialTravelPdf';
@@ -10,6 +11,7 @@ import { DEPED_SEAL_SRC } from '../../utils/depedSeal';
 import { MONTH_NAMES } from '../../utils/dtrEngine';
 import {
   CS_FORM6_LEAVE_OPTIONS,
+  DEFAULT_SCHOOL_FOOTER,
   formatPeso,
   formatShortDateRange,
   formatShortMonthDate,
@@ -36,6 +38,7 @@ export type OfficialHrFormRecord =
       kind: 'certificate';
       data: HrDocumentRequest;
       employeeCompensation?: { basicMonthlySalary: number; peraAca: number };
+      employeeStatus?: string;
     }
   | {
       kind: 'dtr';
@@ -124,20 +127,17 @@ function DepEdTagalogLetterhead({ header }: { header: SchoolHeaderInfo }) {
 }
 
 function DepEdOfficialFooter({ header }: { header: SchoolHeaderInfo }) {
-  const hasFooterText = Boolean(
-    header.schoolMotto ||
-      header.schoolAddress ||
-      header.schoolEmail ||
-      header.schoolPhone ||
-      header.schoolFacebook
-  );
+  const motto = header.schoolMotto?.trim() || DEFAULT_SCHOOL_FOOTER.schoolMotto;
+  const address = header.schoolAddress?.trim() || DEFAULT_SCHOOL_FOOTER.schoolAddress;
+  const email = header.schoolEmail?.trim() || DEFAULT_SCHOOL_FOOTER.schoolEmail;
+  const phone = header.schoolPhone?.trim() || DEFAULT_SCHOOL_FOOTER.schoolPhone;
+  const facebook = header.schoolFacebook?.trim() || DEFAULT_SCHOOL_FOOTER.schoolFacebook;
+
   const customLogo =
     header.schoolLogoDataUrl &&
     header.schoolLogoDataUrl.startsWith('data:image/')
       ? header.schoolLogoDataUrl
       : '';
-
-  if (!hasFooterText && !customLogo) return null;
 
   return (
     <div className="mt-auto pt-3 text-black">
@@ -157,34 +157,22 @@ function DepEdOfficialFooter({ header }: { header: SchoolHeaderInfo }) {
             />
           )}
         </div>
-        {hasFooterText && (
-          <div className="font-sans text-[9.5px] leading-[1.3] text-black">
-            {header.schoolMotto && (
-              <p className="font-bold italic">{header.schoolMotto}</p>
-            )}
-            {header.schoolAddress && (
-              <p>
-                <span className="font-bold">Address:</span> {header.schoolAddress}
-              </p>
-            )}
-            {header.schoolEmail && (
-              <p>
-                <span className="font-bold">Email:</span> {header.schoolEmail}
-              </p>
-            )}
-            {header.schoolPhone && (
-              <p>
-                <span className="font-bold">Cellphone Number:</span> {header.schoolPhone}
-              </p>
-            )}
-            {header.schoolFacebook && (
-              <p>
-                <span className="font-bold">Facebook Page:</span>{' '}
-                <span className="underline">{header.schoolFacebook}</span>
-              </p>
-            )}
-          </div>
-        )}
+        <div className="font-sans text-[9.5px] leading-[1.3] text-black">
+          <p className="font-bold italic">{motto}</p>
+          <p>
+            <span className="font-bold">Address:</span> {address}
+          </p>
+          <p>
+            <span className="font-bold">Email:</span> {email}
+          </p>
+          <p>
+            <span className="font-bold">Cellphone Number:</span> {phone}
+          </p>
+          <p>
+            <span className="font-bold">Facebook Page:</span>{' '}
+            <span className="underline">{facebook}</span>
+          </p>
+        </div>
       </div>
     </div>
   );
@@ -1057,89 +1045,132 @@ function LocatorSlipSheet({
   );
 }
 
+function formatCertificateStatusLabel(raw?: string): string {
+  const val = String(raw || '').trim();
+  if (!val) return 'permanent';
+  const upper = val.toUpperCase();
+  if (upper === 'P' || upper === 'PERM') return 'permanent';
+  if (upper === 'C' || upper === 'CAS') return 'casual';
+  if (upper === 'T' || upper === 'TEMP') return 'temporary';
+  if (upper === 'S' || upper === 'SUB') return 'substitute';
+  if (upper === 'JO') return 'job order';
+  return val.toLowerCase();
+}
+
+function formatCertificatePurpose(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'official reference purposes';
+  if (/\bpurposes?\.?$/i.test(clean)) return clean.replace(/\.+$/, '');
+  return `${clean} purposes`;
+}
+
+function formatCertificateSchoolName(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'Tinawagan National High School';
+  if (clean === clean.toUpperCase() && clean.length > 4) {
+    return clean
+      .toLowerCase()
+      .replace(/\b([a-z])/g, (_, ch: string) => ch.toUpperCase())
+      .replace(/\b(Ng|Na|Sa|Of|And|The|For|In|At)\b/g, (w) => w.toLowerCase());
+  }
+  return clean;
+}
+
+function formatCertificateSignatory(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'SCHOOL HEAD';
+  if (clean === clean.toLowerCase()) return clean.toUpperCase();
+  return clean;
+}
+
 function CertificateSheet({
   request,
   header,
   employeeCompensation,
+  employeeStatus,
 }: {
   request: HrDocumentRequest;
   header: SchoolHeaderInfo;
   employeeCompensation?: { basicMonthlySalary: number; peraAca: number };
+  employeeStatus?: string;
 }) {
-  const docTitle =
-    request.docType === 'Others' && request.otherDocType.trim()
-      ? request.otherDocType.trim().toUpperCase()
-      : request.docType.toUpperCase();
-  const schoolName = header.schoolName || request.department || 'DepEd School';
+  const isWithComp = request.docType === 'Certificate of Employment With Compensation';
+  const isFirstDay = request.docType === 'Certificate of First Day of Service';
+  const mainTitle = isFirstDay
+    ? 'Certificate of First Day of Service'
+    : request.docType === 'Others' && request.otherDocType.trim()
+    ? request.otherDocType.trim()
+    : 'Certificate of Employment';
+
+  const schoolName = formatCertificateSchoolName(header.schoolName);
+  const empName = (request.employeeName || '').trim() || 'EMPLOYEE NAME';
+  const positionTitle = (request.positionTitle || '').trim() || 'DepEd Personnel';
+  const statusWord = formatCertificateStatusLabel(employeeStatus);
   const issuedDate = formatShortMonthDate(
     (request.processedAt || request.createdAt || new Date().toISOString()).slice(0, 10)
   );
   const firstDayText = request.firstDayOfService
     ? formatShortMonthDate(request.firstDayOfService)
     : 'the date recorded in the school 201 file';
+  const purposeClause = formatCertificatePurpose(request.purpose);
 
   const basicMonthly = Math.max(0, Number(employeeCompensation?.basicMonthlySalary) || 0);
   const peraAca = Math.max(0, Number(employeeCompensation?.peraAca) || 0);
   const monthlyGross = basicMonthly + peraAca;
   const annualGross = monthlyGross * 12;
 
-  const hrmoName = (header.hrmoName || header.preparedByName || 'ADMINISTRATIVE OFFICER').toUpperCase();
-  const hrmoTitle = header.hrmoTitle || header.preparedByTitle || 'Administrative Officer IV - HRMO';
-  const headName = (header.certifiedByName || header.approvedByName || 'SCHOOL HEAD').toUpperCase();
-  const headTitle = header.certifiedByTitle || header.approvedByTitle || 'Secondary School Principal';
+  const headName = formatCertificateSignatory(header.certifiedByName || header.approvedByName);
+  const headTitle =
+    header.certifiedByTitle || header.approvedByTitle || 'Secondary School Principal II';
 
   return (
-    <div className="hr-print-sheet mx-auto flex min-h-[1060px] w-full max-w-[780px] flex-col justify-between bg-white px-8 py-6 font-serif text-[12px] leading-[1.65] text-black print:px-5 print:py-3">
+    <div
+      className="hr-print-sheet hr-certificate-sheet mx-auto flex min-h-[1123px] w-full max-w-[794px] flex-col justify-between bg-white px-[68px] pt-[20px] pb-[18px] text-[14.5px] leading-[1.48] text-black print:px-[16mm] print:pt-[5mm] print:pb-[5mm]"
+      style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+    >
       <div className="w-full">
         <DepEdTagalogLetterhead header={header} />
 
-        <div className="mt-4 flex items-center justify-between text-[11px]">
-          <div>
-            <span>Ref. No. </span>
-            <span className="font-bold">{request.controlNo}</span>
-          </div>
-          <div>
-            <span>Date Issued: </span>
-            <span className="font-bold">{issuedDate}</span>
-          </div>
+        {/* Old English Title — NO underline (matches uploaded COE template) */}
+        <div
+          className="mt-11 mb-9 text-center font-bold text-black"
+          style={{
+            fontFamily:
+              '"Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif',
+          }}
+        >
+          <h2 className={`${isFirstDay ? 'text-[30px]' : 'text-[36px]'} leading-[1.12]`}>
+            {mainTitle}
+          </h2>
+          {isWithComp && (
+            <p className="mt-1 text-[22px] leading-[1.15]">with Compensation</p>
+          )}
         </div>
 
-        <h2 className="mt-7 mb-7 text-center text-[16px] font-bold tracking-wider uppercase underline underline-offset-4">
-          {docTitle}
-        </h2>
+        <p className="mb-7 text-[14.5px] text-black">To whom it may concern:</p>
 
-        <p className="mb-5 font-bold tracking-wide">TO WHOM IT MAY CONCERN:</p>
-
-        {request.docType === 'Certificate of First Day of Service' ? (
-          <p className="indent-10 text-justify">
-            This is to certify that{' '}
-            <span className="font-bold uppercase">{request.employeeName}</span>
-            {request.empNo ? ` (Employee No. ${request.empNo})` : ''}, holding the position of{' '}
-            <span className="font-bold">{request.positionTitle || 'DepEd Personnel'}</span>{' '}
-            assigned at <span className="font-bold uppercase">{schoolName}</span>, officially
-            reported for duty and rendered first day of service on{' '}
-            <span className="font-bold">{firstDayText}</span>, per school attendance and personnel
-            records on file.
+        {isFirstDay ? (
+          <p className="indent-11 text-[14.5px] leading-[1.48]">
+            This is to certify that <strong className="font-bold">{empName}</strong> is currently
+            employed as <strong className="font-bold">{positionTitle}</strong> at {schoolName} and
+            officially reported for duty on {firstDayText}, based on official school attendance and
+            personnel records on file.
           </p>
-        ) : request.docType === 'Certificate of Employment With Compensation' ? (
+        ) : isWithComp ? (
           <>
-            <p className="indent-10 text-justify">
-              This is to certify that{' '}
-              <span className="font-bold uppercase">{request.employeeName}</span>
-              {request.empNo ? ` (Employee No. ${request.empNo})` : ''} is a bonafide personnel of
-              the Department of Education assigned at{' '}
-              <span className="font-bold uppercase">{schoolName}</span>, holding the position of{' '}
-              <span className="font-bold">{request.positionTitle || 'DepEd Personnel'}</span>
-              {request.firstDayOfService ? ` since ${firstDayText}` : ''}, receiving the following
-              monthly and annualized compensation:
+            <p className="indent-11 text-[14.5px] leading-[1.48]">
+              This is to certify that <strong className="font-bold">{empName}</strong> is currently
+              employed as <strong className="font-bold">{positionTitle}</strong> on {statusWord}{' '}
+              status at {schoolName} from {firstDayText} to present, receiving the following monthly
+              and annualized compensation:
             </p>
-            <table className="mx-auto my-6 w-[84%] border-collapse border border-black text-[11px]">
+            <table className="mx-auto my-6 w-[90%] border-collapse border border-black text-[12.5px]">
               <thead>
                 <tr className="bg-slate-100">
-                  <th className="border border-black px-3 py-1.5 text-left font-bold">
+                  <th className="border border-black px-3 py-2 text-left font-bold">
                     Compensation Component
                   </th>
-                  <th className="border border-black px-3 py-1.5 text-right font-bold">
+                  <th className="border border-black px-3 py-2 text-right font-bold">
                     Amount (PHP)
                   </th>
                 </tr>
@@ -1177,45 +1208,22 @@ function CertificateSheet({
             </table>
           </>
         ) : (
-          <p className="indent-10 text-justify">
-            This is to certify that{' '}
-            <span className="font-bold uppercase">{request.employeeName}</span>
-            {request.empNo ? ` (Employee No. ${request.empNo})` : ''} is presently employed at{' '}
-            <span className="font-bold uppercase">{schoolName}</span> as{' '}
-            <span className="font-bold">{request.positionTitle || 'DepEd Personnel'}</span>
-            {request.firstDayOfService ? `, with First Day of Service on ${firstDayText}` : ''},
-            in active status based on official school 201 and HR records.
+          <p className="indent-11 text-[14.5px] leading-[1.48]">
+            This is to certify that <strong className="font-bold">{empName}</strong> is currently
+            employed as <strong className="font-bold">{positionTitle}</strong> on {statusWord}{' '}
+            status at {schoolName} from {firstDayText} to present.
           </p>
         )}
 
-        <p className="mt-5 indent-10 text-justify">
-          This certification is issued upon the request of the above-named personnel for{' '}
-          <span className="font-semibold">
-            {request.purpose || 'official reference and documentation purposes'}
-          </span>
-          .
+        <p className="mt-6 indent-11 text-[14.5px] leading-[1.48]">
+          This certification is being issued on {issuedDate}, at the request of{' '}
+          <strong className="font-bold">{empName}</strong> for {purposeClause}.
         </p>
 
-        <p className="mt-5 indent-10 text-justify">
-          Issued this <span className="font-semibold">{issuedDate}</span> at{' '}
-          <span className="font-semibold uppercase">{schoolName}</span>.
-        </p>
-
-        <div className="mt-14 grid grid-cols-2 gap-10 px-2 text-center text-[11px]">
-          <div>
-            <p className="mb-9 text-left text-[10px] italic">Verified / Prepared by:</p>
-            <p className="inline-block border-b border-black px-4 font-bold uppercase">
-              {hrmoName}
-            </p>
-            <p className="mt-0.5 text-[10px]">{hrmoTitle}</p>
-          </div>
-          <div>
-            <p className="mb-9 text-left text-[10px] italic">Certified Correct / Approved:</p>
-            <p className="inline-block border-b border-black px-4 font-bold uppercase">
-              {headName}
-            </p>
-            <p className="mt-0.5 text-[10px]">{headTitle}</p>
-          </div>
+        {/* Single Centered Signatory Block (NO underline — matches uploaded PDFs) */}
+        <div className={`${isWithComp ? 'mt-16' : 'mt-24'} text-center`}>
+          <p className="text-[15.5px] font-bold leading-[1.25] text-black">{headName}</p>
+          <p className="mt-0.5 text-[14.5px] leading-[1.25] text-black">{headTitle}</p>
         </div>
       </div>
 
@@ -1576,13 +1584,20 @@ export function OfficialHrFormsModal({
   };
 
   const handleDownloadOfficialTravelOrLocator = async () => {
-    if (record.kind !== 'locator' && record.kind !== 'travel') return;
+    if (record.kind !== 'locator' && record.kind !== 'travel' && record.kind !== 'certificate') {
+      return;
+    }
     setDownloadingOfficialPdf(true);
     try {
       const result =
         record.kind === 'locator'
           ? await buildLocatorSlipPdfBlob(record.data, schoolHeader)
-          : await buildTravelAuthorityPdfBlob(record.data, schoolHeader);
+          : record.kind === 'travel'
+          ? await buildTravelAuthorityPdfBlob(record.data, schoolHeader)
+          : await buildCertificatePdfBlob(record.data, schoolHeader, {
+              employeeCompensation: record.employeeCompensation,
+              employeeStatus: record.employeeStatus,
+            });
       const url = URL.createObjectURL(result.blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1681,7 +1696,9 @@ export function OfficialHrFormsModal({
             </>
           ) : canPrint ? (
             <>
-              {(record.kind === 'locator' || record.kind === 'travel') && (
+              {(record.kind === 'locator' ||
+                record.kind === 'travel' ||
+                record.kind === 'certificate') && (
                 <button
                   type="button"
                   disabled={downloadingOfficialPdf}
@@ -1696,7 +1713,9 @@ export function OfficialHrFormsModal({
                 type="button"
                 onClick={() => window.print()}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                  record.kind === 'locator' || record.kind === 'travel'
+                  record.kind === 'locator' ||
+                  record.kind === 'travel' ||
+                  record.kind === 'certificate'
                     ? 'border border-white/25 bg-white/10 text-white hover:bg-white/20'
                     : 'bg-teal-600 text-white hover:bg-teal-500'
                 }`}
@@ -1772,7 +1791,10 @@ export function OfficialHrFormsModal({
         ) : (
           <div
             className={`relative mx-auto rounded-lg shadow-2xl print:max-w-none print:rounded-none print:shadow-none ${
-              record.kind === 'leave' || record.kind === 'locator' || record.kind === 'travel'
+              record.kind === 'leave' ||
+              record.kind === 'locator' ||
+              record.kind === 'travel' ||
+              record.kind === 'certificate'
                 ? 'max-w-[794px]'
                 : 'max-w-[780px]'
             }`}
@@ -1798,6 +1820,7 @@ export function OfficialHrFormsModal({
                 request={record.data}
                 header={schoolHeader}
                 employeeCompensation={record.employeeCompensation}
+                employeeStatus={record.employeeStatus}
               />
             )}
             {record.kind === 'dtr' && (

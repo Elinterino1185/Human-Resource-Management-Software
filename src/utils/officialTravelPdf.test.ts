@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { HrLocatorSlip, HrTravelAuthority, SchoolHeaderInfo } from '../types/hr.ts';
+import type {
+  HrDocumentRequest,
+  HrLocatorSlip,
+  HrTravelAuthority,
+  SchoolHeaderInfo,
+} from '../types/hr.ts';
 import {
+  buildCertificatePdfDoc,
+  buildCertificatePdfFilename,
   buildLocatorSlipPdfDoc,
   buildLocatorSlipPdfFilename,
   buildTravelAuthorityPdfDoc,
@@ -106,6 +113,55 @@ test('buildTravelAuthorityPdfDoc generates a valid single-page A4 portrait PDF',
   assert.equal(
     buildTravelAuthorityPdfFilename(SAMPLE_TRAVEL),
     'Travel_Authority_DELA_CRUZ_JUAN_P_302029_AT_2027_001.pdf'
+  );
+});
+
+test('buildCertificatePdfDoc generates valid single-page A4 PDFs for COE and COE With Compensation', () => {
+  const sampleCert: HrDocumentRequest = {
+    id: 3,
+    controlNo: '302029-CERT-2027-001',
+    employeeKey: 'emp-1',
+    employeeName: 'DELA CRUZ, JUAN P.',
+    empNo: '123456',
+    department: 'SHS',
+    positionTitle: 'Teacher III',
+    docType: 'Certificate of Employment',
+    otherDocType: '',
+    purpose: 'bank loan application',
+    firstDayOfService: '2021-06-15',
+    hasAttachment: false,
+    attachmentFileName: '',
+    attachmentMimeType: '',
+    attachmentSizeBytes: 0,
+    status: 'Ready',
+    hrRemarks: '',
+    processedBy: 'HR Office',
+    processedAt: '2027-01-02T10:00:00Z',
+    createdAt: '2027-01-02T08:00:00Z',
+    updatedAt: '2027-01-02T10:00:00Z',
+  };
+
+  const coeDoc = buildCertificatePdfDoc(sampleCert, SAMPLE_HEADER, { employeeStatus: 'P' });
+  assert.equal(coeDoc.getNumberOfPages(), 1);
+  assert.ok(Math.abs(coeDoc.internal.pageSize.getWidth() - 595.28) < 1);
+  assert.ok(Math.abs(coeDoc.internal.pageSize.getHeight() - 841.89) < 1);
+  assert.equal(
+    buildCertificatePdfFilename(sampleCert),
+    'Certificate_of_Employment_DELA_CRUZ_JUAN_P_302029_CERT_2027_001.pdf'
+  );
+
+  const compCert: HrDocumentRequest = {
+    ...sampleCert,
+    docType: 'Certificate of Employment With Compensation',
+  };
+  const compDoc = buildCertificatePdfDoc(compCert, SAMPLE_HEADER, {
+    employeeStatus: 'C',
+    employeeCompensation: { basicMonthlySalary: 32000, peraAca: 2000 },
+  });
+  assert.equal(compDoc.getNumberOfPages(), 1);
+  assert.equal(
+    buildCertificatePdfFilename(compCert),
+    'COE_With_Compensation_DELA_CRUZ_JUAN_P_302029_CERT_2027_001.pdf'
   );
 });
 

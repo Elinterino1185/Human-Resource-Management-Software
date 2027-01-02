@@ -7,6 +7,7 @@ export type DtrAppSection =
   | 'hr-requests'
   | 'hr-memos'
   | 'hr-calendars'
+  | 'hr-ipcrf'
   | 'dashboard'
   | 'import-dtr'
   | 'worksheets'

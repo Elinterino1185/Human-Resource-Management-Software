@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Briefcase,
   Calendar,
@@ -96,6 +97,7 @@ import { HrTravelAuthorityView } from './components/hr/HrTravelAuthorityView';
 import { HrLocatorSlipView } from './components/hr/HrLocatorSlipView';
 import { HrDocRequestsView } from './components/hr/HrDocRequestsView';
 import { HrSchoolIssuancesView } from './components/hr/HrSchoolIssuancesView';
+import { HrIpcrfView } from './components/hr/HrIpcrfView';
 import { EmployeeSelfServiceView } from './components/hr/EmployeeSelfServiceView';
 import { SchoolHeadPortalView } from './components/hr/SchoolHeadPortalView';
 import { HrCloudSyncModal } from './components/hr/HrCloudSyncModal';
@@ -239,6 +241,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { id: 'hr-requests', label: 'Doc Requests & Updates', icon: FileCheck2 },
       { id: 'hr-memos', label: 'School Memos', icon: Megaphone },
       { id: 'hr-calendars', label: 'School Calendars', icon: Calendar },
+      { id: 'hr-ipcrf', label: 'IPCRF', icon: Award },
     ],
   },
   {
@@ -2740,6 +2743,7 @@ export default function App() {
                     ).length + hrProfileUpdates.filter((u) => u.status === 'Pending').length;
                   const schoolMemosOnlyCount = hrSchoolMemos.filter((m) => m.kind === 'memo').length;
                   const schoolCalendarsOnlyCount = hrSchoolMemos.filter((m) => m.kind === 'calendar').length;
+                  const ipcrfDocsCount = hrDocuments.filter((d) => d.category === 'ipcrf').length;
                   const countText =
                     item.id === 'hr-leave' && pendingLeavesCount > 0
                       ? `${pendingLeavesCount}`
@@ -2753,6 +2757,8 @@ export default function App() {
                       ? `${schoolMemosOnlyCount}`
                       : item.id === 'hr-calendars' && schoolCalendarsOnlyCount > 0
                       ? `${schoolCalendarsOnlyCount}`
+                      : item.id === 'hr-ipcrf' && ipcrfDocsCount > 0
+                      ? `${ipcrfDocsCount}`
                       : item.id === 'hr-personnel' && hrPersonnel.length > 0
                       ? `${hrPersonnel.length}`
                       : item.id === 'dataset' && employees.length > 0
@@ -3488,6 +3494,24 @@ export default function App() {
                 }
                 onDeleted={(id) =>
                   setHrSchoolMemos((prev) => prev.filter((m) => m.id !== id))
+                }
+                onToast={showToast}
+              />
+            )}
+
+            {section === 'hr-ipcrf' && (
+              <HrIpcrfView
+                employees={employees}
+                personnelRecords={hrPersonnel}
+                documents={hrDocuments}
+                adminUsername={adminUsername}
+                loading={hrLoading}
+                onDocumentCreated={(item) => setHrDocuments((prev) => [item, ...prev])}
+                onDocumentUpdated={(item) =>
+                  setHrDocuments((prev) => prev.map((d) => (d.id === item.id ? item : d)))
+                }
+                onDocumentDeleted={(id) =>
+                  setHrDocuments((prev) => prev.filter((d) => d.id !== id))
                 }
                 onToast={showToast}
               />

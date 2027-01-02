@@ -93,12 +93,15 @@ export function HrDocRequestsView({
   const [printRecord, setPrintRecord] = useState<OfficialHrFormRecord | null>(null);
   const schoolHeader = useMemo(() => buildSchoolHeaderFromSettings(settings), [settings]);
 
-  const compensationFor = (reqItem: HrDocumentRequest) => {
-    const match = employees.find(
+  const employeeMatchFor = (reqItem: HrDocumentRequest) =>
+    employees.find(
       (e) =>
         e.id === reqItem.employeeKey ||
         (reqItem.empNo && e.empNo && e.empNo.trim() === reqItem.empNo.trim())
     );
+
+  const compensationFor = (reqItem: HrDocumentRequest) => {
+    const match = employeeMatchFor(reqItem);
     return match
       ? {
           basicMonthlySalary: match.basicMonthlySalary || 0,
@@ -106,6 +109,9 @@ export function HrDocRequestsView({
         }
       : undefined;
   };
+
+  const employmentStatusFor = (reqItem: HrDocumentRequest) =>
+    employeeMatchFor(reqItem)?.status || undefined;
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -401,6 +407,7 @@ export function HrDocRequestsView({
                                   kind: 'certificate',
                                   data: item,
                                   employeeCompensation: compensationFor(item),
+                                  employeeStatus: employmentStatusFor(item),
                                 })
                               }
                               title="Open Printable Certificate"

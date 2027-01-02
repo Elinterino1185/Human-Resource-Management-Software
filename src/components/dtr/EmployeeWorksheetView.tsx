@@ -83,6 +83,7 @@ interface EmployeeWorksheetViewProps {
   undoCount?: number;
   onUndo?: (employeeId: string) => void;
   onEmailEmployee?: (employeeId: string) => void;
+  onEmailWorksheetOnly?: (employeeId: string) => void;
   onUpdateEmployeePhoto?: (employeeId: string, photoDataUrl: string) => void;
   onUpdateEmployeeCredits?: (
     employeeId: string,
@@ -197,6 +198,7 @@ export function EmployeeWorksheetView({
   undoCount = 0,
   onUndo,
   onEmailEmployee,
+  onEmailWorksheetOnly,
   onUpdateEmployeePhoto,
   onUpdateEmployeeCredits,
   onNavigate,
@@ -839,7 +841,7 @@ export function EmployeeWorksheetView({
                   disabled={isImporting}
                   title={
                     active.employee.email?.trim()
-                      ? `Email this employee's DTR summary to ${active.employee.email.trim()}`
+                      ? `Email this employee's full DTR summary and attachment to ${active.employee.email.trim()}`
                       : 'Review and email this employee (add email in DataSet if missing)'
                   }
                   onClick={() => onEmailEmployee(active.employee.id)}
@@ -847,6 +849,22 @@ export function EmployeeWorksheetView({
                 >
                   <Mail className="h-3.5 w-3.5" />
                   Email Employee
+                </button>
+              )}
+              {onEmailWorksheetOnly && (
+                <button
+                  type="button"
+                  disabled={isImporting}
+                  title={
+                    active.employee.email?.trim()
+                      ? `Email only the Actual DTR worksheet table (name, period covered & punches) to ${active.employee.email.trim()}`
+                      : 'Email only the Actual DTR worksheet table (add email in DataSet if missing)'
+                  }
+                  onClick={() => onEmailWorksheetOnly(active.employee.id)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-700/35 bg-amber-50/85 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100/85 disabled:opacity-60 dark:border-amber-500/40 dark:bg-[#2c2516] dark:text-[#ebd090] dark:hover:bg-[#382f1c] whitespace-nowrap"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  Email Employee DTR Worksheet
                 </button>
               )}
               <button

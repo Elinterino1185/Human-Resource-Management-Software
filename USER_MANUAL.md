@@ -1,8 +1,8 @@
-# Payroll Report Generator User Guide
+# School Human Resource Management Portal
 
-**Easy Step-by-Step Guide for Schools (Beginner to Average Users)**
+**Easy Step-by-Step User Manual for Schools (Beginner to Average Users)**
 
-Welcome! This guide walks you through everything in **Payroll Reports Generator** using simple everyday steps—from downloading your blank Excel staff list and uploading DTR PDFs, to adding employee photos, checking lates and leaves, generating all reports in PDF or Excel, emailing DTRs, saving backups, customizing themes, and contacting the developer.
+Welcome! This guide walks you through everything in **School Human Resource Management Portal** using simple everyday steps—from downloading your blank Excel staff list and uploading DTR PDFs, to adding employee photos, checking lates and leaves, generating all reports in PDF or Excel, emailing DTRs, saving backups, customizing themes, and contacting the developer.
 
 ---
 

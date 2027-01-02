@@ -62,7 +62,7 @@ const COLORS = {
 export function downloadUserManualPdf(
   sections: PdfManualSection[],
   appVersion: string,
-  filename = 'Payroll Report Generator User Guide.pdf'
+  filename = 'School Human Resource Management Portal User Guide.pdf'
 ): void {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -73,11 +73,11 @@ export function downloadUserManualPdf(
   });
 
   doc.setProperties({
-    title: toPdfSafeText(`Payroll Report Generator User Guide (v${appVersion})`),
-    subject: 'Beginner-friendly visual user manual for Payroll Reports Generator',
-    author: 'Payroll Reports Generator',
-    keywords: 'Payroll, DTR, Form 7, MPWRS, Transmittal, DepEd, User Guide, Manual',
-    creator: `Payroll Reports Generator v${appVersion}`,
+    title: toPdfSafeText(`School Human Resource Management Portal (v${appVersion})`),
+    subject: 'Beginner-friendly visual user manual for School Human Resource Management Portal',
+    author: 'School Human Resource Management Portal',
+    keywords: 'HR, Payroll, DTR, Form 7, MPWRS, Transmittal, DepEd, User Guide, Manual',
+    creator: `School Human Resource Management Portal v${appVersion}`,
   });
 
   const pageW = doc.internal.pageSize.getWidth(); // 595.28 pt
@@ -114,10 +114,10 @@ export function downloadUserManualPdf(
 
   // Title
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(32);
+  doc.setFontSize(30);
   doc.setTextColor(...COLORS.white);
-  doc.text('Payroll Report Generator', marginX, 148);
-  doc.text('User Guide', marginX, 186);
+  doc.text('School Human Resource', marginX, 148);
+  doc.text('Management Portal', marginX, 184);
 
   // Subtitle
   doc.setFont('helvetica', 'normal');
@@ -216,7 +216,7 @@ export function downloadUserManualPdf(
   doc.setFontSize(8.5);
   doc.setTextColor(...COLORS.inkMuted);
   doc.text(
-    toPdfSafeText(`Payroll Reports Generator  |  Version ${appVersion}  |  School Administrative Edition`),
+    toPdfSafeText(`School Human Resource Management Portal  |  Version ${appVersion}  |  School Administrative Edition`),
     pageW / 2,
     804,
     { align: 'center' }
@@ -553,7 +553,7 @@ export function downloadUserManualPdf(
     doc.setFontSize(8);
     doc.setTextColor(...COLORS.inkMuted);
     doc.text(
-      toPdfSafeText(`Payroll Report Generator User Guide (v${appVersion})`),
+      toPdfSafeText(`School Human Resource Management Portal (v${appVersion})`),
       marginX,
       32
     );

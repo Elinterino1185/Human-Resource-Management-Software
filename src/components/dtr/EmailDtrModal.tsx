@@ -16,9 +16,11 @@ import {
 import { ComputedEmployeeSummary, SchoolSettings } from '../../types/dtr';
 import {
   buildEmployeeDtrEmail,
+  buildEmployeeWorksheetOnlyEmail,
   connectGmailForSending,
   DEFAULT_DTR_EMAIL_TEMPLATE,
   disconnectGmail,
+  DtrEmailMode,
   DtrEmailTemplate,
   formatEmailSubjectPreview,
   getGmailConnection,
@@ -29,7 +31,7 @@ import {
   savePreferredSenderEmail,
   sendEmployeeDtrEmail,
 } from '../../utils/gmailDtr';
-import { MONTH_NAMES } from '../../utils/dtrEngine';
+import { formatHM, formatTime12h, getDedBreakdown, MONTH_NAMES } from '../../utils/dtrEngine';
 import { isSafeDtrSourceDataUrl, sanitizeDtrFileName } from '../../utils/dtrFileStore';
 
 interface EmailDtrModalProps {
@@ -38,12 +40,13 @@ interface EmailDtrModalProps {
   settings: SchoolSettings;
   month: number;
   year: number;
+  initialMode?: DtrEmailMode;
   effectiveOnline?: boolean;
   defaultSenderEmail?: string;
   onSwitchOnline?: () => void;
   onAttachDtrFile?: (employeeId: string, fileName: string, dataUrl: string) => void;
   onClose: () => void;
-  onSentSummary?: (sentCount: number, failedCount: number) => void;
+  onSentSummary?: (sentCount: number, failedCount: number, mode: DtrEmailMode) => void;
 }
 
 type SendState = 'idle' | 'sending' | 'done';
@@ -62,6 +65,7 @@ export function EmailDtrModal({
   settings,
   month,
   year,
+  initialMode = 'full',
   effectiveOnline = true,
   defaultSenderEmail = '',
   onSwitchOnline,
@@ -82,6 +86,7 @@ export function EmailDtrModal({
   const [results, setResults] = useState<PerRecipientResult[]>([]);
   const [showPreview, setShowPreview] = useState(false);
   const [showDraftEditor, setShowDraftEditor] = useState(false);
+  const [emailMode, setEmailMode] = useState<DtrEmailMode>(initialMode);
   const [emailTemplate, setEmailTemplate] = useState<DtrEmailTemplate>(() =>
     loadSavedEmailTemplate()
   );
@@ -104,12 +109,13 @@ export function EmailDtrModal({
     setSendState('idle');
     setCurrentIdx(0);
     setResults([]);
-    setShowPreview(false);
+    setShowPreview(initialMode === 'worksheet_only');
     setShowDraftEditor(false);
+    setEmailMode(initialMode);
     setEmailTemplate(loadSavedEmailTemplate());
     setPreferredSenderEmail(loadPreferredSenderEmail() || defaultSenderEmail || '');
     setOverrideAttachments({});
-  }, [open, targets, defaultSenderEmail]);
+  }, [open, targets, defaultSenderEmail, initialMode]);
 
   const handlePickActualDtr = (employeeId: string) => {
     attachTargetIdRef.current = employeeId;
@@ -185,13 +191,12 @@ export function EmailDtrModal({
   }, [targets]);
 
   const previewSample = sendable[0] || targets[0] || null;
-  const previewContent = useMemo(
-    () =>
-      previewSample
-        ? buildEmployeeDtrEmail(previewSample, settings, month, year, emailTemplate)
-        : null,
-    [previewSample, settings, month, year, emailTemplate]
-  );
+  const previewContent = useMemo(() => {
+    if (!previewSample) return null;
+    return emailMode === 'worksheet_only'
+      ? buildEmployeeWorksheetOnlyEmail(previewSample, settings, month, year)
+      : buildEmployeeDtrEmail(previewSample, settings, month, year, emailTemplate);
+  }, [previewSample, settings, month, year, emailTemplate, emailMode]);
 
   if (!open) return null;
 
@@ -247,7 +252,8 @@ export function EmailDtrModal({
           month,
           year,
           emailTemplate,
-          overrideAttachments[summary.employee.id]
+          overrideAttachments[summary.employee.id],
+          { mode: emailMode, attachFile: emailMode === 'full' }
         );
         okTotal += 1;
         nextResults.push({
@@ -278,7 +284,7 @@ export function EmailDtrModal({
 
     setResults([...nextResults]);
     setSendState('done');
-    onSentSummary?.(okTotal, failTotal);
+    onSentSummary?.(okTotal, failTotal, emailMode);
   };
 
   return (
@@ -306,10 +312,18 @@ export function EmailDtrModal({
                 id="email-dtr-modal-title"
                 className="text-base font-bold text-[var(--app-ink)]"
               >
-                {isSingle ? 'Email Individual DTR' : 'Email Individual DTRs'}
+                {emailMode === 'worksheet_only'
+                  ? isSingle
+                    ? 'Email Employee DTR Worksheet'
+                    : 'Email Employee DTR Worksheets'
+                  : isSingle
+                  ? 'Email Individual DTR'
+                  : 'Email Individual DTRs'}
               </h3>
               <p className="text-xs text-[var(--app-ink-secondary)]">
-                {monthLabel} · Auto-drafted DTR log ready to review or customize
+                {emailMode === 'worksheet_only'
+                  ? `${monthLabel} · Sends only the employee name, period covered, and Actual DTR table`
+                  : `${monthLabel} · Auto-drafted DTR log ready to review or customize`}
               </p>
             </div>
           </div>
@@ -533,6 +547,38 @@ export function EmailDtrModal({
           ) : (
             /* Confirmation Preview */
             <div className="space-y-3">
+              {/* Mode Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailMode('full');
+                    setShowDraftEditor(false);
+                  }}
+                  className={`flex-1 rounded-md px-3 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    emailMode === 'full'
+                      ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
+                      : 'text-[var(--app-ink-secondary)] hover:text-[var(--app-ink)]'
+                  }`}
+                >
+                  Full DTR Summary (+ File)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailMode('worksheet_only');
+                    setShowDraftEditor(false);
+                  }}
+                  className={`flex-1 rounded-md px-3 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    emailMode === 'worksheet_only'
+                      ? 'bg-teal-700 text-white shadow-xs dark:bg-teal-600'
+                      : 'text-[var(--app-ink-secondary)] hover:text-[var(--app-ink)]'
+                  }`}
+                >
+                  DTR Worksheet Only
+                </button>
+              </div>
+
               <div>
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--app-ink)]">
@@ -540,14 +586,16 @@ export function EmailDtrModal({
                     {missingEmail.length > 0 ? `, ${missingEmail.length} missing email` : ''})
                   </span>
                   <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowDraftEditor((v) => !v)}
-                      className="inline-flex items-center gap-1 font-medium text-[var(--app-ink-secondary)] hover:text-[var(--app-ink)]"
-                    >
-                      <Edit3 className="h-3 w-3" />
-                      {showDraftEditor ? 'Done Editing' : 'Customize Draft'}
-                    </button>
+                    {emailMode === 'full' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowDraftEditor((v) => !v)}
+                        className="inline-flex items-center gap-1 font-medium text-[var(--app-ink-secondary)] hover:text-[var(--app-ink)]"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        {showDraftEditor ? 'Done Editing' : 'Customize Draft'}
+                      </button>
+                    )}
                     {previewContent && (
                       <button
                         type="button"
@@ -609,30 +657,38 @@ export function EmailDtrModal({
                               {s.employee.email}
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                              {hasActualFile ? (
-                                <span className="inline-flex max-w-[260px] items-center gap-1 truncate font-medium text-teal-700 dark:text-[#7fd4b8]">
-                                  <Paperclip className="h-3 w-3 shrink-0" />
-                                  <span className="truncate" title={fileLabel}>
-                                    Actual DTR: {fileLabel}
-                                  </span>
+                              {emailMode === 'worksheet_only' ? (
+                                <span className="inline-flex items-center gap-1 font-medium text-teal-700 dark:text-[#7fd4b8]">
+                                  Actual DTR worksheet table only (no file attachment)
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-[#e2b45d]">
-                                  <Paperclip className="h-3 w-3 shrink-0" />
-                                  Fallback Form 48 (actual PDF not saved)
-                                </span>
+                                <>
+                                  {hasActualFile ? (
+                                    <span className="inline-flex max-w-[260px] items-center gap-1 truncate font-medium text-teal-700 dark:text-[#7fd4b8]">
+                                      <Paperclip className="h-3 w-3 shrink-0" />
+                                      <span className="truncate" title={fileLabel}>
+                                        Actual DTR: {fileLabel}
+                                      </span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-[#e2b45d]">
+                                      <Paperclip className="h-3 w-3 shrink-0" />
+                                      Fallback Form 48 (actual PDF not saved)
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePickActualDtr(s.employee.id)}
+                                    className="rounded border border-dashed border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2 py-0.5 text-[10px] font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/60 hover:text-[var(--app-ink)] whitespace-nowrap"
+                                  >
+                                    {isRowDragging
+                                      ? 'Drop PDF here'
+                                      : hasActualFile
+                                      ? 'Drop or Replace PDF'
+                                      : 'Drop or Attach PDF'}
+                                  </button>
+                                </>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => handlePickActualDtr(s.employee.id)}
-                                className="rounded border border-dashed border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2 py-0.5 text-[10px] font-medium text-[var(--app-ink-secondary)] hover:border-teal-600/60 hover:text-[var(--app-ink)] whitespace-nowrap"
-                              >
-                                {isRowDragging
-                                  ? 'Drop PDF here'
-                                  : hasActualFile
-                                  ? 'Drop or Replace PDF'
-                                  : 'Drop or Attach PDF'}
-                              </button>
                             </div>
                           </div>
                           <span className="shrink-0 font-mono text-[11px] text-[var(--app-ink-secondary)] tabular-nums">
@@ -663,7 +719,11 @@ export function EmailDtrModal({
               <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 py-2.5 text-[11px] leading-relaxed text-[var(--app-ink-secondary)]">
                 <div className="font-semibold text-[var(--app-ink)]">
                   Subject:{' '}
-                  {isSingle && previewContent
+                  {emailMode === 'worksheet_only'
+                    ? isSingle && previewContent
+                      ? previewContent.subject
+                      : `Actual DTR Worksheet — <Employee Name> | ${monthLabel}`
+                    : isSingle && previewContent
                     ? previewContent.subject
                     : formatEmailSubjectPreview(
                         emailTemplate.subjectTemplate,
@@ -672,27 +732,35 @@ export function EmailDtrModal({
                         settings.schoolName || 'School'
                       )}
                 </div>
-                <p className="mt-1">
-                  Auto-drafted email includes each employee&apos;s daily AM/PM logs, deductions
-                  {emailTemplate.includeCredits !== false
-                    ? ', leave/service credits status (VSC for teachers; VL/SL for non-teaching personnel),'
-                    : ''}{' '}
-                  and Form 7 remarks — plus the Manual DTR correction notice. Attachment is strictly the individual DTR (uploaded source DTR or Civil Service Form 48; administrative payroll reports like Form 7 or MPWRS are never attached).
-                </p>
-                <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-[var(--app-border)] pt-2 text-[11px] font-medium text-[var(--app-ink)] select-none">
-                  <input
-                    type="checkbox"
-                    checked={emailTemplate.includeCredits !== false}
-                    onChange={(e) => updateTemplate({ includeCredits: e.target.checked })}
-                    className="h-3.5 w-3.5 rounded border-[var(--app-border)] accent-teal-700"
-                  />
-                  <span>
-                    Include Leave / Service Credits status in email (VSC for teachers; VL/SL for non-teaching personnel)
-                  </span>
-                </label>
+                {emailMode === 'worksheet_only' ? (
+                  <p className="mt-1">
+                    Sends <strong>only</strong> the employee&apos;s name, period covered (<strong>{monthLabel}</strong>), and the <strong>Actual DTR</strong> daily worksheet table with totals (no leave credits, no salary deduction, no correction notice, and no file attachment).
+                  </p>
+                ) : (
+                  <>
+                    <p className="mt-1">
+                      Auto-drafted email includes each employee&apos;s daily AM/PM logs, deductions
+                      {emailTemplate.includeCredits !== false
+                        ? ', leave/service credits status (VSC for teachers; VL/SL for non-teaching personnel),'
+                        : ''}{' '}
+                      and Form 7 remarks — plus the Manual DTR correction notice. Attachment is strictly the individual DTR (uploaded source DTR or Civil Service Form 48; administrative payroll reports like Form 7 or MPWRS are never attached).
+                    </p>
+                    <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-[var(--app-border)] pt-2 text-[11px] font-medium text-[var(--app-ink)] select-none">
+                      <input
+                        type="checkbox"
+                        checked={emailTemplate.includeCredits !== false}
+                        onChange={(e) => updateTemplate({ includeCredits: e.target.checked })}
+                        className="h-3.5 w-3.5 rounded border-[var(--app-border)] accent-teal-700"
+                      />
+                      <span>
+                        Include Leave / Service Credits status in email (VSC for teachers; VL/SL for non-teaching personnel)
+                      </span>
+                    </label>
+                  </>
+                )}
               </div>
 
-              {showDraftEditor && (
+              {emailMode === 'full' && showDraftEditor && (
                 <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/70 p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-[var(--app-ink)]">
@@ -746,15 +814,162 @@ export function EmailDtrModal({
                 </div>
               )}
 
-              {showPreview && previewContent && (
-                <div className="overflow-hidden rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)]">
-                  <div className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--app-ink-secondary)]">
-                    Plain-text Preview ({previewSample?.employee.name})
+              {showPreview && previewContent && previewSample && (
+                emailMode === 'worksheet_only' ? (
+                  <div className="overflow-hidden rounded-lg border border-[var(--app-border)] bg-white text-[#1f2933]">
+                    <div className="bg-[#1a2c25] px-3.5 py-2.5 text-[#f3f7f5]">
+                      <div className="text-xs font-bold">{previewSample.employee.name}</div>
+                      <div className="text-[11px] text-[#cfe2da]">
+                        Period Covered: <strong>{monthLabel}</strong>
+                        {settings.schoolName ? ` | ${settings.schoolName}` : ''}
+                      </div>
+                    </div>
+                    <div className="max-h-60 overflow-auto">
+                      <table className="w-full border-collapse text-[10px]">
+                        <thead className="sticky top-0 z-10">
+                          <tr className="bg-[#f5ecd2] text-[#1f2933]">
+                            <th rowSpan={2} className="border border-[#cbd5d1] px-1.5 py-1 text-center font-bold">Date</th>
+                            <th colSpan={4} className="border border-[#cbd5d1] px-1.5 py-1 text-center font-bold">Actual DTR</th>
+                            <th rowSpan={2} className="border border-[#cbd5d1] px-1.5 py-1 text-center font-bold">DED</th>
+                          </tr>
+                          <tr className="bg-[#f7f0dc] text-[#334155] text-[9px]">
+                            <th className="border border-[#cbd5d1] px-1 py-0.5 text-center font-bold">AM IN</th>
+                            <th className="border border-[#cbd5d1] px-1 py-0.5 text-center font-bold">AM OUT</th>
+                            <th className="border border-[#cbd5d1] px-1 py-0.5 text-center font-bold">PM IN</th>
+                            <th className="border border-[#cbd5d1] px-1 py-0.5 text-center font-bold">PM OUT</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {previewSample.days.map((d) => {
+                            const isRest = d.status === 'weekend';
+                            const hasFullDayRemark =
+                              !isRest &&
+                              !d.entry.amIn &&
+                              !d.entry.amOut &&
+                              !d.entry.pmIn &&
+                              !d.entry.pmOut &&
+                              Boolean(d.entry.rawRemark.trim());
+                            const ded = getDedBreakdown(d);
+                            const dedIsTime =
+                              d.totalDedMins > 0 &&
+                              d.status !== 'absent' &&
+                              d.status !== 'excused' &&
+                              d.status !== 'holiday';
+                            const dayHasAnyEntry = Boolean(
+                              d.entry.amIn || d.entry.amOut || d.entry.pmIn || d.entry.pmOut
+                            );
+                            const highlightBlankCells =
+                              !isRest &&
+                              !hasFullDayRemark &&
+                              d.status !== 'holiday' &&
+                              d.status !== 'excused' &&
+                              previewSample.hasAnyDtrLog &&
+                              (d.status !== 'blank_unimported' || dayHasAnyEntry);
+                            return (
+                              <tr key={d.day}>
+                                <td className="border border-[#cbd5d1] bg-[#f5ecd2] px-1.5 py-0.5 text-center font-mono font-bold">
+                                  {d.day}
+                                </td>
+                                {isRest ? (
+                                  <td colSpan={4} className="border border-[#cbd5d1] bg-[#ebd0d5] px-2 py-0.5 text-center text-[9px] font-semibold tracking-wide text-[#7a4b56]">
+                                    {d.weekdayLabel.toUpperCase()}
+                                  </td>
+                                ) : hasFullDayRemark ? (
+                                  <td colSpan={4} className="border border-[#cbd5d1] bg-[#fafbfa] px-2 py-0.5 text-center text-[9.5px] font-bold text-[#9f2c2c]">
+                                    {d.entry.rawRemark.trim().toUpperCase()}
+                                  </td>
+                                ) : (
+                                  (['amIn', 'amOut', 'pmIn', 'pmOut'] as const).map((field) => {
+                                    const val = d.entry[field];
+                                    const formatted = formatTime12h(val);
+                                    const isBlankWarning = highlightBlankCells && !val;
+                                    const isAlert =
+                                      (field === 'amIn' && d.amLateMins > 0) ||
+                                      (field === 'amOut' && d.amUtMins > 0) ||
+                                      (field === 'pmIn' && d.pmLateMins > 0) ||
+                                      (field === 'pmOut' && d.pmUtMins > 0);
+                                    return (
+                                      <td
+                                        key={field}
+                                        className={`border border-[#cbd5d1] px-1 py-0.5 text-center font-mono whitespace-nowrap ${
+                                          isBlankWarning
+                                            ? 'bg-[#f7e9cb]'
+                                            : isAlert
+                                            ? 'bg-[#fcebed] font-bold text-[#a4262c]'
+                                            : 'bg-[#fafbfa]'
+                                        } ${!formatted && !isAlert ? 'text-[#b58d3d]' : ''}`}
+                                      >
+                                        {formatted || '—'}
+                                      </td>
+                                    );
+                                  })
+                                )}
+                                <td
+                                  className={`border border-[#cbd5d1] px-1 py-0.5 text-center font-mono font-bold whitespace-nowrap ${
+                                    isRest
+                                      ? 'bg-[#edf3f7] text-[#8b9aa3]'
+                                      : dedIsTime
+                                      ? 'bg-[#fce7e9] text-[#a4262c]'
+                                      : d.status === 'absent'
+                                      ? 'bg-[#cfe7f5] text-[#a4262c]'
+                                      : d.status === 'incomplete'
+                                      ? 'bg-[#fdf0cc] text-[#8a5300]'
+                                      : ded.main
+                                      ? 'bg-[#cdeaf7] text-[#1a282d]'
+                                      : 'bg-[#f2f7fb]'
+                                  }`}
+                                >
+                                  <div>{ded.main}</div>
+                                  {ded.detail && (
+                                    <div className="text-[8.5px] font-semibold leading-tight">
+                                      {ded.detail}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t-2 border-[#9fb0a9] bg-[#edf2f5]">
+                            <td colSpan={5} className="border border-[#cbd5d1] px-2 py-1.5 text-right text-[9.5px] font-bold tracking-wide text-[#334155] uppercase">
+                              Total Tardiness / Undertime / Absences (D/HH/MM)
+                            </td>
+                            <td
+                              className={`border border-[#cbd5d1] px-1.5 py-1 text-center font-mono font-bold whitespace-nowrap ${
+                                previewSample.totalDedMins > 0
+                                  ? 'bg-[#f8dfe2] text-[#a4262c]'
+                                  : 'bg-[#cdeaf7] text-[#0f5c52]'
+                              }`}
+                            >
+                              <div>{previewSample.totalDedFormatted}</div>
+                              {previewSample.totalDedMins > 0 && (
+                                <div className="text-[8.5px] font-semibold leading-tight">
+                                  {[
+                                    previewSample.totalLateMins > 0 ? `L:${formatHM(previewSample.totalLateMins)}` : '',
+                                    previewSample.totalUtMins > 0 ? `UT:${formatHM(previewSample.totalUtMins)}` : '',
+                                    previewSample.totalAbsentDaysCount > 0 ? `A:${previewSample.totalAbsentDaysCount}d` : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
                   </div>
-                  <pre className="max-h-48 overflow-auto p-3 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap text-[var(--app-ink-secondary)]">
-                    {previewContent.plainText}
-                  </pre>
-                </div>
+                ) : (
+                  <div className="overflow-hidden rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)]">
+                    <div className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--app-ink-secondary)]">
+                      Plain-text Preview ({previewSample.employee.name})
+                    </div>
+                    <pre className="max-h-48 overflow-auto p-3 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap text-[var(--app-ink-secondary)]">
+                      {previewContent.plainText}
+                    </pre>
+                  </div>
+                )
               )}
             </div>
           )}

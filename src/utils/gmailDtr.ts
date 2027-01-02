@@ -12,7 +12,14 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { ComputedEmployeeSummary, SchoolSettings } from '../types/dtr';
 import { buildCsForm48PdfDoc } from './csForm48Pdf';
-import { formatCreditValue, formatPHP, formatTime12h, MONTH_NAMES } from './dtrEngine';
+import {
+  formatCreditValue,
+  formatHM,
+  formatPHP,
+  formatTime12h,
+  getDedBreakdown,
+  MONTH_NAMES,
+} from './dtrEngine';
 
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 
@@ -261,10 +268,223 @@ export function formatEmailSubjectPreview(
     .replace(/\{school\}/gi, schoolName);
 }
 
+export type DtrEmailMode = 'full' | 'worksheet_only';
+
 export interface DtrEmailContent {
   subject: string;
   plainText: string;
   htmlBody: string;
+}
+
+export function buildEmployeeWorksheetOnlyEmail(
+  summary: ComputedEmployeeSummary,
+  settings: SchoolSettings,
+  month: number,
+  year: number
+): DtrEmailContent {
+  const monthLabel = `${MONTH_NAMES[month - 1]} ${year}`;
+  const schoolName = (settings.schoolName || '').trim();
+  const emp = summary.employee;
+  const subject = `Actual DTR Worksheet — ${emp.name} | ${monthLabel}`;
+
+  const breakdownParts: string[] = [];
+  if (summary.totalLateMins > 0) breakdownParts.push(`L:${formatHM(summary.totalLateMins)}`);
+  if (summary.totalUtMins > 0) breakdownParts.push(`UT:${formatHM(summary.totalUtMins)}`);
+  if (summary.totalAbsentDaysCount > 0) breakdownParts.push(`A:${summary.totalAbsentDaysCount}d`);
+  const breakdownLabel = breakdownParts.join(' · ');
+
+  const textLines: string[] = [
+    `Employee: ${emp.name}`,
+    `Period Covered: ${monthLabel}`,
+    ...(schoolName ? [`School: ${schoolName}`] : []),
+    '',
+    'Date | AM IN | AM OUT | PM IN | PM OUT | DED',
+    '----------------------------------------------------------------',
+  ];
+
+  const rowsHtml = summary.days
+    .map((d) => {
+      const isRest = d.status === 'weekend';
+      const hasFullDayRemark =
+        !isRest &&
+        !d.entry.amIn &&
+        !d.entry.amOut &&
+        !d.entry.pmIn &&
+        !d.entry.pmOut &&
+        Boolean(d.entry.rawRemark.trim());
+
+      const ded = getDedBreakdown(d);
+      const dedIsTime =
+        d.totalDedMins > 0 &&
+        d.status !== 'absent' &&
+        d.status !== 'excused' &&
+        d.status !== 'holiday';
+      const dayHasAnyEntry = Boolean(
+        d.entry.amIn || d.entry.amOut || d.entry.pmIn || d.entry.pmOut
+      );
+      const highlightBlankCells =
+        !isRest &&
+        !hasFullDayRemark &&
+        d.status !== 'holiday' &&
+        d.status !== 'excused' &&
+        summary.hasAnyDtrLog &&
+        (d.status !== 'blank_unimported' || dayHasAnyEntry);
+
+      const dateStr = String(d.day).padStart(2, ' ');
+      if (isRest) {
+        textLines.push(`${dateStr} | ${d.weekdayLabel.toUpperCase()} |`);
+      } else if (hasFullDayRemark) {
+        const remarkUpper = d.entry.rawRemark.trim().toUpperCase();
+        textLines.push(
+          `${dateStr} | ${remarkUpper} | ${ded.main}${ded.detail ? ` (${ded.detail})` : ''}`
+        );
+      } else {
+        const amInTxt = formatTime12h(d.entry.amIn) || '—';
+        const amOutTxt = formatTime12h(d.entry.amOut) || '—';
+        const pmInTxt = formatTime12h(d.entry.pmIn) || '—';
+        const pmOutTxt = formatTime12h(d.entry.pmOut) || '—';
+        const dedTxt = ded.main
+          ? `${ded.main}${ded.detail ? ` (${ded.detail})` : ''}`
+          : '';
+        textLines.push(
+          `${dateStr} | ${amInTxt} | ${amOutTxt} | ${pmInTxt} | ${pmOutTxt} | ${dedTxt}`
+        );
+      }
+
+      const dedBg = isRest
+        ? '#edf3f7'
+        : dedIsTime
+        ? '#fce7e9'
+        : d.status === 'absent'
+        ? '#cfe7f5'
+        : d.status === 'incomplete'
+        ? '#fdf0cc'
+        : ded.main
+        ? '#cdeaf7'
+        : '#f2f7fb';
+      const dedColor = isRest
+        ? '#8b9aa3'
+        : dedIsTime || d.status === 'absent'
+        ? '#a4262c'
+        : d.status === 'incomplete'
+        ? '#8a5300'
+        : '#1a282d';
+
+      const dedCellHtml = `<td style="border:1px solid #cbd5d1;padding:5px 8px;text-align:center;font-family:'Courier New',Courier,monospace;font-size:11px;font-weight:700;background:${dedBg};color:${dedColor};white-space:nowrap;">${escapeHtml(
+        ded.main || ''
+      )}${
+        ded.detail
+          ? `<div style="font-size:9px;font-weight:600;color:${
+              dedIsTime || d.status === 'absent' ? '#b42318' : '#7a4b00'
+            };line-height:1.15;margin-top:1px;">${escapeHtml(ded.detail)}</div>`
+          : ''
+      }</td>`;
+
+      const rowBodyCells = isRest
+        ? `<td colspan="4" style="border:1px solid #cbd5d1;padding:6px 10px;text-align:center;font-size:10px;font-weight:600;letter-spacing:0.06em;background:#ebd0d5;color:#7a4b56;">${escapeHtml(
+            d.weekdayLabel.toUpperCase()
+          )}</td>`
+        : hasFullDayRemark
+        ? `<td colspan="4" style="border:1px solid #cbd5d1;padding:6px 10px;text-align:center;font-size:11px;font-weight:700;letter-spacing:0.02em;background:#fafbfa;color:#9f2c2c;">${escapeHtml(
+            d.entry.rawRemark.trim().toUpperCase()
+          )}</td>`
+        : (['amIn', 'amOut', 'pmIn', 'pmOut'] as const)
+            .map((field) => {
+              const rawVal = d.entry[field];
+              const formatted = formatTime12h(rawVal);
+              const isBlankWarning = highlightBlankCells && !rawVal;
+              const isAlert =
+                (field === 'amIn' && d.amLateMins > 0) ||
+                (field === 'amOut' && d.amUtMins > 0) ||
+                (field === 'pmIn' && d.pmLateMins > 0) ||
+                (field === 'pmOut' && d.pmUtMins > 0);
+              const cellBg = isBlankWarning
+                ? '#f7e9cb'
+                : isAlert
+                ? '#fcebed'
+                : '#fafbfa';
+              const cellColor = isAlert
+                ? '#a4262c'
+                : formatted
+                ? '#1f2933'
+                : '#b58d3d';
+              return `<td style="border:1px solid #cbd5d1;padding:5px 8px;text-align:center;font-family:'Courier New',Courier,monospace;font-size:11px;font-weight:${
+                isAlert ? '700' : '400'
+              };background:${cellBg};color:${cellColor};white-space:nowrap;">${escapeHtml(
+                formatted || '—'
+              )}</td>`;
+            })
+            .join('');
+
+      return `<tr>
+        <td style="border:1px solid #cbd5d1;padding:5px 10px;text-align:center;font-family:'Courier New',Courier,monospace;font-size:11px;font-weight:700;background:#f5ecd2;color:#1f2933;white-space:nowrap;">${d.day}</td>
+        ${rowBodyCells}
+        ${dedCellHtml}
+      </tr>`;
+    })
+    .join('');
+
+  textLines.push(
+    '----------------------------------------------------------------',
+    `TOTAL TARDINESS / UNDERTIME / ABSENCES (D/HH/MM): ${summary.totalDedFormatted}${
+      breakdownLabel ? ` (${breakdownLabel})` : ''
+    }`
+  );
+
+  const totalBg = summary.totalDedMins > 0 ? '#f8dfe2' : '#cdeaf7';
+  const totalColor = summary.totalDedMins > 0 ? '#a4262c' : '#0f5c52';
+
+  const htmlBody = `<!doctype html>
+<html>
+  <body style="margin:0;padding:16px;background:#f4f5f6;font-family:Arial,Helvetica,sans-serif;color:#1f2933;">
+    <div style="max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #cbd5d1;border-radius:8px;overflow:hidden;">
+      <div style="padding:14px 18px;border-bottom:1px solid #cbd5d1;background:#1a2c25;color:#f3f7f5;">
+        <div style="font-size:16px;font-weight:700;letter-spacing:0.01em;">${escapeHtml(emp.name)}</div>
+        <div style="margin-top:3px;font-size:12px;color:#cfe2da;">Period Covered: <strong>${escapeHtml(monthLabel)}</strong>${schoolName ? ` &nbsp;|&nbsp; ${escapeHtml(schoolName)}` : ''}</div>
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;font-size:11px;">
+        <thead>
+          <tr>
+            <th rowspan="2" style="border:1px solid #cbd5d1;padding:7px 8px;background:#f5ecd2;color:#1f2933;font-weight:700;text-align:center;white-space:nowrap;width:54px;">Date</th>
+            <th colspan="4" style="border:1px solid #cbd5d1;padding:6px 8px;background:#f5ecd2;color:#1f2933;font-weight:700;text-align:center;">Actual DTR</th>
+            <th rowspan="2" style="border:1px solid #cbd5d1;padding:7px 8px;background:#f5ecd2;color:#1f2933;font-weight:700;text-align:center;white-space:nowrap;width:88px;">DED</th>
+          </tr>
+          <tr>
+            <th style="border:1px solid #cbd5d1;padding:5px 8px;background:#f7f0dc;color:#334155;font-size:10px;font-weight:700;text-align:center;white-space:nowrap;">AM IN</th>
+            <th style="border:1px solid #cbd5d1;padding:5px 8px;background:#f7f0dc;color:#334155;font-size:10px;font-weight:700;text-align:center;white-space:nowrap;">AM OUT</th>
+            <th style="border:1px solid #cbd5d1;padding:5px 8px;background:#f7f0dc;color:#334155;font-size:10px;font-weight:700;text-align:center;white-space:nowrap;">PM IN</th>
+            <th style="border:1px solid #cbd5d1;padding:5px 8px;background:#f7f0dc;color:#334155;font-size:10px;font-weight:700;text-align:center;white-space:nowrap;">PM OUT</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="5" style="border:1px solid #cbd5d1;border-top:2px solid #9fb0a9;padding:8px 12px;background:#edf2f5;color:#334155;font-size:10.5px;font-weight:700;text-align:right;letter-spacing:0.03em;text-transform:uppercase;">
+              Total Tardiness / Undertime / Absences (D/HH/MM)
+            </td>
+            <td style="border:1px solid #cbd5d1;border-top:2px solid #9fb0a9;padding:7px 8px;background:${totalBg};color:${totalColor};text-align:center;font-family:'Courier New',Courier,monospace;font-size:11.5px;font-weight:700;white-space:nowrap;">
+              <div>${escapeHtml(summary.totalDedFormatted)}</div>
+              ${
+                breakdownLabel
+                  ? `<div style="font-size:9px;font-weight:600;margin-top:2px;">${escapeHtml(breakdownLabel)}</div>`
+                  : ''
+              }
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </body>
+</html>`;
+
+  return {
+    subject,
+    plainText: textLines.join('\n'),
+    htmlBody,
+  };
 }
 
 export function buildEmployeeDtrEmail(
@@ -672,7 +892,8 @@ export async function sendEmployeeDtrEmail(
   month: number,
   year: number,
   template?: DtrEmailTemplate,
-  overrideAttachment?: { fileName: string; dataUrl: string }
+  overrideAttachment?: { fileName: string; dataUrl: string },
+  options?: { mode?: DtrEmailMode; attachFile?: boolean }
 ): Promise<{ id: string }> {
   const token = cachedAccessToken;
   if (!token) {
@@ -684,36 +905,38 @@ export async function sendEmployeeDtrEmail(
     throw new Error(`Invalid or missing email address for ${summary.employee.name}.`);
   }
 
-  const { subject, plainText, htmlBody } = buildEmployeeDtrEmail(
-    summary,
-    settings,
-    month,
-    year,
-    template
-  );
+  const mode: DtrEmailMode = options?.mode || 'full';
+  const shouldAttachFile = options?.attachFile ?? mode === 'full';
 
-  // Attachment: ONLY the DTR is attached. Do not include Form 7, MPWRS, Transmittals or other reports.
+  const { subject, plainText, htmlBody } =
+    mode === 'worksheet_only'
+      ? buildEmployeeWorksheetOnlyEmail(summary, settings, month, year)
+      : buildEmployeeDtrEmail(summary, settings, month, year, template);
+
+  // Attachment: ONLY the DTR is attached in full mode. Worksheet-only mode sends only the Actual DTR table.
   let dtrAttachment: { filename: string; mimeType: string; base64Data: string } | null = null;
-  const safeName = (summary.employee.name || 'Employee').replace(/[^a-zA-Z0-9]/g, '_');
+  if (shouldAttachFile) {
+    const safeName = (summary.employee.name || 'Employee').replace(/[^a-zA-Z0-9]/g, '_');
 
-  const sourceDataUrl = overrideAttachment?.dataUrl || summary.sourceFileDataUrl;
-  const sourceFileName = overrideAttachment?.fileName || summary.sourceFileName;
+    const sourceDataUrl = overrideAttachment?.dataUrl || summary.sourceFileDataUrl;
+    const sourceFileName = overrideAttachment?.fileName || summary.sourceFileName;
 
-  if (sourceDataUrl) {
-    dtrAttachment = parseDataUrlAttachment(sourceDataUrl, sourceFileName, safeName);
-  }
+    if (sourceDataUrl) {
+      dtrAttachment = parseDataUrlAttachment(sourceDataUrl, sourceFileName, safeName);
+    }
 
-  // Fallback: If no uploaded source DTR file is saved, generate the official Civil Service Form 48 DTR
-  if (!dtrAttachment) {
-    const form48Doc = buildCivilServiceForm48Pdf(summary, settings, month, year);
-    const form48Bytes = form48Doc.output('arraybuffer');
-    const form48Base64 = arrayBufferToBase64(form48Bytes);
-    const filename = `Form48_DTR_${safeName}_${MONTH_NAMES[month - 1]}_${year}.pdf`;
-    dtrAttachment = {
-      filename,
-      mimeType: 'application/pdf',
-      base64Data: form48Base64,
-    };
+    // Fallback: If no uploaded source DTR file is saved, generate the official Civil Service Form 48 DTR
+    if (!dtrAttachment) {
+      const form48Doc = buildCivilServiceForm48Pdf(summary, settings, month, year);
+      const form48Bytes = form48Doc.output('arraybuffer');
+      const form48Base64 = arrayBufferToBase64(form48Bytes);
+      const filename = `Form48_DTR_${safeName}_${MONTH_NAMES[month - 1]}_${year}.pdf`;
+      dtrAttachment = {
+        filename,
+        mimeType: 'application/pdf',
+        base64Data: form48Base64,
+      };
+    }
   }
 
   const mixedBoundary = `mixed_boundary_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;

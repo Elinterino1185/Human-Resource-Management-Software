@@ -149,6 +149,7 @@ import { AdminLoginView } from './components/dtr/AdminLoginView';
 import { MotherConsoleModal } from './components/dtr/MotherConsoleModal';
 import { ReleaseNotesModal } from './components/dtr/ReleaseNotesModal';
 import { EmailDtrModal } from './components/dtr/EmailDtrModal';
+import type { DtrEmailMode } from './utils/gmailDtr';
 import { EventHistoryModal } from './components/dtr/EventHistoryModal';
 import { ContactDeveloperWidget } from './components/dtr/ContactDeveloperWidget';
 import { useBackgroundUpload } from './components/dtr/BackgroundUploadContext';
@@ -365,6 +366,7 @@ export default function App() {
   const [desktopUpdateChecking, setDesktopUpdateChecking] = useState(false);
   const [desktopUpdateFeedback, setDesktopUpdateFeedback] = useState<string | null>(null);
   const [worksheetEmailEmployeeId, setWorksheetEmailEmployeeId] = useState<string | null>(null);
+  const [worksheetEmailMode, setWorksheetEmailMode] = useState<DtrEmailMode>('full');
   const [motherConsoleOpen, setMotherConsoleOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -3744,7 +3746,14 @@ export default function App() {
                 onClearWorksheet={handleClearWorksheet}
                 undoCount={(undoStacks[`${monthKey}::${activeWorksheetEmployeeId}`] || []).length}
                 onUndo={handleUndoWorksheetEdit}
-                onEmailEmployee={(empId) => setWorksheetEmailEmployeeId(empId)}
+                onEmailEmployee={(empId) => {
+                  setWorksheetEmailMode('full');
+                  setWorksheetEmailEmployeeId(empId);
+                }}
+                onEmailWorksheetOnly={(empId) => {
+                  setWorksheetEmailMode('worksheet_only');
+                  setWorksheetEmailEmployeeId(empId);
+                }}
                 onUpdateEmployeePhoto={handleUpdateEmployeePhoto}
                 onUpdateEmployeeCredits={handleUpdateEmployeeCredits}
                 onNavigate={(sec) => {
@@ -3932,14 +3941,19 @@ export default function App() {
         settings={settings}
         month={month}
         year={year}
+        initialMode={worksheetEmailMode}
         effectiveOnline={effectiveOnline}
         defaultSenderEmail={adminEmail}
         onSwitchOnline={() => setConnectionMode('online')}
         onAttachDtrFile={handleAttachDtrFile}
         onClose={() => setWorksheetEmailEmployeeId(null)}
-        onSentSummary={(sentCount, failedCount) => {
+        onSentSummary={(sentCount, failedCount, mode) => {
           if (failedCount === 0 && sentCount > 0) {
-            showToast('Sent individual DTR email via Gmail');
+            showToast(
+              mode === 'worksheet_only'
+                ? 'Sent employee DTR worksheet email via Gmail'
+                : 'Sent individual DTR email via Gmail'
+            );
           } else if (sentCount > 0) {
             showToast(`Sent ${sentCount} email (${failedCount} failed)`);
           }

@@ -1328,7 +1328,7 @@ export function UserManualView({
         downloadUserManualPdf(
           MANUAL_SECTIONS,
           appVersion,
-          'Payroll Report Generator User Guide.pdf'
+          'School Human Resource Management Portal User Guide.pdf'
         );
       } finally {
         setExportingPdf(false);
@@ -1352,7 +1352,7 @@ export function UserManualView({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-bold tracking-tight text-[var(--app-ink)]">
-                Beginner&apos;s Visual User Manual
+                School Human Resource Management Portal
               </h2>
               <span className="font-mono text-xs font-semibold text-teal-700 dark:text-[#7fd4b8]">
                 v{appVersion}

@@ -50,8 +50,8 @@ function fitTextSingleLine(doc: jsPDF, text: string, maxWidth: number): string {
 
 /**
  * Renders Old English text ("Republika ng Pilipinas" / "Kagawaran ng Edukasyon")
- * using an offscreen HTML canvas in the browser so jsPDF matches the exact
- * UnifrakturMaguntia webfont seen in the official DepEd screenshot.
+ * using an offscreen HTML canvas in the browser so jsPDF matches the official
+ * DepEd Manual of Style (Old English Text MT bold, UnifrakturMaguntia fallback).
  */
 async function renderOldEnglishImage(
   text: string,
@@ -60,17 +60,17 @@ async function renderOldEnglishImage(
   if (typeof document === 'undefined') return null;
   try {
     if (document.fonts?.load) {
-      await document.fonts.load(`${fontSizePx}px "UnifrakturMaguntia"`);
+      await document.fonts.load(`bold ${fontSizePx}px "UnifrakturMaguntia"`);
     }
     const scale = 3;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
-    const fontStr = `${fontSizePx}px "UnifrakturMaguntia", "Old English Text MT", Georgia, serif`;
+    const fontStr = `bold ${fontSizePx}px "Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif`;
     ctx.font = fontStr;
     const metrics = ctx.measureText(text);
-    const widthPx = Math.ceil(metrics.width + 18);
-    const heightPx = Math.ceil(fontSizePx * 1.45);
+    const widthPx = Math.ceil(metrics.width + 20);
+    const heightPx = Math.ceil(fontSizePx * 1.38);
     canvas.width = widthPx * scale;
     canvas.height = heightPx * scale;
     ctx.scale(scale, scale);
@@ -99,44 +99,42 @@ function drawDepEdLetterhead(
   }
 ): number {
   const centerX = A4_WIDTH / 2;
-  let y = 18;
+  let y = 16;
 
-  // Centered DepEd Seal (~58x58 pt matches screenshot)
+  // Centered DepEd Seal (~0.76 in = 55x55 pt per DepEd Manual of Style)
   if (assets.sealDataUrl) {
     try {
-      doc.addImage(assets.sealDataUrl, 'PNG', centerX - 28, y, 56, 56);
+      doc.addImage(assets.sealDataUrl, 'PNG', centerX - 27.5, y, 55, 55);
     } catch {
       // ignore image errors
     }
   }
-  y += 61;
+  y += 57;
 
-  // Old English "Republika ng Pilipinas"
+  // Old English "Republika ng Pilipinas" (rendered at true pt height — no squishing)
   if (assets.republikaImg) {
-    const h = 14;
-    const w = assets.republikaImg.widthPt * (h / assets.republikaImg.heightPt);
-    doc.addImage(assets.republikaImg.dataUrl, 'PNG', centerX - w / 2, y - 3, w, h);
-    y += 13;
+    const { widthPt: w, heightPt: h } = assets.republikaImg;
+    doc.addImage(assets.republikaImg.dataUrl, 'PNG', centerX - w / 2, y - 2, w, h);
+    y += 15;
   } else {
     doc.setFont('times', 'bold');
-    doc.setFontSize(10.5);
+    doc.setFontSize(13);
     doc.setTextColor(0, 0, 0);
-    doc.text('Republika ng Pilipinas', centerX, y + 6, { align: 'center' });
-    y += 12;
+    doc.text('Republika ng Pilipinas', centerX, y + 10, { align: 'center' });
+    y += 15;
   }
 
-  // Old English "Kagawaran ng Edukasyon"
+  // Old English "Kagawaran ng Edukasyon" (bold, prominent, matching DO No. 31, s. 2019)
   if (assets.kagawaranImg) {
-    const h = 21;
-    const w = assets.kagawaranImg.widthPt * (h / assets.kagawaranImg.heightPt);
-    doc.addImage(assets.kagawaranImg.dataUrl, 'PNG', centerX - w / 2, y - 2, w, h);
-    y += 22;
+    const { widthPt: w, heightPt: h } = assets.kagawaranImg;
+    doc.addImage(assets.kagawaranImg.dataUrl, 'PNG', centerX - w / 2, y - 3, w, h);
+    y += 34;
   } else {
     doc.setFont('times', 'bold');
-    doc.setFontSize(16);
+    doc.setFontSize(21);
     doc.setTextColor(0, 0, 0);
-    doc.text('Kagawaran ng Edukasyon', centerX, y + 12, { align: 'center' });
-    y += 20;
+    doc.text('Kagawaran ng Edukasyon', centerX, y + 17, { align: 'center' });
+    y += 28;
   }
 
   const regionLine = (header.regionDivision || 'REGION V').toUpperCase();
@@ -146,14 +144,14 @@ function drawDepEdLetterhead(
   const schoolLine = (header.schoolName || 'SCHOOL NAME').toUpperCase();
   const addressLine = (header.schoolAddress || '').toUpperCase();
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(9.8);
   doc.setTextColor(0, 0, 0);
 
   const lines = [regionLine, divisionLine, schoolLine, addressLine].filter(Boolean);
   for (const line of lines) {
-    doc.text(fitTextSingleLine(doc, line, A4_WIDTH - 120), centerX, y, { align: 'center' });
-    y += 10.2;
+    doc.text(fitTextSingleLine(doc, line, A4_WIDTH - 108), centerX, y, { align: 'center' });
+    y += 11.4;
   }
 
   // Dark blue thick rule underneath letterhead (slightly inset)
@@ -163,7 +161,7 @@ function drawDepEdLetterhead(
   doc.line(78, y, A4_WIDTH - 57, y);
   doc.setDrawColor('#000000');
 
-  return y + 16;
+  return y + 15;
 }
 
 function drawDepEdFooter(
@@ -214,12 +212,12 @@ function drawDepEdFooter(
   const textX = Math.max(logoX + 6, 152);
   let ty = ruleY + 13;
   doc.setTextColor(0, 0, 0);
-  doc.setFontSize(7.1);
+  doc.setFontSize(7.8);
 
   if (header.schoolMotto) {
     doc.setFont('helvetica', 'bolditalic');
     doc.text(fitTextSingleLine(doc, header.schoolMotto, A4_WIDTH - textX - 24), textX, ty);
-    ty += 8.5;
+    ty += 9.0;
   }
 
   const drawContact = (label: string, value: string, underlineValue = false) => {
@@ -234,7 +232,7 @@ function drawDepEdFooter(
       doc.setLineWidth(0.4);
       doc.line(textX + lblW, ty + 1, textX + lblW + doc.getTextWidth(clipped), ty + 1);
     }
-    ty += 8.3;
+    ty += 8.8;
   };
 
   if (header.schoolAddress) drawContact('Address', header.schoolAddress);
@@ -246,8 +244,8 @@ function drawDepEdFooter(
 async function prepareHeaderAssets(header: SchoolHeaderInfo) {
   const [sealDataUrl, republikaImg, kagawaranImg] = await Promise.all([
     loadDepEdSealDataUrl().catch(() => null),
-    renderOldEnglishImage('Republika ng Pilipinas', 16),
-    renderOldEnglishImage('Kagawaran ng Edukasyon', 24),
+    renderOldEnglishImage('Republika ng Pilipinas', 18),
+    renderOldEnglishImage('Kagawaran ng Edukasyon', 29),
   ]);
   return { sealDataUrl, republikaImg, kagawaranImg, header };
 }
@@ -302,17 +300,17 @@ export function buildLocatorSlipPdfDoc(
     doc.setFontSize(9);
     doc.text(locator.controlNo, noStartX + 18 + noLineW / 2, y + 5.5, { align: 'center' });
   }
-  y += 28;
+  y += 24;
 
   // Title: LOCATOR SLIP
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14.5);
+  doc.setFontSize(15.5);
   const titleText = 'LOCATOR SLIP';
   doc.text(titleText, A4_WIDTH / 2, y + 10, { align: 'center' });
   const titleW = doc.getTextWidth(titleText);
   doc.setLineWidth(1.25);
   doc.line(A4_WIDTH / 2 - titleW / 2, y + 12.5, A4_WIDTH / 2 + titleW / 2, y + 12.5);
-  y += 28;
+  y += 26;
 
   const drawRow = (
     labelLines: { text: string; bold?: boolean; italic?: boolean }[],
@@ -338,15 +336,15 @@ export function buildLocatorSlipPdfDoc(
           ? 'italic'
           : 'normal'
       );
-      doc.setFontSize(10);
+      doc.setFontSize(10.5);
       doc.text(line.text, left + 7, ly);
-      ly += 11.5;
+      ly += 11.8;
     }
 
     // Value
     const displayVal = opts?.uppercaseValue ? value.toUpperCase() : value;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10);
+    doc.setFontSize(10.5);
     if (opts?.centerValue) {
       doc.text(
         fitTextSingleLine(doc, displayVal, valueW - 14),
@@ -396,14 +394,14 @@ export function buildLocatorSlipPdfDoc(
   doc.rect(left, y, labelW, checkH);
   doc.rect(left + labelW, y, valueW, checkH);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(10.5);
   doc.text('Please Check', left + 7, y + checkH / 2 + 3.5);
 
   const isOB = locator.locatorType === 'On Official Business';
   const isOT = locator.locatorType === 'On Official Time';
   const isPersonal = locator.locatorType === 'Personal';
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(10);
   let cx = left + labelW + 12;
   const cy = y + checkH / 2 + 3.5;
   drawCheckbox(doc, cx, cy, isOB);
@@ -463,44 +461,44 @@ export function buildLocatorSlipPdfDoc(
   doc.setFontSize(9.5);
   doc.text(approvingTitle, rCenterX, lLineY + 12, { align: 'center' });
 
-  y += sigH + 26;
+  y += sigH + 22;
 
   // Separate Bordered CERTIFICATION Box
-  const certH = 186;
+  const certH = 180;
   doc.setLineWidth(0.95);
   doc.rect(left, y, tableW, certH);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
+  doc.setFontSize(12);
   const certTitle = 'CERTIFICATION';
-  doc.text(certTitle, A4_WIDTH / 2, y + 25, { align: 'center' });
+  doc.text(certTitle, A4_WIDTH / 2, y + 24, { align: 'center' });
   const certW = doc.getTextWidth(certTitle);
   doc.setLineWidth(0.95);
-  doc.line(A4_WIDTH / 2 - certW / 2, y + 26.8, A4_WIDTH / 2 + certW / 2, y + 26.8);
+  doc.line(A4_WIDTH / 2 - certW / 2, y + 25.8, A4_WIDTH / 2 + certW / 2, y + 25.8);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.text('To the concerned:', left + 8, y + 54);
+  doc.setFontSize(10.5);
+  doc.text('To the concerned:', left + 8, y + 52);
 
   const certParagraph =
     'This is to certify that the above-named DepEd official/personnel has visited or appeared in this office/place for the purpose and during the date and time stated above.';
   const certLines = doc.splitTextToSize(certParagraph, tableW - 44) as string[];
-  let py = y + 81;
+  let py = y + 78;
   certLines.forEach((line, idx) => {
     doc.text(line, idx === 0 ? left + 36 : left + 8, py);
-    py += 13;
+    py += 13.5;
   });
 
-  const rightBlockX = left + tableW * 0.455;
+  const rightBlockX = left + tableW * 0.44;
   const lineEndX = left + tableW - 10;
-  let fy = y + 121;
+  let fy = y + 116;
   const certFields = [
     'Name and Signature:',
     'Position/Designation:',
     'Office:',
     'Contact Number:',
   ];
-  doc.setFontSize(9.5);
+  doc.setFontSize(10);
   for (const label of certFields) {
     doc.text(label, rightBlockX, fy);
     const lw = doc.getTextWidth(label);
@@ -563,17 +561,17 @@ export function buildTravelAuthorityPdfDoc(
     doc.setFontSize(9);
     doc.text(travel.controlNo, noStartX + 18 + noLineW / 2, y + 5.5, { align: 'center' });
   }
-  y += 28;
+  y += 24;
 
   // Title: TRAVEL AUTHORITY FOR OFFICIAL TRAVEL
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.8);
+  doc.setFontSize(14.5);
   const titleText = 'TRAVEL AUTHORITY FOR OFFICIAL TRAVEL';
   doc.text(titleText, A4_WIDTH / 2, y + 10, { align: 'center' });
   const titleW = doc.getTextWidth(titleText);
   doc.setLineWidth(1.2);
   doc.line(A4_WIDTH / 2 - titleW / 2, y + 12.2, A4_WIDTH / 2 + titleW / 2, y + 12.2);
-  y += 26;
+  y += 24;
 
   const drawRow = (
     labelLines: { text: string; bold?: boolean; italic?: boolean }[],
@@ -598,14 +596,14 @@ export function buildTravelAuthorityPdfDoc(
           ? 'italic'
           : 'normal'
       );
-      doc.setFontSize(9.8);
+      doc.setFontSize(10.2);
       doc.text(line.text, left + 7, ly);
-      ly += 11.2;
+      ly += 11.4;
     }
 
     const displayVal = uppercaseValue ? value.toUpperCase() : value;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.8);
+    doc.setFontSize(10.2);
     const wrapped = doc.splitTextToSize(displayVal, valueW - 14) as string[];
     const maxLines = Math.max(1, Math.floor((rowH - 8) / 11.2));
     const shown = wrapped.slice(0, maxLines);
@@ -668,23 +666,23 @@ export function buildTravelAuthorityPdfDoc(
   const isDisapproved = travel.status === 'Disapproved';
 
   // Box 1: Attestation
-  const b1H = 104;
+  const b1H = 98;
   doc.setLineWidth(0.9);
   doc.rect(left, y, tableW, b1H);
   doc.setFont('helvetica', 'italic');
-  doc.setFontSize(9.5);
+  doc.setFontSize(10);
   const attestLines = doc.splitTextToSize(
     'I hereby attest that the information in this form and in the supporting document attached hereto are true and correct.',
     tableW - 44
   ) as string[];
-  let ay = y + 20;
+  let ay = y + 19;
   attestLines.forEach((line, idx) => {
     doc.text(line, idx === 0 ? left + 36 : left + 8, ay);
-    ay += 12;
+    ay += 12.5;
   });
-  const s1Y = y + 76;
+  const s1Y = y + 71;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(10);
   doc.text(
     fitTextSingleLine(doc, (travel.employeeName || '').toUpperCase(), sigLineLeftX2 - sigLineLeftX1),
     (sigLineLeftX1 + sigLineLeftX2) / 2,
@@ -694,11 +692,11 @@ export function buildTravelAuthorityPdfDoc(
   doc.setLineWidth(0.8);
   doc.line(sigLineLeftX1, s1Y, sigLineLeftX2, s1Y);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text('Name and Signature of Requesting Employee', sigLineLeftX1, s1Y + 11.5);
+  doc.setFontSize(9.5);
+  doc.text('Name and Signature of Requesting Employee', sigLineLeftX1, s1Y + 12);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
+  doc.setFontSize(9.5);
   doc.text(
     formatShortMonthDate(travel.dateFiled),
     (sigLineRightX1 + sigLineRightX2) / 2,
@@ -707,28 +705,28 @@ export function buildTravelAuthorityPdfDoc(
   );
   doc.line(sigLineRightX1, s1Y, sigLineRightX2, s1Y);
   doc.setFont('helvetica', 'normal');
-  doc.text('Date', (sigLineRightX1 + sigLineRightX2) / 2, s1Y + 11.5, { align: 'center' });
+  doc.text('Date', (sigLineRightX1 + sigLineRightX2) / 2, s1Y + 12, { align: 'center' });
   y += b1H;
 
   // Box 2: Recommending Authority
-  const b2H = 108;
+  const b2H = 102;
   doc.setLineWidth(0.9);
   doc.rect(left, y, tableW, b2H);
   doc.setFont('helvetica', 'italic');
-  doc.setFontSize(9.5);
+  doc.setFontSize(10);
   const recLines = doc.splitTextToSize(
     'This is to certify that the trip of the requesting employee satisfies all the minimum condition for authorized travel and that alternatives to travel are insufficient for purpose stated herein.',
     tableW - 44
   ) as string[];
-  let ry = y + 20;
+  let ry = y + 19;
   recLines.forEach((line, idx) => {
     doc.text(line, idx === 0 ? left + 36 : left + 8, ry);
-    ry += 12;
+    ry += 12.5;
   });
-  const s2Y = y + 80;
+  const s2Y = y + 74;
   if (travel.recommendingAuthority) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
+    doc.setFontSize(10);
     doc.text(
       fitTextSingleLine(
         doc,
@@ -743,8 +741,8 @@ export function buildTravelAuthorityPdfDoc(
   doc.setLineWidth(0.8);
   doc.line(sigLineLeftX1, s2Y, sigLineLeftX2, s2Y);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text('Name and Signature of Recommending Authority', sigLineLeftX1, s2Y + 11.5);
+  doc.setFontSize(9.5);
+  doc.text('Name and Signature of Recommending Authority', sigLineLeftX1, s2Y + 12);
 
   if (travel.recommendedAt) {
     doc.setFont('helvetica', 'bold');
@@ -757,26 +755,26 @@ export function buildTravelAuthorityPdfDoc(
   }
   doc.line(sigLineRightX1, s2Y, sigLineRightX2, s2Y);
   doc.setFont('helvetica', 'normal');
-  doc.text('Date', (sigLineRightX1 + sigLineRightX2) / 2, s2Y + 11.5, { align: 'center' });
+  doc.text('Date', (sigLineRightX1 + sigLineRightX2) / 2, s2Y + 12, { align: 'center' });
   y += b2H;
 
   // Box 3: APPROVED:
-  const b3H = 104;
+  const b3H = 98;
   doc.setLineWidth(0.9);
   doc.rect(left, y, tableW, b3H);
   doc.setFont('helvetica', 'bolditalic');
-  doc.setFontSize(9.5);
-  doc.text(isDisapproved ? 'DISAPPROVED:' : 'APPROVED:', left + 8, y + 20);
+  doc.setFontSize(10.2);
+  doc.text(isDisapproved ? 'DISAPPROVED:' : 'APPROVED:', left + 8, y + 19);
   if (isDisapproved && travel.approverRemarks) {
     doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
+    doc.setFontSize(9);
     doc.text(
       fitTextSingleLine(doc, `Remarks: ${travel.approverRemarks}`, tableW - 20),
       left + 8,
-      y + 34
+      y + 33
     );
   }
-  const s3Y = y + 73;
+  const s3Y = y + 68;
   const approvingAuthorityName = (
     travel.approverName ||
     header.certifiedByName ||
@@ -784,7 +782,7 @@ export function buildTravelAuthorityPdfDoc(
     'APPROVING AUTHORITY'
   ).toUpperCase();
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.8);
+  doc.setFontSize(10.2);
   const clippedApprover = fitTextSingleLine(
     doc,
     approvingAuthorityName,
@@ -794,8 +792,8 @@ export function buildTravelAuthorityPdfDoc(
   doc.setLineWidth(0.8);
   doc.line(sigLineLeftX1, s3Y, sigLineLeftX2, s3Y);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text('Name and Signature of Approving Authority', sigLineLeftX1, s3Y + 11.5);
+  doc.setFontSize(9.5);
+  doc.text('Name and Signature of Approving Authority', sigLineLeftX1, s3Y + 12);
 
   if ((isApproved || isDisapproved) && travel.decidedAt) {
     doc.setFont('helvetica', 'bold');

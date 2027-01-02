@@ -219,13 +219,19 @@ export function TransmittalView({
           <img
             src={DEPED_SEAL_SRC}
             alt="Department of Education Seal"
-            className="mx-auto mb-1.5 h-14 w-14 object-contain"
+            className="mx-auto mb-1.5 h-[72px] w-[72px] object-contain"
           />
-          <div className="font-serif text-[11px] leading-tight">
+          <div
+            className="text-[16px] leading-[1.12] font-bold"
+            style={{
+              fontFamily:
+                '"Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif',
+            }}
+          >
             Republika ng Pilipinas
           </div>
           <div
-            className="text-[18px] leading-tight font-bold"
+            className="text-[26px] leading-[1.08] font-bold"
             style={{
               fontFamily:
                 '"Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif',
@@ -233,10 +239,20 @@ export function TransmittalView({
           >
             Kagawaran ng Edukasyon
           </div>
-          <div className="font-serif text-[11px] font-bold leading-tight">
+          <div
+            className="mt-0.5 text-[12px] font-bold leading-tight uppercase"
+            style={{
+              fontFamily: '"Trajan Pro", "Bookman Old Style", "Times New Roman", Georgia, serif',
+            }}
+          >
             {regionLine}
           </div>
-          <div className="font-serif text-[11.5px] font-bold tracking-wide leading-tight uppercase">
+          <div
+            className="text-[12.5px] font-bold tracking-wide leading-tight uppercase"
+            style={{
+              fontFamily: '"Trajan Pro", "Bookman Old Style", "Times New Roman", Georgia, serif',
+            }}
+          >
             {divisionLine}
           </div>
           <div className="mt-1.5 border-b-[3px] border-double border-black" />

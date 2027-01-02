@@ -94,18 +94,25 @@ function DepEdTagalogLetterhead({ header }: { header: SchoolHeaderInfo }) {
         />
       </div>
       <p
-        className="text-[13px] leading-tight text-black"
-        style={{ fontFamily: '"UnifrakturMaguntia", "Old English Text MT", Georgia, serif' }}
+        className="text-[18px] leading-[1.12] font-bold text-black"
+        style={{
+          fontFamily: '"Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif',
+        }}
       >
         Republika ng Pilipinas
       </p>
       <p
-        className="text-[21px] leading-[1.08] tracking-normal text-black"
-        style={{ fontFamily: '"UnifrakturMaguntia", "Old English Text MT", Georgia, serif' }}
+        className="text-[30px] leading-[1.06] font-bold tracking-normal text-black"
+        style={{
+          fontFamily: '"Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif',
+        }}
       >
         Kagawaran ng Edukasyon
       </p>
-      <div className="mt-0.5 font-sans text-[10.5px] font-bold uppercase leading-[1.22] tracking-[0.01em] text-black">
+      <div
+        className="mt-0.5 text-[12.5px] font-bold uppercase leading-[1.24] tracking-[0.02em] text-black"
+        style={{ fontFamily: '"Trajan Pro", "Bookman Old Style", "Times New Roman", Georgia, serif' }}
+      >
         <p>{regionText}</p>
         <p>{divisionText}</p>
         <p>{schoolText}</p>
@@ -151,7 +158,7 @@ function DepEdOfficialFooter({ header }: { header: SchoolHeaderInfo }) {
           )}
         </div>
         {hasFooterText && (
-          <div className="font-sans text-[8.8px] leading-[1.28] text-black">
+          <div className="font-sans text-[9.8px] leading-[1.28] text-black">
             {header.schoolMotto && (
               <p className="font-bold italic">{header.schoolMotto}</p>
             )}
@@ -257,49 +264,70 @@ function LeaveFormSheet({
   const showSlCredits = matchedOption === 'sl' || slEarned > 0 || slLess > 0;
 
   return (
-    <div className="hr-print-sheet hr-leave-form-sheet mx-auto flex min-h-[1122px] w-full max-w-[794px] flex-col bg-white px-[40px] pt-[36px] pb-[34px] font-sans text-[9px] leading-[1.2] text-black print:px-[0.3in] print:pt-[0.26in] print:pb-[0.24in]">
+    <div className="hr-print-sheet hr-leave-form-sheet mx-auto flex min-h-[1122px] w-full max-w-[794px] flex-col bg-white px-[38px] pt-[30px] pb-[28px] font-sans text-[9.5px] leading-[1.22] text-black print:px-[0.3in] print:pt-[0.22in] print:pb-[0.2in]">
       {/* Top-Left CSC Form Label */}
-      <div className="mb-1 text-[8px] leading-[1.15] text-black">
+      <div className="mb-1 text-[8.5px] leading-[1.15] text-black">
         <p className="font-bold italic">Civil Service Form No. 6</p>
         <p className="italic">Revised 2020</p>
       </div>
 
-      {/* Centered Letterhead with Seal & Stamp of Date of Receipt Box */}
-      <div className="mb-2 grid grid-cols-[170px_1fr_170px] items-center">
-        <div className="flex items-center justify-end pr-4">
+      {/* Centered Letterhead with Seal & Stamp of Date of Receipt Box (DepEd Manual of Style) */}
+      <div className="mb-2 grid grid-cols-[128px_1fr_128px] items-center">
+        <div className="flex items-center justify-end pr-3">
           <img
             src={headerSeal}
             alt="DepEd Division Seal"
-            className="h-[68px] w-[68px] object-contain"
+            className="h-[73px] w-[73px] object-contain"
           />
         </div>
-        <div className="text-center leading-[1.2]">
-          <p className="font-serif text-[10.5px]">Republic of the Philippines</p>
+        <div className="text-center leading-[1.18]">
           <p
-            className="text-[16px] leading-[1.1] font-normal"
+            className="text-[16px] leading-[1.12] font-bold text-black"
             style={{
-              fontFamily: "'UnifrakturMaguntia', 'Old English Text MT', 'Times New Roman', serif",
+              fontFamily:
+                '"Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif',
             }}
           >
-            Department of Education
+            Republika ng Pilipinas
           </p>
-          <p className="text-[8.5px]">{header.regionDivision || 'Region V'}</p>
-          <p className="text-[8.5px] font-bold uppercase whitespace-nowrap">
-            {header.divisionHeaderLine || 'SCHOOLS DIVISION OFFICE'}
+          <p
+            className="text-[26px] leading-[1.06] font-bold text-black"
+            style={{
+              fontFamily:
+                '"Old English Text MT", "UnifrakturMaguntia", "Times New Roman", Georgia, serif',
+            }}
+          >
+            Kagawaran ng Edukasyon
+          </p>
+          <p
+            className="mt-0.5 text-[10.5px] font-bold uppercase tracking-[0.02em]"
+            style={{
+              fontFamily: '"Trajan Pro", "Bookman Old Style", "Times New Roman", Georgia, serif',
+            }}
+          >
+            {(header.regionDivision || 'REGION V').toUpperCase()}
+          </p>
+          <p
+            className="text-[10.5px] font-bold uppercase tracking-[0.015em]"
+            style={{
+              fontFamily: '"Trajan Pro", "Bookman Old Style", "Times New Roman", Georgia, serif',
+            }}
+          >
+            {(header.divisionHeaderLine || 'SCHOOLS DIVISION OFFICE').toUpperCase()}
           </p>
         </div>
-        <div className="flex flex-col items-center justify-center pl-4">
-          <div className="flex h-[34px] w-[124px] items-center justify-center border border-dashed border-black/85 px-2 text-center">
-            <span className="text-[7.2px] italic text-black">Stamp of Date of Receipt</span>
+        <div className="flex flex-col items-center justify-center pl-2">
+          <div className="flex h-[34px] w-[118px] items-center justify-center border border-dashed border-black/85 px-1.5 text-center">
+            <span className="text-[7.5px] italic text-black">Stamp of Date of Receipt</span>
           </div>
           {leave.controlNo && (
-            <p className="mt-1 font-mono text-[6.8px] text-black/75">No. {leave.controlNo}</p>
+            <p className="mt-1 font-mono text-[7.5px] text-black/75">No. {leave.controlNo}</p>
           )}
         </div>
       </div>
 
       {/* Title */}
-      <h2 className="mt-1 mb-2.5 text-center text-[15.5px] font-bold tracking-[0.02em] uppercase">
+      <h2 className="mt-1 mb-2 text-center text-[16.5px] font-bold tracking-[0.02em] uppercase">
         APPLICATION FOR LEAVE
       </h2>
 
@@ -308,19 +336,19 @@ function LeaveFormSheet({
         {/* Row 1: 1. OFFICE/DEPARTMENT | 2. NAME (No vertical border between 1 & 2, matching official form) */}
         <div className="grid grid-cols-[34%_66%] border-b border-black">
           <div className="px-2 pt-1 pb-2">
-            <p className="text-[8.8px]">1. OFFICE/DEPARTMENT</p>
-            <p className="mt-2 min-h-[14px] text-[9.5px] font-bold uppercase">
+            <p className="text-[9.2px]">1. OFFICE/DEPARTMENT</p>
+            <p className="mt-1.5 min-h-[14px] text-[10px] font-bold uppercase">
               {header.schoolName || leave.department}
             </p>
           </div>
           <div className="px-2 pt-1 pb-2">
-            <div className="grid grid-cols-[64px_1fr_1fr_1fr] text-[8.8px]">
+            <div className="grid grid-cols-[64px_1fr_1fr_1fr] text-[9.2px]">
               <span>2. NAME :</span>
               <span className="text-center">(Last)</span>
               <span className="text-center">(First)</span>
               <span className="text-center">(Middle)</span>
             </div>
-            <div className="mt-2 grid grid-cols-[64px_1fr_1fr_1fr] min-h-[14px] text-[9.5px] font-bold uppercase">
+            <div className="mt-1.5 grid grid-cols-[64px_1fr_1fr_1fr] min-h-[14px] text-[10px] font-bold uppercase">
               <span />
               <span className="text-center">{nameParts.last}</span>
               <span className="text-center">{nameParts.first}</span>
@@ -330,65 +358,65 @@ function LeaveFormSheet({
         </div>
 
         {/* Row 2: 3. DATE OF FILING | 4. POSITION | 5. SALARY */}
-        <div className="grid grid-cols-[34%_39%_27%] items-baseline gap-2.5 border-b-[2.5px] border-black px-2 py-2 text-[8.8px]">
+        <div className="grid grid-cols-[34%_39%_27%] items-baseline gap-2.5 border-b-[2.5px] border-black px-2 py-2 text-[9.2px]">
           <div className="flex items-baseline gap-1">
             <span className="shrink-0">3. DATE OF FILING</span>
-            <span className="flex-1 border-b border-dashed border-black pb-[0.5px] text-center text-[9px] font-bold">
+            <span className="flex-1 border-b border-dashed border-black pb-[0.5px] text-center text-[9.5px] font-bold">
               {formatFormDate(leave.dateFiled)}
             </span>
           </div>
           <div className="flex items-baseline gap-1">
             <span className="shrink-0">4. POSITION</span>
-            <span className="flex-1 truncate border-b border-dashed border-black pb-[0.5px] text-center text-[9px] font-bold">
+            <span className="flex-1 truncate border-b border-dashed border-black pb-[0.5px] text-center text-[9.5px] font-bold">
               {leave.positionTitle || ''}
             </span>
           </div>
           <div className="flex items-baseline gap-1">
             <span className="shrink-0">5. SALARY</span>
-            <span className="flex-1 border-b border-dashed border-black pb-[0.5px] text-center text-[9px] font-bold">
+            <span className="flex-1 border-b border-dashed border-black pb-[0.5px] text-center text-[9.5px] font-bold">
               {leave.monthlySalary > 0 ? formatPeso(leave.monthlySalary) : ''}
             </span>
           </div>
         </div>
 
         {/* Section 6 Header (White background, double bottom border) */}
-        <div className="border-b-[3px] border-double border-black bg-white py-[2.5px] text-center text-[10.5px] font-bold tracking-[0.01em]">
+        <div className="border-b-[3px] border-double border-black bg-white py-[2.5px] text-center text-[11px] font-bold tracking-[0.01em]">
           6. DETAILS OF APPLICATION
         </div>
 
         {/* 6.A & 6.B */}
         <div className="grid grid-cols-[57%_43%] border-b border-black">
-          <div className="flex flex-col justify-between border-r border-black px-2 pt-1.5 pb-3">
+          <div className="flex flex-col justify-between border-r border-black px-2 pt-1.5 pb-2.5">
             <div>
-              <p className="mb-1.5 text-[8.5px]">6.A TYPE OF LEAVE TO BE AVAILED OF</p>
-              <div className="space-y-[6.5px]">
+              <p className="mb-1.5 text-[9px]">6.A TYPE OF LEAVE TO BE AVAILED OF</p>
+              <div className="space-y-[5.5px]">
                 {CS_FORM6_LEAVE_OPTIONS.map((opt) => {
                   const checked = matchedOption === opt.id;
                   return (
                     <div
                       key={opt.id}
-                      className="flex items-start gap-1.5 text-[8px] leading-[1.2] whitespace-nowrap"
+                      className="flex items-start gap-1.5 text-[8.4px] leading-[1.2] whitespace-nowrap"
                     >
                       <FormCheckbox checked={checked} />
                       <span className="truncate">
                         <span className={checked ? 'font-bold' : ''}>{opt.checkboxLabel}</span>{' '}
-                        <span className="text-[6.8px]">{opt.legalBasis}</span>
+                        <span className="text-[7.2px]">{opt.legalBasis}</span>
                       </span>
                     </div>
                   );
                 })}
               </div>
             </div>
-            <div className="mt-5 text-[8.3px]">
+            <div className="mt-4 text-[8.8px]">
               <p className="italic">Others:</p>
-              <div className="mt-2.5 min-h-[13px] w-[72%] border-b border-dashed border-black pb-[0.5px] text-[8.5px] font-bold">
+              <div className="mt-2 min-h-[13px] w-[72%] border-b border-dashed border-black pb-[0.5px] text-[9px] font-bold">
                 {isOtherLeave ? leave.leaveTypeLabel || '' : ''}
               </div>
             </div>
           </div>
 
-          <div className="space-y-2.5 px-2.5 pt-1.5 pb-3 text-[8.1px]">
-            <p className="text-[8.5px]">6.B DETAILS OF LEAVE</p>
+          <div className="space-y-2.5 px-2.5 pt-1.5 pb-2.5 text-[8.6px]">
+            <p className="text-[9px]">6.B DETAILS OF LEAVE</p>
             <div>
               <p className="italic">In case of Vacation/Special Privilege Leave:</p>
               <div className="mt-1 flex items-baseline gap-1.5">
@@ -461,20 +489,20 @@ function LeaveFormSheet({
 
         {/* 6.C & 6.D */}
         <div className="grid grid-cols-[57%_43%] border-b-[2.5px] border-black">
-          <div className="border-r border-black px-2 pt-1.5 pb-3.5">
-            <p className="text-[8.5px]">6.C NUMBER OF WORKING DAYS APPLIED FOR</p>
-            <div className="mx-auto mt-3.5 w-[78%] border-b border-black pb-[1px] text-center text-[9.5px] font-bold">
+          <div className="border-r border-black px-2 pt-1.5 pb-3">
+            <p className="text-[9px]">6.C NUMBER OF WORKING DAYS APPLIED FOR</p>
+            <div className="mx-auto mt-3 w-[78%] border-b border-black pb-[1px] text-center text-[10px] font-bold">
               {leave.workingDays} working day{leave.workingDays === 1 ? '' : 's'}
             </div>
-            <p className="mt-2.5 pl-6 text-[8.3px]">INCLUSIVE DATES</p>
-            <div className="mx-auto mt-3.5 w-[78%] border-b border-black pb-[1px] text-center text-[9.5px] font-bold">
+            <p className="mt-2 pl-6 text-[8.8px]">INCLUSIVE DATES</p>
+            <div className="mx-auto mt-3 w-[78%] border-b border-black pb-[1px] text-center text-[10px] font-bold">
               {formatShortDateRange(leave.startDate, leave.endDate)}
             </div>
           </div>
           <div className="flex flex-col justify-between px-2.5 pt-1.5 pb-2">
             <div>
-              <p className="text-[8.5px]">6.D COMMUTATION</p>
-              <div className="mt-1.5 space-y-1.5 pl-2 text-[8.1px]">
+              <p className="text-[9px]">6.D COMMUTATION</p>
+              <div className="mt-1.5 space-y-1.5 pl-2 text-[8.6px]">
                 <div className="flex items-center gap-1.5">
                   <FormCheckbox checked={leave.commutation !== 'Requested'} />
                   <span>Not Requested</span>
@@ -485,8 +513,8 @@ function LeaveFormSheet({
                 </div>
               </div>
             </div>
-            <div className="mt-8 text-center">
-              <div className="mx-auto w-[84%] border-t border-black pt-0.5 text-[8px]">
+            <div className="mt-7 text-center">
+              <div className="mx-auto w-[84%] border-t border-black pt-0.5 text-[8.5px]">
                 (Signature of Applicant)
               </div>
             </div>
@@ -494,7 +522,7 @@ function LeaveFormSheet({
         </div>
 
         {/* Section 7 Header (White background, double bottom border) */}
-        <div className="border-b-[3px] border-double border-black bg-white py-[2.5px] text-center text-[10.5px] font-bold tracking-[0.01em]">
+        <div className="border-b-[3px] border-double border-black bg-white py-[2.5px] text-center text-[11px] font-bold tracking-[0.01em]">
           7. DETAILS OF ACTION ON APPLICATION
         </div>
 
@@ -502,14 +530,14 @@ function LeaveFormSheet({
         <div className="grid grid-cols-[57%_43%] border-b-[2.5px] border-black">
           <div className="flex flex-col justify-between border-r border-black px-2 pt-1.5 pb-2">
             <div>
-              <p className="text-[8.5px]">7.A CERTIFICATION OF LEAVE CREDITS</p>
-              <p className="mt-1.5 text-center text-[8.3px]">
+              <p className="text-[9px]">7.A CERTIFICATION OF LEAVE CREDITS</p>
+              <p className="mt-1.5 text-center text-[8.8px]">
                 As of{' '}
                 <span className="inline-block min-w-[125px] border-b border-black pb-[0.5px] text-center font-semibold">
                   {leave.creditsAsOf || formatFormDate(leave.dateFiled)}
                 </span>
               </p>
-              <table className="mx-auto mt-2 w-[88%] border-collapse border border-black text-center text-[8px]">
+              <table className="mx-auto mt-2 w-[88%] border-collapse border border-black text-center text-[8.6px]">
                 <thead>
                   <tr>
                     <th className="w-[38%] border border-black p-1" />
@@ -554,18 +582,18 @@ function LeaveFormSheet({
                 </tbody>
               </table>
             </div>
-            <div className="mt-14 text-center">
-              <div className="mx-auto w-[82%] border-b border-black pb-[1px] text-[8.5px] font-bold uppercase min-h-[14px]">
+            <div className="mt-10 text-center">
+              <div className="mx-auto w-[82%] border-b border-black pb-[1px] text-[9px] font-bold uppercase min-h-[14px]">
                 {hrmoName}
               </div>
-              <p className="mt-0.5 text-[8.2px]">{hrmoTitle}</p>
+              <p className="mt-0.5 text-[8.8px]">{hrmoTitle}</p>
             </div>
           </div>
 
           <div className="flex flex-col justify-between px-2.5 pt-1.5 pb-2">
             <div>
-              <p className="text-[8.5px]">7.B RECOMMENDATION</p>
-              <div className="mt-1.5 space-y-2 pl-2 text-[8.1px]">
+              <p className="text-[9px]">7.B RECOMMENDATION</p>
+              <div className="mt-1.5 space-y-2 pl-2 text-[8.6px]">
                 <div className="flex items-center gap-1.5">
                   <FormCheckbox checked={approvedForApproval} />
                   <span>For approval</span>
@@ -578,26 +606,26 @@ function LeaveFormSheet({
                       {isDisapproved ? leave.approverRemarks : ''}
                     </span>
                   </div>
-                  <div className="mt-3.5 ml-4 border-b border-dashed border-black" />
-                  <div className="mt-3.5 ml-4 border-b border-dashed border-black" />
-                  <div className="mt-3.5 ml-4 border-b border-dashed border-black" />
+                  <div className="mt-3 ml-4 border-b border-dashed border-black" />
+                  <div className="mt-3 ml-4 border-b border-dashed border-black" />
+                  <div className="mt-3 ml-4 border-b border-dashed border-black" />
                 </div>
               </div>
             </div>
-            <div className="mt-10 text-center">
-              <div className="mx-auto w-[82%] border-b border-black pb-[1px] text-[8.5px] font-bold uppercase min-h-[14px]">
+            <div className="mt-8 text-center">
+              <div className="mx-auto w-[82%] border-b border-black pb-[1px] text-[9px] font-bold uppercase min-h-[14px]">
                 {recommendingName}
               </div>
-              <p className="mt-0.5 text-[8.2px]">{recommendingTitle}</p>
+              <p className="mt-0.5 text-[8.8px]">{recommendingTitle}</p>
             </div>
           </div>
         </div>
 
         {/* 7.C, 7.D, and Bottom Superintendent Signatory (No vertical divider between 7.C & 7.D) */}
-        <div className="flex flex-1 flex-col justify-between px-2 pt-2 pb-4">
+        <div className="flex flex-1 flex-col justify-between px-2 pt-2 pb-3.5">
           <div className="grid grid-cols-[57%_43%] gap-2">
-            <div className="text-[8.3px]">
-              <p className="text-[8.5px]">7.C APPROVED FOR:</p>
+            <div className="text-[8.8px]">
+              <p className="text-[9px]">7.C APPROVED FOR:</p>
               <div className="mt-1.5 ml-5 space-y-1.5">
                 <p>
                   <span className="inline-block min-w-[44px] border-b border-black text-center font-bold">
@@ -617,21 +645,21 @@ function LeaveFormSheet({
                 </p>
               </div>
             </div>
-            <div className="pr-1 text-[8.3px]">
-              <p className="text-[8.5px]">7.D DISAPPROVED DUE TO:</p>
+            <div className="pr-1 text-[8.8px]">
+              <p className="text-[9px]">7.D DISAPPROVED DUE TO:</p>
               <div className="mt-1.5 ml-5 min-h-[14px] border-b border-dashed border-black font-semibold">
                 {isDisapproved ? leave.approverRemarks : ''}
               </div>
-              <div className="mt-3.5 ml-5 border-b border-dashed border-black" />
-              <div className="mt-3.5 ml-5 border-b border-dashed border-black" />
+              <div className="mt-3 ml-5 border-b border-dashed border-black" />
+              <div className="mt-3 ml-5 border-b border-dashed border-black" />
             </div>
           </div>
 
-          <div className="mt-auto pt-14 text-center">
-            <div className="mx-auto w-[235px] border-b border-dashed border-black pb-[2px] text-[9px] uppercase min-h-[15px]">
+          <div className="mt-auto pt-10 text-center">
+            <div className="mx-auto w-[235px] border-b border-dashed border-black pb-[2px] text-[9.5px] font-bold uppercase min-h-[15px]">
               {finalApproverName}
             </div>
-            <p className="mt-0.5 text-[8.5px] font-bold">{finalApproverTitle}</p>
+            <p className="mt-0.5 text-[9px] font-bold">{finalApproverTitle}</p>
           </div>
         </div>
       </div>
@@ -661,23 +689,23 @@ function TravelAuthoritySheet({
   ).toUpperCase();
 
   return (
-    <div className="hr-print-sheet hr-travel-sheet mx-auto flex min-h-[1123px] w-full max-w-[794px] flex-col justify-between bg-white px-[48px] pt-[24px] pb-[22px] font-sans text-[12.5px] leading-[1.28] text-black print:px-[14mm] print:pt-[7mm] print:pb-[6mm]">
+    <div className="hr-print-sheet hr-travel-sheet mx-auto flex min-h-[1123px] w-full max-w-[794px] flex-col justify-between bg-white px-[48px] pt-[24px] pb-[22px] font-sans text-[13px] leading-[1.28] text-black print:px-[14mm] print:pt-[7mm] print:pb-[6mm]">
       <div className="w-full">
         <DepEdTagalogLetterhead header={header} />
 
         {/* Right-aligned No. line */}
-        <div className="mt-4 mb-5 flex justify-end pr-[10%] text-[12px]">
+        <div className="mt-3 mb-4 flex justify-end pr-[10%] text-[12.5px]">
           <span className="mr-1">No.</span>
           <span className="inline-block min-w-[120px] border-b border-black px-2 text-center font-bold">
             {travel.controlNo || '\u00A0'}
           </span>
         </div>
 
-        <h2 className="mb-5 text-center text-[18.5px] font-bold tracking-[0.015em] uppercase underline decoration-[1.5px] underline-offset-[3px]">
+        <h2 className="mb-4 text-center text-[19.5px] font-bold tracking-[0.015em] uppercase underline decoration-[1.5px] underline-offset-[3px]">
           TRAVEL AUTHORITY FOR OFFICIAL TRAVEL
         </h2>
 
-        <table className="w-full table-fixed border-collapse border-[1.2px] border-black text-[12.5px]">
+        <table className="w-full table-fixed border-collapse border-[1.2px] border-black text-[13px]">
           <tbody>
             <tr>
               <td className="w-[27.5%] border border-black px-2.5 py-[5px] align-middle font-bold">
@@ -754,11 +782,11 @@ function TravelAuthoritySheet({
 
             {/* Attestation box */}
             <tr>
-              <td colSpan={2} className="border border-black px-2.5 pt-4 pb-5">
-                <p className="indent-9 text-[12px] italic leading-snug">
+              <td colSpan={2} className="border border-black px-2.5 pt-3.5 pb-4">
+                <p className="indent-9 text-[12.5px] italic leading-snug">
                   I hereby attest that the information in this form and in the supporting document attached hereto are true and correct.
                 </p>
-                <div className="mt-11 flex items-end justify-between gap-10 pr-[1%] pl-0.5 text-[11.5px]">
+                <div className="mt-10 flex items-end justify-between gap-10 pr-[1%] pl-0.5 text-[12px]">
                   <div className="w-[45%]">
                     <div className="min-h-[18px] border-b border-black text-center font-bold uppercase">
                       {travel.employeeName || '\u00A0'}
@@ -777,11 +805,11 @@ function TravelAuthoritySheet({
 
             {/* Recommending certification box */}
             <tr>
-              <td colSpan={2} className="border border-black px-2.5 pt-4 pb-5">
-                <p className="indent-9 text-[12px] italic leading-snug">
+              <td colSpan={2} className="border border-black px-2.5 pt-3.5 pb-4">
+                <p className="indent-9 text-[12.5px] italic leading-snug">
                   This is to certify that the trip of the requesting employee satisfies all the minimum condition for authorized travel and that alternatives to travel are insufficient for purpose stated herein.
                 </p>
-                <div className="mt-12 flex items-end justify-between gap-10 pr-[1%] pl-0.5 text-[11.5px]">
+                <div className="mt-11 flex items-end justify-between gap-10 pr-[1%] pl-0.5 text-[12px]">
                   <div className="w-[45%]">
                     <div className="min-h-[18px] border-b border-black text-center font-bold uppercase">
                       {travel.recommendingAuthority || '\u00A0'}
@@ -800,18 +828,18 @@ function TravelAuthoritySheet({
 
             {/* Approved box */}
             <tr>
-              <td colSpan={2} className="border border-black px-2.5 pt-4 pb-5">
-                <div className="text-[12.5px] font-bold italic">
+              <td colSpan={2} className="border border-black px-2.5 pt-3.5 pb-4">
+                <div className="text-[13px] font-bold italic">
                   {isDisapproved ? 'DISAPPROVED:' : 'APPROVED:'}
                 </div>
                 {isDisapproved && travel.approverRemarks && (
-                  <p className="mt-1 text-[10.5px] italic">
+                  <p className="mt-1 text-[11px] italic">
                     Remarks: {travel.approverRemarks}
                   </p>
                 )}
-                <div className="mt-11 flex items-end justify-between gap-10 pr-[1%] pl-0.5 text-[11.5px]">
+                <div className="mt-10 flex items-end justify-between gap-10 pr-[1%] pl-0.5 text-[12px]">
                   <div className="w-[45%]">
-                    <div className="min-h-[18px] border-b border-black text-center text-[12.5px] font-bold uppercase">
+                    <div className="min-h-[18px] border-b border-black text-center text-[13px] font-bold uppercase">
                       {approvingAuthorityName}
                     </div>
                     <div className="mt-1 text-left">Name and Signature of Approving Authority</div>
@@ -862,23 +890,23 @@ function LocatorSlipSheet({
   const isPersonal = locator.locatorType === 'Personal';
 
   return (
-    <div className="hr-print-sheet hr-locator-sheet mx-auto flex min-h-[1123px] w-full max-w-[794px] flex-col justify-between bg-white px-[56px] pt-[24px] pb-[22px] font-sans text-[13px] leading-[1.28] text-black print:px-[15mm] print:pt-[7mm] print:pb-[6mm]">
+    <div className="hr-print-sheet hr-locator-sheet mx-auto flex min-h-[1123px] w-full max-w-[794px] flex-col justify-between bg-white px-[56px] pt-[24px] pb-[22px] font-sans text-[13.5px] leading-[1.28] text-black print:px-[15mm] print:pt-[7mm] print:pb-[6mm]">
       <div className="w-full">
         <DepEdTagalogLetterhead header={header} />
 
         {/* Right-aligned No. line */}
-        <div className="mt-4 mb-5 flex justify-end pr-[10%] text-[12px]">
+        <div className="mt-3 mb-4 flex justify-end pr-[10%] text-[12.5px]">
           <span className="mr-1">No.</span>
           <span className="inline-block min-w-[120px] border-b border-black px-2 text-center font-bold">
             {locator.controlNo || '\u00A0'}
           </span>
         </div>
 
-        <h2 className="mb-5 text-center text-[19.5px] font-bold tracking-[0.015em] uppercase underline decoration-[1.5px] underline-offset-[3px]">
+        <h2 className="mb-4 text-center text-[20.5px] font-bold tracking-[0.015em] uppercase underline decoration-[1.5px] underline-offset-[3px]">
           LOCATOR SLIP
         </h2>
 
-        <table className="w-full table-fixed border-collapse border-[1.2px] border-black text-[13px]">
+        <table className="w-full table-fixed border-collapse border-[1.2px] border-black text-[13.5px]">
           <tbody>
             <tr>
               <td className="w-[25.5%] border border-black px-2.5 py-[6px] align-middle font-bold">
@@ -975,16 +1003,16 @@ function LocatorSlipSheet({
         </table>
 
         {/* Separate Bordered Certification Box */}
-        <div className="mt-9 border-[1.2px] border-black px-4 pt-6 pb-8 text-[12.5px]">
-          <h3 className="text-center text-[14.5px] font-bold uppercase underline decoration-[1.3px] underline-offset-[2px]">
+        <div className="mt-7 border-[1.2px] border-black px-4 pt-5 pb-7 text-[13px]">
+          <h3 className="text-center text-[15.5px] font-bold uppercase underline decoration-[1.3px] underline-offset-[2px]">
             CERTIFICATION
           </h3>
-          <p className="mt-5">To the concerned:</p>
-          <p className="mt-5 indent-9 leading-[1.38]">
+          <p className="mt-4">To the concerned:</p>
+          <p className="mt-4 indent-9 leading-[1.38]">
             This is to certify that the above-named DepEd official/personnel has visited or appeared in this office/place for the purpose and during the date and time stated above.
           </p>
 
-          <div className="mt-6 ml-[45%] space-y-2.5 text-[12px]">
+          <div className="mt-5 ml-[44%] space-y-2.5 text-[12.5px]">
             <div className="flex items-end gap-1.5">
               <span className="shrink-0">Name and Signature:</span>
               <span className="flex-1 border-b border-black" />

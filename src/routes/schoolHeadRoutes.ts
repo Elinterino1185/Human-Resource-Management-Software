@@ -27,6 +27,8 @@ import {
   getDtrSourceFileRecord,
   listStoredDtrSourceKeys,
   loadAllSqliteState,
+  readSchoolHeadAuthKv,
+  writeSchoolHeadAuthKv,
 } from '../../serverSqlite.ts';
 import { DEFAULT_SCHOOL_SETTINGS } from '../data/schoolData.ts';
 import { sendStoredFileResponse } from '../utils/blobHttp.ts';
@@ -275,23 +277,74 @@ export function createSchoolHeadRouter(
 ): express.Router {
   const router = express.Router();
   const authFile = path.join(dataDir, 'school-head-auth.json');
+  let kvSynced = false;
 
-  const loadCred = (): StoredSchoolHeadCredential | null => {
-    try {
-      if (!fs.existsSync(authFile)) return null;
-      const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8')) as StoredSchoolHeadCredential;
-      if (!parsed?.username || !parsed?.salt || !parsed?.hash) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
+  const isValidStoredCred = (val: unknown): val is StoredSchoolHeadCredential => {
+    const parsed = val as StoredSchoolHeadCredential | null;
+    return Boolean(parsed && typeof parsed.username === 'string' && parsed.username && parsed.salt && parsed.hash);
   };
 
-  const saveCred = (cred: StoredSchoolHeadCredential): void => {
+  const writeAuthFileAtomic = (cred: StoredSchoolHeadCredential): void => {
     fs.mkdirSync(dataDir, { recursive: true });
     const tmpPath = `${authFile}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(cred, null, 2), 'utf8');
     fs.renameSync(tmpPath, authFile);
+  };
+
+  const loadCred = async (): Promise<StoredSchoolHeadCredential | null> => {
+    let diskCred: StoredSchoolHeadCredential | null = null;
+    try {
+      if (fs.existsSync(authFile)) {
+        const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+        if (isValidStoredCred(parsed)) {
+          diskCred = parsed;
+        }
+      }
+    } catch {
+      diskCred = null;
+    }
+
+    if (diskCred) {
+      if (!kvSynced) {
+        try {
+          const kvExisting = await readSchoolHeadAuthKv<StoredSchoolHeadCredential>();
+          if (!isValidStoredCred(kvExisting)) {
+            await writeSchoolHeadAuthKv(diskCred);
+          }
+          kvSynced = true;
+        } catch {
+          // SQLite backup optional during isolated startup
+        }
+      }
+      return diskCred;
+    }
+
+    try {
+      const kvCred = await readSchoolHeadAuthKv<StoredSchoolHeadCredential>();
+      if (isValidStoredCred(kvCred)) {
+        try {
+          writeAuthFileAtomic(kvCred);
+        } catch {
+          // Non-fatal if disk write fails; keep returning SQLite copy
+        }
+        kvSynced = true;
+        return kvCred;
+      }
+    } catch {
+      // SQLite store not ready or unavailable
+    }
+
+    return null;
+  };
+
+  const saveCred = async (cred: StoredSchoolHeadCredential): Promise<void> => {
+    writeAuthFileAtomic(cred);
+    try {
+      await writeSchoolHeadAuthKv(cred);
+      kvSynced = true;
+    } catch {
+      kvSynced = false;
+    }
   };
 
   const getEnvCred = () => {
@@ -324,7 +377,7 @@ export function createSchoolHeadRouter(
   router.get('/auth/status', async (req: Request, res: Response) => {
     cleanupExpiredSessions();
     const envCred = getEnvCred();
-    const stored = loadCred();
+    const stored = await loadCred();
     const header = await getSchoolHeader().catch(() => null);
     const token = extractBearer(req);
     const session = token ? schoolHeadSessions.get(token) : undefined;
@@ -333,20 +386,20 @@ export function createSchoolHeadRouter(
     res.json({
       needsSetup: !envCred && !stored,
       configuredViaEnv: Boolean(envCred),
-      hasSecurityQuestions: Boolean(stored?.securityQuestions?.length === 2),
+      hasSecurityQuestions: Boolean(!envCred && stored?.securityQuestions?.length === 2),
       authenticated: isAuth,
       username: isAuth ? session!.username : '',
       displayName: isAuth ? session!.displayName : '',
       title: isAuth ? session!.title : '',
-      defaultSignatoryName: stored?.displayName || envCred?.displayName || header?.approvedByName || '',
+      defaultSignatoryName: envCred?.displayName || stored?.displayName || header?.approvedByName || '',
       defaultSignatoryTitle:
-        stored?.title || envCred?.title || header?.approvedByTitle || 'School Principal',
+        envCred?.title || stored?.title || header?.approvedByTitle || 'School Principal',
     });
   });
 
-  router.post('/auth/setup', (req: Request, res: Response) => {
+  router.post('/auth/setup', async (req: Request, res: Response) => {
     const envCred = getEnvCred();
-    if (envCred || loadCred()) {
+    if (envCred || (await loadCred())) {
       res.status(409).json({ error: 'School Head account is already configured.' });
       return;
     }
@@ -402,7 +455,7 @@ export function createSchoolHeadRouter(
       updatedAt: new Date().toISOString(),
       securityQuestions: questions,
     };
-    saveCred(cred);
+    await saveCred(cred);
 
     const token = crypto.randomBytes(32).toString('hex');
     const session: SchoolHeadSessionRecord = {
@@ -434,7 +487,7 @@ export function createSchoolHeadRouter(
     }
 
     const envCred = getEnvCred();
-    const stored = loadCred();
+    const stored = await loadCred();
     const header = await getSchoolHeader().catch(() => null);
 
     let matched: SchoolHeadSessionInfo | null = null;
@@ -481,8 +534,15 @@ export function createSchoolHeadRouter(
     res.json({ ok: true });
   });
 
-  router.post('/auth/forgot-password/questions', (req: Request, res: Response) => {
-    const stored = loadCred();
+  router.post('/auth/forgot-password/questions', async (req: Request, res: Response) => {
+    const envCred = getEnvCred();
+    if (envCred) {
+      res.status(400).json({
+        error: 'This School Head account is managed via server environment variables. Update SCHOOL_HEAD_PASSWORD in your host settings to reset it.',
+      });
+      return;
+    }
+    const stored = await loadCred();
     if (!stored || !stored.securityQuestions || stored.securityQuestions.length !== 2) {
       res.status(404).json({ error: 'Password recovery is not configured for this School Head account.' });
       return;
@@ -498,8 +558,15 @@ export function createSchoolHeadRouter(
     });
   });
 
-  router.post('/auth/forgot-password/reset', (req: Request, res: Response) => {
-    const stored = loadCred();
+  router.post('/auth/forgot-password/reset', async (req: Request, res: Response) => {
+    const envCred = getEnvCred();
+    if (envCred) {
+      res.status(400).json({
+        error: 'This School Head account is managed via server environment variables. Update SCHOOL_HEAD_PASSWORD in your host settings to reset it.',
+      });
+      return;
+    }
+    const stored = await loadCred();
     if (!stored || !stored.securityQuestions || stored.securityQuestions.length !== 2) {
       res.status(404).json({ error: 'Password recovery is not configured.' });
       return;
@@ -525,7 +592,7 @@ export function createSchoolHeadRouter(
       }
     }
     const hashedPw = hashPasswordScrypt(newPassword);
-    saveCred({
+    await saveCred({
       ...stored,
       salt: hashedPw.salt,
       hash: hashedPw.hash,
@@ -573,15 +640,15 @@ export function createSchoolHeadRouter(
     }
   });
 
-  router.post('/auth/change-password', requireSchoolHeadAuth, (req: SchoolHeadRequest, res: Response) => {
+  router.post('/auth/change-password', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
     const envCred = getEnvCred();
-    const stored = loadCred();
-    if (envCred && !stored) {
+    if (envCred) {
       res.status(400).json({
         error: 'This School Head account is managed via server environment variables. Update SCHOOL_HEAD_PASSWORD in your host settings to change it.',
       });
       return;
     }
+    const stored = await loadCred();
     if (!stored) {
       res.status(404).json({ error: 'School Head credential record not found.' });
       return;
@@ -602,7 +669,7 @@ export function createSchoolHeadRouter(
       return;
     }
     const hashed = hashPasswordScrypt(newPassword);
-    saveCred({
+    await saveCred({
       ...stored,
       salt: hashed.salt,
       hash: hashed.hash,
@@ -709,7 +776,7 @@ export function createSchoolHeadRouter(
       const { token: _t, expiresAt: _e, ...publicSession } = req.schoolHeadSession!;
       const payload: SchoolHeadDashboardPayload = {
         session: publicSession,
-        configuredViaEnv: Boolean(getEnvCred() && !loadCred()),
+        configuredViaEnv: Boolean(getEnvCred()),
         pendingItems,
         recentHistory,
         leaves,

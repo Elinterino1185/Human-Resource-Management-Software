@@ -890,6 +890,19 @@ function writeKvJson(db: Database, key: string, value: unknown, updatedAt: strin
   }
 }
 
+const SCHOOL_HEAD_AUTH_KV_KEY = 'school_head_auth_record';
+
+export async function readSchoolHeadAuthKv<T>(): Promise<T | null> {
+  const db = await getDb();
+  return readKvJson<T>(db, SCHOOL_HEAD_AUTH_KV_KEY);
+}
+
+export async function writeSchoolHeadAuthKv(value: unknown): Promise<void> {
+  const db = await getDb();
+  writeKvJson(db, SCHOOL_HEAD_AUTH_KV_KEY, value, new Date().toISOString());
+  persistDbAtomic();
+}
+
 export async function loadAllSqliteState(): Promise<{
   hasData: boolean;
   dbStats: SqliteDbStats;

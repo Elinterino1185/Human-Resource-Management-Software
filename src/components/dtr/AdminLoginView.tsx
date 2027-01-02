@@ -926,6 +926,34 @@ export function AdminLoginView({
                 </div>
               </div>
 
+              {shStatus?.needsSetup &&
+                typeof window !== 'undefined' &&
+                !['localhost', '127.0.0.1', '::1', '[::1]'].includes(
+                  window.location.hostname.toLowerCase()
+                ) && (
+                  <div className="rounded-lg border border-amber-200/90 bg-amber-50/80 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200">
+                    <strong>Hosted Web Note:</strong> On free Render hosting, temporary server files
+                    reset after a restart or sleep cycle. Add{' '}
+                    <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[10px] dark:bg-amber-900/60">
+                      SCHOOL_HEAD_USERNAME
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[10px] dark:bg-amber-900/60">
+                      SCHOOL_HEAD_PASSWORD
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[10px] dark:bg-amber-900/60">
+                      SCHOOL_HEAD_NAME
+                    </code>
+                    , and{' '}
+                    <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[10px] dark:bg-amber-900/60">
+                      SCHOOL_HEAD_TITLE
+                    </code>{' '}
+                    inside <strong>Render → Environment</strong> so you never need to set up School
+                    Head access again.
+                  </div>
+                )}
+
               {shError && (
                 <div
                   role="alert"

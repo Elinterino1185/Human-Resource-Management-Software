@@ -5,6 +5,7 @@ import {
   SchoolSettings,
 } from '../types/dtr';
 import { authFetch } from './adminAuth';
+import { decodeSafeDtrSourceFile } from './dtrFileStore';
 
 export interface SqliteDbStats {
   dbEngine: 'sqlite';
@@ -234,4 +235,95 @@ export function formatDbSize(bytes: number): string {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export async function fetchUploadedDtrSourceKeys(): Promise<string[]> {
+  const res = await authFetch('/api/db/dtr-source-files', { cache: 'no-store' });
+  const data = await parseResponseJson<{ keys?: string[] }>(
+    res,
+    'Could not load uploaded DTR file index.'
+  );
+  return Array.isArray(data.keys) ? data.keys : [];
+}
+
+export async function uploadDtrSourceFileToServer(
+  fileOrBlob: Blob,
+  fileName: string,
+  entries: { monthKey: string; employeeId: string; fileName?: string }[]
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  const uploadRes = await authFetch('/api/db/dtr-source-files/upload', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(fileName || 'DTR.pdf'),
+    },
+    body: fileOrBlob,
+  });
+  const uploaded = await parseResponseJson<{ uploadToken: string }>(
+    uploadRes,
+    'Could not upload DTR source file.'
+  );
+  const linkRes = await authFetch('/api/db/dtr-source-files/link', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      uploadToken: uploaded.uploadToken,
+      entries,
+    }),
+  });
+  const linked = await parseResponseJson<{ ok: boolean; updated?: number }>(
+    linkRes,
+    'Could not link DTR source file.'
+  );
+  return Number(linked.updated || entries.length);
+}
+
+export async function syncDtrSourceFilesToServer(
+  items: { monthKey: string; employeeId: string; fileName: string; dataUrl: string }[]
+): Promise<void> {
+  if (!Array.isArray(items) || items.length === 0) return;
+
+  const grouped = new Map<
+    string,
+    {
+      fileName: string;
+      dataUrl: string;
+      entries: { monthKey: string; employeeId: string; fileName: string }[];
+    }
+  >();
+
+  for (const item of items) {
+    if (!item.monthKey || !item.employeeId || !item.dataUrl) continue;
+    const fName = item.fileName || 'DTR.pdf';
+    const sig = `${fName}::${item.dataUrl.length}::${item.dataUrl.slice(0, 64)}::${item.dataUrl.slice(-32)}`;
+    const existing = grouped.get(sig);
+    const entry = {
+      monthKey: item.monthKey,
+      employeeId: item.employeeId,
+      fileName: fName,
+    };
+    if (existing) {
+      if (!existing.entries.some((e) => e.monthKey === entry.monthKey && e.employeeId === entry.employeeId)) {
+        existing.entries.push(entry);
+      }
+    } else {
+      grouped.set(sig, {
+        fileName: fName,
+        dataUrl: item.dataUrl,
+        entries: [entry],
+      });
+    }
+  }
+
+  for (const group of grouped.values()) {
+    const decoded = decodeSafeDtrSourceFile(group.dataUrl);
+    if (!decoded) continue;
+    const blob = new Blob([decoded.bytes.slice().buffer], { type: decoded.mimeType });
+    try {
+      await uploadDtrSourceFileToServer(blob, group.fileName, group.entries);
+    } catch {
+      // Non-fatal background sync: local IndexedDB still holds the file
+    }
+  }
 }

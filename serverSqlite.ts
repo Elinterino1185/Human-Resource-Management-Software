@@ -301,6 +301,21 @@ function ensureSchema(db: Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_hr_memo_reads_memo
       ON hr_memo_reads(memo_id, read_at DESC);
+
+    CREATE TABLE IF NOT EXISTS dtr_source_files (
+      month_key TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
+      file_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      blob_ref TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (month_key, employee_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_dtr_source_files_emp
+      ON dtr_source_files(employee_id, month_key);
+    CREATE INDEX IF NOT EXISTS idx_dtr_source_files_blob
+      ON dtr_source_files(blob_ref);
   `);
 
   const ensureColumns = (table: string, columns: [string, string][]) => {
@@ -1189,4 +1204,176 @@ export async function importSqliteDatabaseBuffer(
       candidateDb.close();
     }
   }
+}
+
+export interface DtrSourceFileRecord {
+  monthKey: string;
+  employeeId: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  blobRef: string;
+  updatedAt: string;
+}
+
+export async function upsertDtrSourceFileLinks(params: {
+  blobRef: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  defaultFileName: string;
+  entries: { monthKey: string; employeeId: string; fileName?: string }[];
+}): Promise<{ updated: number }> {
+  const validEntries = params.entries.filter(
+    (entry) =>
+      typeof entry.monthKey === 'string' &&
+      /^\d{4}-(0[1-9]|1[0-2])$/.test(entry.monthKey) &&
+      typeof entry.employeeId === 'string' &&
+      entry.employeeId.trim().length > 0 &&
+      entry.employeeId.length <= 160
+  );
+  if (validEntries.length === 0) {
+    return { updated: 0 };
+  }
+
+  const db = await getDb();
+  const now = new Date().toISOString();
+  const oldRefsToCheck = new Set<string>();
+
+  const selectStmt = db.prepare(
+    'SELECT blob_ref FROM dtr_source_files WHERE month_key = ? AND employee_id = ?'
+  );
+  try {
+    for (const entry of validEntries) {
+      selectStmt.bind([entry.monthKey, entry.employeeId.trim()]);
+      if (selectStmt.step()) {
+        const prevRef = String(selectStmt.get()[0] || '');
+        if (prevRef && prevRef !== params.blobRef && isBlobRef(prevRef)) {
+          oldRefsToCheck.add(prevRef);
+        }
+      }
+      selectStmt.reset();
+    }
+  } finally {
+    selectStmt.free();
+  }
+
+  const upsertStmt = db.prepare(
+    `INSERT INTO dtr_source_files (
+       month_key, employee_id, file_name, mime_type, file_size_bytes, blob_ref, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(month_key, employee_id) DO UPDATE SET
+       file_name = excluded.file_name,
+       mime_type = excluded.mime_type,
+       file_size_bytes = excluded.file_size_bytes,
+       blob_ref = excluded.blob_ref,
+       updated_at = excluded.updated_at`
+  );
+
+  db.run('BEGIN IMMEDIATE TRANSACTION');
+  try {
+    for (const entry of validEntries) {
+      const fName = String(entry.fileName || params.defaultFileName || 'DTR.pdf').slice(0, 160);
+      upsertStmt.run([
+        entry.monthKey,
+        entry.employeeId.trim(),
+        fName,
+        params.mimeType || 'application/pdf',
+        Math.max(0, Math.round(params.fileSizeBytes || 0)),
+        params.blobRef,
+        now,
+      ]);
+    }
+    db.run('COMMIT');
+  } catch (err) {
+    try {
+      db.run('ROLLBACK');
+    } catch {
+      // Ignore rollback errors
+    }
+    throw err;
+  } finally {
+    upsertStmt.free();
+  }
+
+  persistDbAtomic();
+
+  if (oldRefsToCheck.size > 0) {
+    const countStmt = db.prepare(
+      'SELECT COUNT(*) FROM dtr_source_files WHERE blob_ref = ?'
+    );
+    try {
+      for (const oldRef of oldRefsToCheck) {
+        countStmt.bind([oldRef]);
+        let count = 0;
+        if (countStmt.step()) {
+          count = Number(countStmt.get()[0] || 0);
+        }
+        countStmt.reset();
+        if (count === 0) {
+          deleteBlobRef(oldRef);
+        }
+      }
+    } finally {
+      countStmt.free();
+    }
+  }
+
+  return { updated: validEntries.length };
+}
+
+export async function getDtrSourceFileRecord(
+  monthKey: string,
+  employeeId: string
+): Promise<DtrSourceFileRecord | null> {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey) || !employeeId.trim()) {
+    return null;
+  }
+  const db = await getDb();
+  const stmt = db.prepare(
+    `SELECT month_key, employee_id, file_name, mime_type, file_size_bytes, blob_ref, updated_at
+     FROM dtr_source_files
+     WHERE month_key = ? AND employee_id = ?`
+  );
+  try {
+    stmt.bind([monthKey, employeeId.trim()]);
+    if (!stmt.step()) return null;
+    const row = stmt.get();
+    const blobRef = String(row[5] || '');
+    const target = resolveBlobDownloadTarget(blobRef, String(row[3] || 'application/pdf'));
+    if (!target) return null;
+    return {
+      monthKey: String(row[0] || monthKey),
+      employeeId: String(row[1] || employeeId),
+      fileName: String(row[2] || 'DTR.pdf'),
+      mimeType: String(row[3] || 'application/pdf'),
+      fileSizeBytes: Number(row[4] || 0),
+      blobRef,
+      updatedAt: String(row[6] || ''),
+    };
+  } finally {
+    stmt.free();
+  }
+}
+
+export async function listStoredDtrSourceKeys(): Promise<string[]> {
+  const db = await getDb();
+  const stmt = db.prepare(
+    'SELECT month_key, employee_id, mime_type, blob_ref FROM dtr_source_files'
+  );
+  const keys: string[] = [];
+  try {
+    while (stmt.step()) {
+      const row = stmt.get();
+      const monthKey = String(row[0] || '');
+      const employeeId = String(row[1] || '');
+      const mimeType = String(row[2] || 'application/pdf');
+      const blobRef = String(row[3] || '');
+      if (monthKey && employeeId && resolveBlobDownloadTarget(blobRef, mimeType)) {
+        keys.push(`${monthKey}::${employeeId}`);
+      }
+    }
+  } finally {
+    stmt.free();
+  }
+  return keys;
 }

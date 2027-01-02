@@ -443,6 +443,9 @@ export interface EmployeeDtrSummaryPayload {
   matched: boolean;
   matchedEmployeeName?: string;
   scheduleSummary?: string;
+  hasUploadedFile?: boolean;
+  uploadedFileName?: string;
+  uploadedFileMimeType?: string;
   summary: ComputedEmployeeSummary | null;
 }
 

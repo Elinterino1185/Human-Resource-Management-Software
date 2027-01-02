@@ -216,6 +216,29 @@ export async function downloadEmployeeDocument(doc: Hr201Document): Promise<void
   URL.revokeObjectURL(url);
 }
 
+export async function fetchEmployeeDocumentBlobUrl(
+  doc: Hr201Document
+): Promise<{ url: string; mimeType: string }> {
+  const res = await employeeFetch(`/api/employee/documents/${doc.id}/download?inline=1`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    let msg = 'Unable to load document preview.';
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data.error) msg = data.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  return {
+    url: URL.createObjectURL(blob),
+    mimeType: blob.type || res.headers.get('content-type') || doc.mimeType || 'application/pdf',
+  };
+}
+
 export async function deleteEmployeeDocument(id: number): Promise<void> {
   const res = await employeeFetch(`/api/employee/documents/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete document.');
@@ -458,6 +481,45 @@ export async function acknowledgeEmployeeMemo(
     res,
     'Unable to record read confirmation.'
   );
+}
+
+export async function fetchEmployeeDtrFileBlobUrl(
+  month: number,
+  year: number
+): Promise<{ url: string; mimeType: string }> {
+  const res = await employeeFetch(
+    `/api/employee/dtr/file?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`,
+    { cache: 'no-store' }
+  );
+  if (!res.ok) {
+    throw new Error('Unable to load uploaded DTR PDF.');
+  }
+  const blob = await res.blob();
+  return {
+    url: URL.createObjectURL(blob),
+    mimeType: blob.type || res.headers.get('Content-Type') || 'application/pdf',
+  };
+}
+
+export async function downloadEmployeeDtrFile(
+  month: number,
+  year: number,
+  fileName?: string
+): Promise<void> {
+  const res = await employeeFetch(
+    `/api/employee/dtr/file?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}&download=1`,
+    { cache: 'no-store' }
+  );
+  if (!res.ok) {
+    throw new Error('Unable to download uploaded DTR file.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName || 'DTR.pdf';
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 

@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Lock, Printer, X } from 'lucide-react';
+import { Download, FileText, Lock, Printer, X } from 'lucide-react';
+import { buildCsForm48PdfBlob, buildCsForm48PdfFilename } from '../../utils/csForm48Pdf';
 import { DEPED_SEAL_SRC } from '../../utils/depedSeal';
 import { MONTH_NAMES } from '../../utils/dtrEngine';
 import {
@@ -32,7 +33,17 @@ export type OfficialHrFormRecord =
       data: HrDocumentRequest;
       employeeCompensation?: { basicMonthlySalary: number; peraAca: number };
     }
-  | { kind: 'dtr'; data: ComputedEmployeeSummary; scheduleSummary?: string };
+  | {
+      kind: 'dtr';
+      data: ComputedEmployeeSummary;
+      scheduleSummary?: string;
+      hasUploadedFile?: boolean;
+      uploadedFileUrl?: string | null;
+      uploadedFileName?: string;
+      uploadedFileMimeType?: string;
+      loadingUploadedFile?: boolean;
+      onDownloadUploadedFile?: () => void;
+    };
 
 interface OfficialHrFormsModalProps {
   open: boolean;
@@ -1338,6 +1349,20 @@ export function OfficialHrFormsModal({
   schoolHeader,
   onClose,
 }: OfficialHrFormsModalProps) {
+  const [dtrViewMode, setDtrViewMode] = useState<'uploaded' | 'pdf' | 'form'>('pdf');
+  const dtrIframeRef = useRef<HTMLIFrameElement>(null);
+  const uploadedIframeRef = useRef<HTMLIFrameElement>(null);
+
+  const dtrPeriodKey =
+    record?.kind === 'dtr'
+      ? `${record.data.employee.id}::${record.data.month}::${record.data.year}::${Boolean(record.hasUploadedFile)}`
+      : '';
+
+  useEffect(() => {
+    if (!open || record?.kind !== 'dtr') return;
+    setDtrViewMode(record.hasUploadedFile ? 'uploaded' : 'pdf');
+  }, [open, record?.kind, dtrPeriodKey]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1346,6 +1371,30 @@ export function OfficialHrFormsModal({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
+
+  const dtrPdfData = useMemo(() => {
+    if (!open || !record || record.kind !== 'dtr') return null;
+    try {
+      const blob = buildCsForm48PdfBlob({
+        summary: record.data,
+        header: schoolHeader,
+        scheduleSummary: record.scheduleSummary,
+      });
+      const url = URL.createObjectURL(blob);
+      const fileName = buildCsForm48PdfFilename(record.data);
+      return { url, fileName };
+    } catch {
+      return null;
+    }
+  }, [open, record, schoolHeader]);
+
+  useEffect(() => {
+    return () => {
+      if (dtrPdfData?.url) {
+        URL.revokeObjectURL(dtrPdfData.url);
+      }
+    };
+  }, [dtrPdfData?.url]);
 
   if (!open || !record) return null;
 
@@ -1358,8 +1407,14 @@ export function OfficialHrFormsModal({
   if (record.kind === 'dtr') {
     canPrint = true;
     const monthName = MONTH_NAMES[Math.max(0, record.data.month - 1)] || '';
-    title = 'Civil Service Form No. 48 — Daily Time Record';
-    subtitle = `${record.data.employee.name} · ${monthName} ${record.data.year}`;
+    title =
+      dtrViewMode === 'uploaded' && record.hasUploadedFile
+        ? record.uploadedFileName || 'Uploaded Daily Time Record'
+        : 'Civil Service Form No. 48 — Daily Time Record';
+    subtitle =
+      dtrViewMode === 'uploaded' && record.hasUploadedFile
+        ? `Uploaded DTR · ${record.data.employee.name} · ${monthName} ${record.data.year}`
+        : `${record.data.employee.name} · ${monthName} ${record.data.year}`;
   } else if (record.kind === 'certificate') {
     canPrint = record.data.status === 'Ready' || record.data.status === 'Released';
     title =
@@ -1387,19 +1442,147 @@ export function OfficialHrFormsModal({
     watermarkText = record.data.status === 'Disapproved' ? 'DISAPPROVED' : 'DRAFT · PENDING';
   }
 
+  const handleDownloadDtr = () => {
+    if (record.kind === 'dtr' && dtrViewMode === 'uploaded' && record.hasUploadedFile) {
+      if (record.onDownloadUploadedFile) {
+        record.onDownloadUploadedFile();
+        return;
+      }
+      if (record.uploadedFileUrl) {
+        const a = document.createElement('a');
+        a.href = record.uploadedFileUrl;
+        a.download = record.uploadedFileName || 'DTR.pdf';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      return;
+    }
+    if (!dtrPdfData) return;
+    const a = document.createElement('a');
+    a.href = dtrPdfData.url;
+    a.download = dtrPdfData.fileName;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  const handlePrintDtr = () => {
+    if (dtrViewMode === 'uploaded' && record.kind === 'dtr' && record.uploadedFileUrl) {
+      try {
+        const win = uploadedIframeRef.current?.contentWindow;
+        if (win) {
+          win.focus();
+          win.print();
+          return;
+        }
+      } catch {
+        // Fallback to Form View print if iframe print is blocked
+      }
+    }
+    if (dtrViewMode === 'pdf' && dtrPdfData) {
+      try {
+        const win = dtrIframeRef.current?.contentWindow;
+        if (win) {
+          win.focus();
+          win.print();
+          return;
+        }
+      } catch {
+        // Fallback to Form View print if iframe print is blocked
+      }
+      setDtrViewMode('form');
+      window.setTimeout(() => window.print(), 120);
+      return;
+    }
+    window.print();
+  };
+
+  const isUploadedDtrView =
+    record.kind === 'dtr' && dtrViewMode === 'uploaded' && Boolean(record.hasUploadedFile);
+  const isDtrPdfActive =
+    record.kind === 'dtr' && dtrViewMode === 'pdf' && Boolean(dtrPdfData?.url);
+
   return createPortal(
     <div
       className="official-hr-print-modal fixed inset-0 z-[80] flex flex-col bg-slate-950/75 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
     >
-      <div className="flex items-center justify-between border-b border-white/10 bg-slate-900 px-5 py-3 text-white print:hidden">
-        <div>
-          <h3 className="text-sm font-bold">{title}</h3>
-          <p className="font-mono text-[11px] text-slate-300">{subtitle}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-900 px-5 py-3 text-white print:hidden">
+        <div className="flex min-w-0 items-center gap-3">
+          {record.kind === 'dtr' && (
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-700/60 text-teal-100">
+              <FileText className="h-4 w-4" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-bold">{title}</h3>
+            <p className="truncate font-mono text-[11px] text-slate-300">{subtitle}</p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {canPrint ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {record.kind === 'dtr' && (record.hasUploadedFile || dtrPdfData) ? (
+            <>
+              <div className="flex items-center rounded-lg bg-white/10 p-0.5 text-[11px] font-medium">
+                {record.hasUploadedFile && (
+                  <button
+                    type="button"
+                    onClick={() => setDtrViewMode('uploaded')}
+                    className={`whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                      dtrViewMode === 'uploaded'
+                        ? 'bg-white text-slate-900'
+                        : 'text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    Uploaded DTR
+                  </button>
+                )}
+                {dtrPdfData && (
+                  <button
+                    type="button"
+                    onClick={() => setDtrViewMode('pdf')}
+                    className={`whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                      dtrViewMode === 'pdf'
+                        ? 'bg-white text-slate-900'
+                        : 'text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    CS Form 48 PDF
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDtrViewMode('form')}
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                    dtrViewMode === 'form'
+                      ? 'bg-white text-slate-900'
+                      : 'text-slate-200 hover:text-white'
+                  }`}
+                >
+                  Form View
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handlePrintDtr}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Print
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadDtr}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-500"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download PDF
+              </button>
+            </>
+          ) : canPrint ? (
             <button
               type="button"
               onClick={() => window.print()}
@@ -1436,38 +1619,76 @@ export function OfficialHrFormsModal({
           </div>
         )}
 
-        <div className="relative mx-auto max-w-[780px] rounded-lg shadow-2xl print:max-w-none print:rounded-none print:shadow-none">
-          {!canPrint && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden print:hidden">
-              <span className="-rotate-30 select-none text-5xl font-black tracking-widest text-rose-600/15 uppercase">
-                {watermarkText}
-              </span>
+        {isUploadedDtrView ? (
+          record.loadingUploadedFile || !record.uploadedFileUrl ? (
+            <div className="mx-auto flex h-[60vh] max-w-4xl items-center justify-center rounded-xl bg-slate-900/60 text-sm text-slate-200 print:hidden">
+              Loading uploaded DTR document...
             </div>
-          )}
-          {record.kind === 'leave' && (
-            <LeaveFormSheet leave={record.data} header={schoolHeader} />
-          )}
-          {record.kind === 'travel' && (
-            <TravelAuthoritySheet travel={record.data} header={schoolHeader} />
-          )}
-          {record.kind === 'locator' && (
-            <LocatorSlipSheet locator={record.data} header={schoolHeader} />
-          )}
-          {record.kind === 'certificate' && (
-            <CertificateSheet
-              request={record.data}
-              header={schoolHeader}
-              employeeCompensation={record.employeeCompensation}
-            />
-          )}
-          {record.kind === 'dtr' && (
-            <CsForm48Sheet
-              summary={record.data}
-              header={schoolHeader}
-              scheduleSummary={record.scheduleSummary}
-            />
-          )}
-        </div>
+          ) : (
+            <div className="mx-auto max-w-4xl print:hidden">
+              <div className="rounded-lg bg-white p-2 shadow-2xl">
+                {(record.uploadedFileMimeType || '').startsWith('image/') ? (
+                  <img
+                    src={record.uploadedFileUrl}
+                    alt={title}
+                    className="mx-auto max-h-[78vh] w-auto object-contain"
+                  />
+                ) : (
+                  <iframe
+                    ref={uploadedIframeRef}
+                    src={record.uploadedFileUrl}
+                    title={title}
+                    className="h-[78vh] w-full rounded border border-slate-200"
+                  />
+                )}
+              </div>
+            </div>
+          )
+        ) : isDtrPdfActive && dtrPdfData ? (
+          <div className="mx-auto max-w-4xl print:hidden">
+            <div className="rounded-lg bg-white p-2 shadow-2xl">
+              <iframe
+                ref={dtrIframeRef}
+                src={dtrPdfData.url}
+                title={title}
+                className="h-[78vh] w-full rounded border border-slate-200"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="relative mx-auto max-w-[780px] rounded-lg shadow-2xl print:max-w-none print:rounded-none print:shadow-none">
+            {!canPrint && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden print:hidden">
+                <span className="-rotate-30 select-none text-5xl font-black tracking-widest text-rose-600/15 uppercase">
+                  {watermarkText}
+                </span>
+              </div>
+            )}
+            {record.kind === 'leave' && (
+              <LeaveFormSheet leave={record.data} header={schoolHeader} />
+            )}
+            {record.kind === 'travel' && (
+              <TravelAuthoritySheet travel={record.data} header={schoolHeader} />
+            )}
+            {record.kind === 'locator' && (
+              <LocatorSlipSheet locator={record.data} header={schoolHeader} />
+            )}
+            {record.kind === 'certificate' && (
+              <CertificateSheet
+                request={record.data}
+                header={schoolHeader}
+                employeeCompensation={record.employeeCompensation}
+              />
+            )}
+            {record.kind === 'dtr' && (
+              <CsForm48Sheet
+                summary={record.data}
+                header={schoolHeader}
+                scheduleSummary={record.scheduleSummary}
+              />
+            )}
+          </div>
+        )}
       </div>
     </div>,
     document.body

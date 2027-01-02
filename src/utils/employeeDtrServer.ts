@@ -1,4 +1,4 @@
-import { loadAllSqliteState } from '../../serverSqlite.ts';
+import { getDtrSourceFileRecord, loadAllSqliteState } from '../../serverSqlite.ts';
 import { DEFAULT_SCHOOL_SETTINGS } from '../data/schoolData.ts';
 import type {
   Department,
@@ -20,7 +20,7 @@ import {
   computeEmployeeAttendance,
   getMonthKey,
 } from './dtrEngine.ts';
-import { formatShortDateRange, formatTimeRange12h } from './hrRules.ts';
+import { formatEmployeeScheduleSummary, formatShortDateRange } from './hrRules.ts';
 
 function normalizeToken(val: string | undefined): string {
   return String(val || '')
@@ -57,18 +57,7 @@ export function matchSchoolEmployeeFromRoster(
 }
 
 function buildScheduleSummary(emp: SchoolEmployee): string {
-  if (emp.scheduleType === 'flextime') {
-    return `Flextime (${formatTimeRange12h(
-      emp.flexStart || '07:00',
-      emp.flexEnd || '09:00'
-    )} in · ${formatTimeRange12h(
-      emp.flexOutStart || '16:00',
-      emp.flexOutEnd || '18:00'
-    )} out)`;
-  }
-  const mon = emp.schedule?.mon;
-  if (!mon) return 'Standard 8-hour shift';
-  return `${formatTimeRange12h(mon.amIn, mon.amOut)} / ${formatTimeRange12h(mon.pmIn, mon.pmOut)}`;
+  return formatEmployeeScheduleSummary(emp);
 }
 
 function buildFallbackEmployee(identity: {
@@ -145,6 +134,7 @@ export async function getEmployeeDtrSummaryForPeriod(params: {
 
   const mKey = getMonthKey(params.year, params.month);
   const sheet = sheetsByMonth[mKey]?.[matched.id];
+  const uploadedSource = await getDtrSourceFileRecord(mKey, matched.id);
   const summary = computeEmployeeAttendance(
     matched,
     sheet,
@@ -160,6 +150,9 @@ export async function getEmployeeDtrSummaryForPeriod(params: {
     matched: true,
     matchedEmployeeName: matched.name,
     scheduleSummary: buildScheduleSummary(matched),
+    hasUploadedFile: Boolean(uploadedSource),
+    uploadedFileName: uploadedSource?.fileName,
+    uploadedFileMimeType: uploadedSource?.mimeType,
     summary,
   };
 }

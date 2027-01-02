@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initSqliteStore, isBlobRef, resolveBlobPath } from '../../serverSqlite';
+import {
+  getDtrSourceFileRecord,
+  initSqliteStore,
+  isBlobRef,
+  listStoredDtrSourceKeys,
+  resolveBlobPath,
+  saveBlobFromDataUrl,
+  upsertDtrSourceFileLinks,
+} from '../../serverSqlite';
 import {
   applySyncSnapshotToSqlite,
   bulkUpsertHrPersonnelSqlite,
@@ -362,6 +370,58 @@ test('SQLite HR store handles personnel bulk import, 201 docs, leaves, travel, a
     assert.equal(updatedLeaveAfterSupersede?.status, 'Disapproved');
     assert.match(locator.controlNo, /^LS-2026-\d{3}$/);
     assert.match(updatedLeaveAfterSupersede?.approverRemarks || '', /Superseded by LS-/);
+
+    // DTR source PDFs: shared multi-employee blob + orphan cleanup on replacement
+    const blobA = saveBlobFromDataUrl(
+      'dtr',
+      `data:application/pdf;base64,${Buffer.from('%PDF-1.4\nshared-dtr\n').toString('base64')}`
+    ).blobRef;
+    const blobB = saveBlobFromDataUrl(
+      'dtr',
+      `data:application/pdf;base64,${Buffer.from('%PDF-1.4\nindividual-dtr\n').toString('base64')}`
+    ).blobRef;
+    const pathA = resolveBlobPath(blobA);
+    const pathB = resolveBlobPath(blobB);
+    assert.ok(pathA && fs.existsSync(pathA));
+    assert.ok(pathB && fs.existsSync(pathB));
+
+    await upsertDtrSourceFileLinks({
+      blobRef: blobA,
+      mimeType: 'application/pdf',
+      fileSizeBytes: 128,
+      defaultFileName: 'Dec-Bulk.pdf',
+      entries: [
+        { monthKey: '2026-12', employeeId: 'emp-001', fileName: 'Dec-Bulk.pdf' },
+        { monthKey: '2026-12', employeeId: 'emp-002', fileName: 'Dec-Bulk.pdf' },
+      ],
+    });
+    const keysAfterShared = await listStoredDtrSourceKeys();
+    assert.ok(keysAfterShared.includes('2026-12::emp-001'));
+    assert.ok(keysAfterShared.includes('2026-12::emp-002'));
+
+    // Replace emp-001 with blobB: blobA stays on disk because emp-002 still references it
+    await upsertDtrSourceFileLinks({
+      blobRef: blobB,
+      mimeType: 'application/pdf',
+      fileSizeBytes: 256,
+      defaultFileName: 'Juan-Dec.pdf',
+      entries: [{ monthKey: '2026-12', employeeId: 'emp-001', fileName: 'Juan-Dec.pdf' }],
+    });
+    assert.equal(fs.existsSync(pathA), true);
+    const emp1Rec = await getDtrSourceFileRecord('2026-12', 'emp-001');
+    assert.equal(emp1Rec?.blobRef, blobB);
+    assert.equal(emp1Rec?.fileName, 'Juan-Dec.pdf');
+
+    // Replace emp-002 with blobB as well: now blobA has zero references and is cleaned up
+    await upsertDtrSourceFileLinks({
+      blobRef: blobB,
+      mimeType: 'application/pdf',
+      fileSizeBytes: 256,
+      defaultFileName: 'Shared-Updated.pdf',
+      entries: [{ monthKey: '2026-12', employeeId: 'emp-002', fileName: 'Shared-Updated.pdf' }],
+    });
+    assert.equal(fs.existsSync(pathA), false);
+    assert.equal(fs.existsSync(pathB), true);
 
     assert.equal(fs.existsSync(path.join(tempDir, 'payroll-reports.db')), true);
   } finally {

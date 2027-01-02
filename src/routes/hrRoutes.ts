@@ -387,11 +387,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'Attachment file not found.' });
         return;
       }
+      const isInline = String(req.query.inline || '') === '1';
       sendStoredFileResponse(res, {
         storedRef: doc.fileDataUrl,
         fileName: doc.fileName || 'document',
         mimeType: doc.mimeType,
-        inline: false,
+        inline: isInline,
         notFoundMessage: 'Attachment file not found.',
         validateDataUrl: validate201FileDataUrl,
       });

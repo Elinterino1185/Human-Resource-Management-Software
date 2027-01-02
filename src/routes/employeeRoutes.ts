@@ -38,8 +38,10 @@ import {
   updateHrPersonnelSelfService,
   updateHrTravelStatus,
 } from '../db/hrService.ts';
+import { getDtrSourceFileRecord } from '../../serverSqlite.ts';
 import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
 import { sendStoredFileResponse } from '../utils/blobHttp.ts';
+import { getMonthKey } from '../utils/dtrEngine.ts';
 import {
   computeEmployeePortalBalancesAndMeta,
   getEmployeeDtrSummaryForPeriod,
@@ -480,6 +482,58 @@ export function createEmployeeRouter(
     }
   });
 
+  // ---- Stream Exact Uploaded DTR PDF / Image ----
+  router.get('/dtr/file', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
+    try {
+      const s = req.employeeSession!;
+      const now = new Date();
+      const rawMonth = Number(req.query.month || now.getMonth() + 1);
+      const rawYear = Number(req.query.year || now.getFullYear());
+      const month = Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12
+        ? rawMonth
+        : now.getMonth() + 1;
+      const year = Number.isInteger(rawYear) && rawYear >= 2000 && rawYear <= 2100
+        ? rawYear
+        : now.getFullYear();
+
+      const profile = await getHrPersonnelByKey(s.employeeKey);
+      const dtrPayload = await getEmployeeDtrSummaryForPeriod({
+        employeeKey: s.employeeKey,
+        empNo: profile?.empNo || s.empNo,
+        fullName: profile?.fullName || s.employeeName,
+        month,
+        year,
+      });
+
+      const empId = dtrPayload.summary?.employee?.id;
+      if (!dtrPayload.matched || !empId) {
+        res.status(404).json({ error: 'Employee DTR record is not matched yet.' });
+        return;
+      }
+
+      const monthKey = getMonthKey(year, month);
+      const sourceRecord = await getDtrSourceFileRecord(monthKey, empId);
+      if (!sourceRecord) {
+        res.status(404).json({ error: 'No uploaded DTR file is stored for this month yet.' });
+        return;
+      }
+
+      const isDownload = String(req.query.download || '') === '1';
+      sendStoredFileResponse(res, {
+        storedRef: sourceRecord.blobRef,
+        fileName: sourceRecord.fileName || 'DTR.pdf',
+        mimeType: sourceRecord.mimeType || 'application/pdf',
+        inline: !isDownload,
+        notFoundMessage: 'No uploaded DTR file is stored for this month yet.',
+        validateDataUrl: validateMemoFileDataUrl,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load your uploaded DTR file.',
+      });
+    }
+  });
+
   // ---- Pre-Submit Filing Overlap Check ----
   router.post('/check-overlap', requireEmployeeAuth, async (req: EmployeeRequest, res: Response) => {
     try {
@@ -613,11 +667,12 @@ export function createEmployeeRouter(
           res.status(404).json({ error: 'Document not found.' });
           return;
         }
+        const isInline = String(req.query.inline || '') === '1';
         sendStoredFileResponse(res, {
           storedRef: doc.fileDataUrl,
           fileName: doc.fileName || 'document',
           mimeType: doc.mimeType,
-          inline: false,
+          inline: isInline,
           notFoundMessage: 'Document not found.',
           validateDataUrl: validate201FileDataUrl,
         });

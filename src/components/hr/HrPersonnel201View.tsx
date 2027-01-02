@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDropzone } from '../ui/FileDropzone';
 import {
   AlertCircle,
+  Award,
   CheckCircle2,
   Copy,
   Download,
+  Eye,
   FileSpreadsheet,
   FileText,
   FolderOpen,
@@ -42,6 +44,7 @@ import {
   deleteHr201Document,
   deleteHrEmployeeAccount,
   downloadHr201DocumentFile,
+  fetchHr201DocumentBlobUrl,
   saveHrEmployeeAccount,
   saveHrPersonnel,
   saveHrPersonnelBulk,
@@ -54,6 +57,7 @@ import {
 } from '../../utils/datasetHrRules';
 import { DEFAULT_CLOUD_PORTAL_URL, validateSyncServerUrl } from '../../utils/hrSyncRules';
 import { PortalQrModal } from './PortalQrModal';
+import { DocumentPdfReaderModal } from './DocumentPdfReaderModal';
 
 interface HrPersonnel201ViewProps {
   employees: SchoolEmployee[];
@@ -177,6 +181,31 @@ export function HrPersonnel201View({
   const [uploadFileName, setUploadFileName] = useState('');
   const [uploadFileDataUrl, setUploadFileDataUrl] = useState('');
 
+  // Quick IPCRF dropzone + PDF reader modal state
+  const [ipcrfTitle, setIpcrfTitle] = useState('IPCRF / Performance Rating');
+  const [ipcrfDocNo, setIpcrfDocNo] = useState('');
+  const [ipcrfDateIssued, setIpcrfDateIssued] = useState('');
+  const [ipcrfFileName, setIpcrfFileName] = useState('');
+  const [ipcrfFileDataUrl, setIpcrfFileDataUrl] = useState('');
+  const [ipcrfBusy, setIpcrfBusy] = useState(false);
+  const [ipcrfError, setIpcrfError] = useState<string | null>(null);
+
+  const [docPreview, setDocPreview] = useState<{
+    doc: Hr201Document;
+    blobUrl: string;
+    mimeType: string;
+  } | null>(null);
+  const [docPreviewLoading, setDocPreviewLoading] = useState(false);
+  const docPreviewReqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (docPreview?.blobUrl) {
+        URL.revokeObjectURL(docPreview.blobUrl);
+      }
+    };
+  }, [docPreview]);
+
   const mergedRoster = useMemo<RosterPerson[]>(() => {
     const map = new Map<string, RosterPerson>();
     for (const emp of employees) {
@@ -290,6 +319,9 @@ export function HrPersonnel201View({
     setProfileError(null);
     setAcctError(null);
     setAcctNewPassword('');
+    setIpcrfFileName('');
+    setIpcrfFileDataUrl('');
+    setIpcrfError(null);
     if (!selectedPerson) return;
     const saved = recordsByKey.get(selectedPerson.employeeKey);
     if (saved) {
@@ -545,6 +577,9 @@ export function HrPersonnel201View({
     try {
       const updated = await verifyHr201Document(doc.id, next);
       onDocumentUpdated(updated);
+      setDocPreview((prev) =>
+        prev && prev.doc.id === updated.id ? { ...prev, doc: updated } : prev
+      );
       onToast(`Marked "${doc.documentTitle}" as ${next}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to update status.');
@@ -566,6 +601,93 @@ export function HrPersonnel201View({
       await downloadHr201DocumentFile(doc);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to download attachment.');
+    }
+  };
+
+  const handleOpenDocPreview = async (doc: Hr201Document) => {
+    if (!doc.hasFile) return;
+    if (docPreview?.blobUrl) {
+      URL.revokeObjectURL(docPreview.blobUrl);
+    }
+    const reqId = ++docPreviewReqRef.current;
+    setDocPreview({ doc, blobUrl: '', mimeType: doc.mimeType || 'application/pdf' });
+    setDocPreviewLoading(true);
+    try {
+      const result = await fetchHr201DocumentBlobUrl(doc);
+      if (docPreviewReqRef.current !== reqId) {
+        URL.revokeObjectURL(result.url);
+        return;
+      }
+      setDocPreview({ doc, blobUrl: result.url, mimeType: result.mimeType });
+    } catch (err) {
+      if (docPreviewReqRef.current === reqId) {
+        setDocPreview(null);
+      }
+      onToast(err instanceof Error ? err.message : 'Unable to preview attachment.');
+    } finally {
+      if (docPreviewReqRef.current === reqId) {
+        setDocPreviewLoading(false);
+      }
+    }
+  };
+
+  const handleIpcrfFileSelected = (file: File | undefined) => {
+    setIpcrfError(null);
+    if (!file) return;
+    if (file.size > MAX_201_FILE_BYTES) {
+      setIpcrfError(`File exceeds ${MAX_201_FILE_MB} MB maximum upload size.`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const check = validate201FileDataUrl(dataUrl);
+      if (!check.ok) {
+        setIpcrfError(check.error || 'Unsupported file type.');
+        return;
+      }
+      setIpcrfFileName(file.name);
+      setIpcrfFileDataUrl(dataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleIpcrfSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPerson) return;
+    setIpcrfError(null);
+    if (!ipcrfTitle.trim()) {
+      setIpcrfError('Enter an IPCRF rating period or title.');
+      return;
+    }
+    if (!ipcrfFileDataUrl) {
+      setIpcrfError('Drop or select an IPCRF PDF or image file.');
+      return;
+    }
+    setIpcrfBusy(true);
+    try {
+      const created = await uploadHr201Document({
+        employeeKey: selectedPerson.employeeKey,
+        employeeName: selectedPerson.fullName,
+        category: 'ipcrf',
+        documentTitle: ipcrfTitle.trim(),
+        documentNumber: ipcrfDocNo.trim(),
+        dateIssued: ipcrfDateIssued,
+        fileName: ipcrfFileName,
+        fileDataUrl: ipcrfFileDataUrl,
+        uploadedBy: adminUsername || 'HR Administrator',
+      });
+      onDocumentCreated(created);
+      setIpcrfTitle('IPCRF / Performance Rating');
+      setIpcrfDocNo('');
+      setIpcrfDateIssued('');
+      setIpcrfFileName('');
+      setIpcrfFileDataUrl('');
+      onToast(`Saved "${created.documentTitle}" to 201 File`);
+    } catch (err) {
+      setIpcrfError(err instanceof Error ? err.message : 'Unable to upload IPCRF document.');
+    } finally {
+      setIpcrfBusy(false);
     }
   };
 
@@ -1135,6 +1257,160 @@ export function HrPersonnel201View({
                     </button>
                   </div>
 
+                  {/* Dedicated IPCRF Dropzone Card */}
+                  {(() => {
+                    const ipcrfDocs = selectedDocs.filter((d) => d.category === 'ipcrf');
+                    return (
+                      <form
+                        onSubmit={handleIpcrfSubmit}
+                        className="space-y-3 rounded-xl border border-teal-600/30 bg-teal-50/40 p-4 dark:border-teal-500/30 dark:bg-teal-950/20"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-700/15 text-teal-800 dark:bg-teal-500/20 dark:text-[#7fd4b8]">
+                              <Award className="h-4 w-4" />
+                            </div>
+                            <div>
+                              <h4 className="text-xs font-bold text-[var(--app-ink)]">
+                                IPCRF / Performance Rating
+                              </h4>
+                              <p className="text-[11px] text-[var(--app-ink-muted)]">
+                                Drop signed IPCRF PDF or image scan for {selectedPerson.fullName} · click View PDF to open it like School Memos
+                              </p>
+                            </div>
+                          </div>
+                          <span className="rounded-md bg-[var(--app-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold text-teal-700 dark:text-[#7fd4b8] tabular-nums">
+                            {ipcrfDocs.length} on file
+                          </span>
+                        </div>
+
+                        {ipcrfError && (
+                          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                            {ipcrfError}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                          <div className="sm:col-span-2">
+                            <Field label="Rating Period / Title">
+                              <input
+                                value={ipcrfTitle}
+                                onChange={(e) => setIpcrfTitle(e.target.value)}
+                                placeholder="e.g. IPCRF SY 2025-2026"
+                                className={inputCls}
+                              />
+                            </Field>
+                          </div>
+                          <Field label="School Year / Ref">
+                            <input
+                              value={ipcrfDocNo}
+                              onChange={(e) => setIpcrfDocNo(e.target.value)}
+                              placeholder="SY 2025-2026"
+                              className={inputCls}
+                            />
+                          </Field>
+                          <Field label="Date Rated">
+                            <input
+                              type="date"
+                              value={ipcrfDateIssued}
+                              onChange={(e) => setIpcrfDateIssued(e.target.value)}
+                              className={inputCls}
+                            />
+                          </Field>
+                        </div>
+
+                        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                          <div className="min-w-0 flex-1">
+                            <FileDropzone
+                              compact
+                              accept="application/pdf,image/jpeg,image/png,image/webp"
+                              title="Drop IPCRF PDF or image scan here, or click to browse"
+                              subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
+                              fileName={ipcrfFileName}
+                              onFilesSelected={(files) => handleIpcrfFileSelected(files[0])}
+                              onClear={() => {
+                                setIpcrfFileName('');
+                                setIpcrfFileDataUrl('');
+                              }}
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={ipcrfBusy || !ipcrfFileDataUrl}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 dark:bg-teal-600 whitespace-nowrap"
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            {ipcrfBusy ? 'Uploading...' : 'Save IPCRF'}
+                          </button>
+                        </div>
+
+                        {ipcrfDocs.length > 0 && (
+                          <div className="divide-y divide-[var(--app-border)] rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)]">
+                            {ipcrfDocs.map((doc) => (
+                              <div
+                                key={doc.id}
+                                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-[var(--app-ink)]">
+                                    {doc.documentTitle}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--app-ink-muted)]">
+                                    {doc.documentNumber ? `${doc.documentNumber} · ` : ''}
+                                    {doc.dateIssued ? `Rated ${doc.dateIssued} · ` : ''}
+                                    {doc.fileName || 'No file attached'} ·{' '}
+                                    <span className={`font-semibold ${getStatusLabelClass(doc.verificationStatus)}`}>
+                                      {doc.verificationStatus}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {doc.hasFile && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleOpenDocPreview(doc)}
+                                        className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                                      >
+                                        <Eye className="h-3 w-3" />
+                                        View PDF
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDownloadDoc(doc)}
+                                        aria-label={`Download ${doc.documentTitle}`}
+                                        className="rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-[var(--app-ink)] hover:border-teal-600/50"
+                                      >
+                                        <Download className="h-3 w-3" />
+                                      </button>
+                                    </>
+                                  )}
+                                  {doc.verificationStatus !== 'Verified' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleVerifyDoc(doc, 'Verified')}
+                                      className="rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-teal-700 hover:border-teal-600/50 dark:text-[#7fd4b8]"
+                                    >
+                                      Verify
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteDoc(doc)}
+                                    aria-label={`Delete ${doc.documentTitle}`}
+                                    className="rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </form>
+                    );
+                  })()}
+
                   {/* Checklist Grid */}
                   <div>
                     <h4 className="mb-2.5 text-xs font-semibold text-[var(--app-ink)]">
@@ -1224,14 +1500,24 @@ export function HrPersonnel201View({
                                 <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
                                   <div className="inline-flex items-center gap-1.5">
                                     {doc.hasFile && (
-                                      <button
-                                        type="button"
-                                        onClick={() => void handleDownloadDoc(doc)}
-                                        aria-label={`Download ${doc.documentTitle}`}
-                                        className="rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-[var(--app-ink)] hover:border-teal-600/50"
-                                      >
-                                        <Download className="h-3 w-3" />
-                                      </button>
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleOpenDocPreview(doc)}
+                                          className="inline-flex items-center gap-1 rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] font-semibold text-teal-700 hover:border-teal-600/50 dark:text-[#7fd4b8]"
+                                        >
+                                          <Eye className="h-3 w-3" />
+                                          View
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDownloadDoc(doc)}
+                                          aria-label={`Download ${doc.documentTitle}`}
+                                          className="rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium text-[var(--app-ink)] hover:border-teal-600/50"
+                                        >
+                                          <Download className="h-3 w-3" />
+                                        </button>
+                                      </>
                                     )}
                                     {doc.verificationStatus !== 'Verified' ? (
                                       <button
@@ -1635,6 +1921,21 @@ export function HrPersonnel201View({
           </form>
         </div>
       )}
+
+      <DocumentPdfReaderModal
+        doc={docPreview?.doc || null}
+        blobUrl={docPreview?.blobUrl || null}
+        mimeType={docPreview?.mimeType || 'application/pdf'}
+        loadingFile={docPreviewLoading}
+        onClose={() => {
+          docPreviewReqRef.current += 1;
+          if (docPreview?.blobUrl) URL.revokeObjectURL(docPreview.blobUrl);
+          setDocPreview(null);
+          setDocPreviewLoading(false);
+        }}
+        onDownload={(doc) => void handleDownloadDoc(doc)}
+        onVerify={(doc, next) => void handleVerifyDoc(doc, next)}
+      />
 
       <PortalQrModal
         open={qrModalOpen}

@@ -8,20 +8,35 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
+  createStagedBlobWriteStream,
+  deleteBlobRef,
   deleteSqliteHistorySnapshot,
+  deleteStagedBlobFile,
   exportSqliteDatabaseBuffer,
+  getDtrSourceFileRecord,
   importSqliteDatabaseBuffer,
   initSqliteStore,
+  listStoredDtrSourceKeys,
   loadAllSqliteState,
+  promoteStagedBlob,
   saveAllSqliteSheets,
   saveSqliteMonthSheets,
   saveSqliteWorkspace,
+  upsertDtrSourceFileLinks,
   upsertSqliteHistorySnapshot,
 } from './serverSqlite';
 import { createHrRouter } from './src/routes/hrRoutes.ts';
 import { createHrSyncRouter } from './src/routes/hrSyncRoutes.ts';
 import { createEmployeeRouter, revokeEmployeeSessions } from './src/routes/employeeRoutes.ts';
 import { createSchoolHeadRouter } from './src/routes/schoolHeadRoutes.ts';
+import { sendStoredFileResponse } from './src/utils/blobHttp.ts';
+import {
+  detectSupportedFileMimeFromHeader,
+  MAX_MEMO_FILE_BYTES,
+  MAX_MEMO_FILE_MB,
+  sanitizeUploadFileName,
+  validateMemoFileDataUrl,
+} from './src/utils/hrRules.ts';
 
 const currentFile =
   typeof __filename === 'string' && __filename
@@ -82,7 +97,10 @@ const LARGE_JSON_ROUTES = new Set([
   'POST:/api/employee/documents',
   'POST:/api/employee/doc-requests',
 ]);
-const RAW_STREAM_ROUTES = new Set(['POST:/api/hr/memos/upload-file']);
+const RAW_STREAM_ROUTES = new Set([
+  'POST:/api/hr/memos/upload-file',
+  'POST:/api/db/dtr-source-files/upload',
+]);
 app.use((req: Request, res: Response, next: express.NextFunction) => {
   const key = `${req.method}:${req.path}`;
   if (LARGE_JSON_ROUTES.has(key) || RAW_STREAM_ROUTES.has(key)) {
@@ -1584,6 +1602,258 @@ app.post('/api/db/import-file', requireAdminAuth, largeJsonParser, async (req: R
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Could not import SQLite database file.',
+    });
+  }
+});
+
+interface StagedDtrUpload {
+  tempPath: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  createdAt: number;
+}
+
+const STAGED_DTR_UPLOAD_TTL_MS = 15 * 60 * 1000;
+const MAX_STAGED_DTR_UPLOADS = 50;
+const stagedDtrUploads = new Map<string, StagedDtrUpload>();
+
+function pruneStagedDtrUploads(): void {
+  const now = Date.now();
+  for (const [token, entry] of stagedDtrUploads.entries()) {
+    if (now - entry.createdAt > STAGED_DTR_UPLOAD_TTL_MS) {
+      stagedDtrUploads.delete(token);
+      deleteStagedBlobFile(entry.tempPath);
+    }
+  }
+  while (stagedDtrUploads.size >= MAX_STAGED_DTR_UPLOADS) {
+    const oldestKey = stagedDtrUploads.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = stagedDtrUploads.get(oldestKey);
+    stagedDtrUploads.delete(oldestKey);
+    if (oldest) deleteStagedBlobFile(oldest.tempPath);
+  }
+}
+
+app.post('/api/db/dtr-source-files/upload', requireAdminAuth, async (req: Request, res: Response) => {
+  pruneStagedDtrUploads();
+  const contentLength = Number(req.headers['content-length'] || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_MEMO_FILE_BYTES) {
+    req.resume();
+    res.status(413).json({
+      error: `DTR file size exceeds the ${MAX_MEMO_FILE_MB} MB limit.`,
+    });
+    return;
+  }
+
+  const rawNameHeader = typeof req.headers['x-file-name'] === 'string' ? req.headers['x-file-name'] : '';
+  let decodedName = rawNameHeader;
+  try {
+    decodedName = decodeURIComponent(rawNameHeader);
+  } catch {
+    decodedName = rawNameHeader;
+  }
+  const fileName = sanitizeUploadFileName(decodedName || 'DTR.pdf');
+
+  let tempPath = '';
+  let stream: ReturnType<typeof createStagedBlobWriteStream>['stream'];
+  try {
+    const staged = createStagedBlobWriteStream();
+    tempPath = staged.tempPath;
+    stream = staged.stream;
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to prepare temporary DTR storage.',
+    });
+    return;
+  }
+
+  let totalBytes = 0;
+  const headerBuf = Buffer.alloc(16);
+  let headerCaptured = 0;
+  let settled = false;
+
+  const cleanupFailure = (status: number, message: string) => {
+    if (settled) return;
+    settled = true;
+    try {
+      req.pause();
+      req.unpipe?.();
+    } catch {
+      // Ignore pause error
+    }
+    try {
+      stream.destroy();
+    } catch {
+      // Ignore destroy error
+    }
+    deleteStagedBlobFile(tempPath);
+    if (!res.headersSent) {
+      res.status(status).json({ error: message });
+    }
+  };
+
+  stream.on('error', () => {
+    cleanupFailure(500, 'Unable to save streamed DTR file.');
+  });
+
+  req.on('aborted', () => {
+    if (settled) return;
+    settled = true;
+    try {
+      stream.destroy();
+    } catch {
+      // Ignore
+    }
+    deleteStagedBlobFile(tempPath);
+  });
+
+  req.on('error', () => {
+    cleanupFailure(400, 'Upload connection interrupted.');
+  });
+
+  req.on('data', (chunk: Buffer) => {
+    if (settled) return;
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_MEMO_FILE_BYTES) {
+      cleanupFailure(413, `DTR file size exceeds the ${MAX_MEMO_FILE_MB} MB limit.`);
+      return;
+    }
+    if (headerCaptured < 16) {
+      const take = Math.min(16 - headerCaptured, chunk.length);
+      chunk.copy(headerBuf, headerCaptured, 0, take);
+      headerCaptured += take;
+    }
+    if (!stream.write(chunk)) {
+      req.pause();
+      stream.once('drain', () => {
+        if (!settled) req.resume();
+      });
+    }
+  });
+
+  req.on('end', () => {
+    if (settled) return;
+    stream.end(() => {
+      if (settled) return;
+      if (totalBytes <= 0) {
+        cleanupFailure(400, 'Uploaded DTR file is empty.');
+        return;
+      }
+      const headerCheck = detectSupportedFileMimeFromHeader(
+        headerBuf.subarray(0, headerCaptured),
+        'memo'
+      );
+      if (!headerCheck.ok) {
+        cleanupFailure(400, headerCheck.error || 'Only PDF, JPEG, PNG, and WebP files are accepted.');
+        return;
+      }
+      settled = true;
+      const uploadToken = crypto.randomUUID();
+      stagedDtrUploads.set(uploadToken, {
+        tempPath,
+        fileName,
+        mimeType: headerCheck.mimeType,
+        fileSizeBytes: totalBytes,
+        createdAt: Date.now(),
+      });
+      res.status(201).json({
+        uploadToken,
+        fileName,
+        mimeType: headerCheck.mimeType,
+        fileSizeBytes: totalBytes,
+      });
+    });
+  });
+});
+
+app.post('/api/db/dtr-source-files/link', requireAdminAuth, async (req: Request, res: Response) => {
+  try {
+    pruneStagedDtrUploads();
+    const b = (req.body || {}) as {
+      uploadToken?: unknown;
+      entries?: unknown;
+    };
+    const uploadToken = typeof b.uploadToken === 'string' ? b.uploadToken.trim() : '';
+    const staged = stagedDtrUploads.get(uploadToken);
+    if (!uploadToken || !staged) {
+      res.status(400).json({ error: 'Uploaded DTR file session expired or was not found.' });
+      return;
+    }
+    const rawEntries = Array.isArray(b.entries) ? b.entries : [];
+    const entries = rawEntries
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const obj = item as { monthKey?: unknown; employeeId?: unknown; fileName?: unknown };
+        const monthKey = typeof obj.monthKey === 'string' ? obj.monthKey.trim() : '';
+        const employeeId = typeof obj.employeeId === 'string' ? obj.employeeId.trim() : '';
+        const fileName = typeof obj.fileName === 'string' ? sanitizeUploadFileName(obj.fileName) : staged.fileName;
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey) || !employeeId) return null;
+        return { monthKey, employeeId, fileName };
+      })
+      .filter((x): x is { monthKey: string; employeeId: string; fileName: string } => Boolean(x));
+
+    if (entries.length === 0) {
+      stagedDtrUploads.delete(uploadToken);
+      deleteStagedBlobFile(staged.tempPath);
+      res.status(400).json({ error: 'Provide at least one valid (monthKey, employeeId) target.' });
+      return;
+    }
+
+    stagedDtrUploads.delete(uploadToken);
+    const blobRef = promoteStagedBlob(staged.tempPath, 'dtr');
+    try {
+      const result = await upsertDtrSourceFileLinks({
+        blobRef,
+        mimeType: staged.mimeType,
+        fileSizeBytes: staged.fileSizeBytes,
+        defaultFileName: staged.fileName,
+        entries,
+      });
+      res.json({ ok: true, updated: result.updated });
+    } catch (err) {
+      deleteBlobRef(blobRef);
+      throw err;
+    }
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to save DTR source file links.',
+    });
+  }
+});
+
+app.get('/api/db/dtr-source-files', requireAdminAuth, async (_req: Request, res: Response) => {
+  try {
+    const keys = await listStoredDtrSourceKeys();
+    res.json({ keys });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to list stored DTR source files.',
+    });
+  }
+});
+
+app.get('/api/db/dtr-source-files/:monthKey/:employeeId', requireAdminAuth, async (req: Request, res: Response) => {
+  try {
+    const monthKey = String(req.params.monthKey || '');
+    const employeeId = String(req.params.employeeId || '');
+    const record = await getDtrSourceFileRecord(monthKey, employeeId);
+    if (!record) {
+      res.status(404).json({ error: 'No uploaded DTR file found for this employee and period.' });
+      return;
+    }
+    const isDownload = String(req.query.download || '') === '1';
+    sendStoredFileResponse(res, {
+      storedRef: record.blobRef,
+      fileName: record.fileName || 'DTR.pdf',
+      mimeType: record.mimeType || 'application/pdf',
+      inline: !isDownload,
+      notFoundMessage: 'No uploaded DTR file found for this employee and period.',
+      validateDataUrl: validateMemoFileDataUrl,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to read stored DTR file.',
     });
   }
 });

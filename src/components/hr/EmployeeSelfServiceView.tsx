@@ -96,7 +96,10 @@ import {
   deleteEmployeeDocument,
   downloadEmployeeDocRequestAttachment,
   downloadEmployeeDocument,
+  downloadEmployeeDtrFile,
   downloadEmployeeMemoFile,
+  fetchEmployeeDocumentBlobUrl,
+  fetchEmployeeDtrFileBlobUrl,
   fetchEmployeeMe,
   fetchEmployeeMemoBlobUrl,
   fetchEmployeeMonthlyDtr,
@@ -112,6 +115,7 @@ import {
 } from '../../utils/employeeClient';
 import { OfficialHrFormsModal, type OfficialHrFormRecord } from './OfficialHrFormsModal';
 import { IssuanceReaderModal } from './IssuanceReaderModal';
+import { DocumentPdfReaderModal } from './DocumentPdfReaderModal';
 
 interface EmployeeSelfServiceViewProps {
   theme: AppThemeId;
@@ -278,6 +282,25 @@ export function EmployeeSelfServiceView({
   const [corrError, setCorrError] = useState<string | null>(null);
 
   const [printRecord, setPrintRecord] = useState<OfficialHrFormRecord | null>(null);
+  const dtrFileReqRef = useRef(0);
+  const activeDtrUrlRef = useRef<string | null>(null);
+
+  // 201 Document PDF reader + quick IPCRF dropzone state
+  const [docPreview, setDocPreview] = useState<{
+    doc: Hr201Document;
+    blobUrl: string;
+    mimeType: string;
+  } | null>(null);
+  const [docPreviewLoading, setDocPreviewLoading] = useState(false);
+  const docPreviewReqRef = useRef(0);
+
+  const [ipcrfTitle, setIpcrfTitle] = useState('IPCRF / Performance Rating');
+  const [ipcrfDocNo, setIpcrfDocNo] = useState('');
+  const [ipcrfDateIssued, setIpcrfDateIssued] = useState('');
+  const [ipcrfFileName, setIpcrfFileName] = useState('');
+  const [ipcrfFileDataUrl, setIpcrfFileDataUrl] = useState('');
+  const [ipcrfBusy, setIpcrfBusy] = useState(false);
+  const [ipcrfError, setIpcrfError] = useState<string | null>(null);
 
   // Profile self-service form
   const [profileForm, setProfileForm] = useState({
@@ -339,7 +362,7 @@ export function EmployeeSelfServiceView({
     void loadPortal();
   }, [loadPortal]);
 
-  // Clean up memo preview object URL on unmount or replacement
+  // Clean up memo preview, 201 document preview, and uploaded DTR object URLs on unmount or replacement
   useEffect(() => {
     return () => {
       if (memoPreview?.blobUrl) {
@@ -347,6 +370,23 @@ export function EmployeeSelfServiceView({
       }
     };
   }, [memoPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (docPreview?.blobUrl) {
+        URL.revokeObjectURL(docPreview.blobUrl);
+      }
+    };
+  }, [docPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (activeDtrUrlRef.current) {
+        URL.revokeObjectURL(activeDtrUrlRef.current);
+        activeDtrUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const loadMonthlyDtr = useCallback(async (m: number, y: number) => {
     setDtrLoading(true);
@@ -624,6 +664,159 @@ export function EmployeeSelfServiceView({
       await downloadEmployeeDocument(doc);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to download document.');
+    }
+  };
+
+  const handleOpenDocPreview = async (doc: Hr201Document) => {
+    if (!doc.hasFile) return;
+    if (docPreview?.blobUrl) {
+      URL.revokeObjectURL(docPreview.blobUrl);
+    }
+    const reqId = ++docPreviewReqRef.current;
+    setDocPreview({ doc, blobUrl: '', mimeType: doc.mimeType || 'application/pdf' });
+    setDocPreviewLoading(true);
+    try {
+      const result = await fetchEmployeeDocumentBlobUrl(doc);
+      if (docPreviewReqRef.current !== reqId) {
+        URL.revokeObjectURL(result.url);
+        return;
+      }
+      setDocPreview({ doc, blobUrl: result.url, mimeType: result.mimeType });
+    } catch (err) {
+      if (docPreviewReqRef.current === reqId) {
+        setDocPreview(null);
+      }
+      onToast(err instanceof Error ? err.message : 'Unable to preview document.');
+    } finally {
+      if (docPreviewReqRef.current === reqId) {
+        setDocPreviewLoading(false);
+      }
+    }
+  };
+
+  const handleIpcrfFileSelected = (file: File | undefined) => {
+    setIpcrfError(null);
+    if (!file) return;
+    if (file.size > MAX_201_FILE_BYTES) {
+      setIpcrfError(`File exceeds the ${MAX_201_FILE_MB} MB upload limit.`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const check = validate201FileDataUrl(result);
+      if (!check.ok) {
+        setIpcrfError(check.error || 'Unsupported file format.');
+        return;
+      }
+      setIpcrfFileName(file.name);
+      setIpcrfFileDataUrl(result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleIpcrfSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIpcrfError(null);
+    if (!ipcrfTitle.trim()) {
+      setIpcrfError('Enter an IPCRF rating period or document title.');
+      return;
+    }
+    if (!ipcrfFileDataUrl) {
+      setIpcrfError('Drop or select an IPCRF PDF or image file.');
+      return;
+    }
+    setIpcrfBusy(true);
+    try {
+      const item = await uploadEmployeeDocument({
+        category: 'ipcrf',
+        documentTitle: ipcrfTitle.trim(),
+        documentNumber: ipcrfDocNo.trim(),
+        dateIssued: ipcrfDateIssued,
+        fileName: ipcrfFileName,
+        fileDataUrl: ipcrfFileDataUrl,
+      });
+      setData((prev) => (prev ? { ...prev, documents: [item, ...prev.documents] } : prev));
+      setIpcrfTitle('IPCRF / Performance Rating');
+      setIpcrfDocNo('');
+      setIpcrfDateIssued('');
+      setIpcrfFileName('');
+      setIpcrfFileDataUrl('');
+      onToast('IPCRF uploaded and sent to HR for verification.');
+      void loadPortal();
+    } catch (err) {
+      setIpcrfError(err instanceof Error ? err.message : 'Unable to upload IPCRF.');
+    } finally {
+      setIpcrfBusy(false);
+    }
+  };
+
+  const handleClosePrintRecord = useCallback(() => {
+    dtrFileReqRef.current += 1;
+    if (activeDtrUrlRef.current) {
+      URL.revokeObjectURL(activeDtrUrlRef.current);
+      activeDtrUrlRef.current = null;
+    }
+    setPrintRecord(null);
+  }, []);
+
+  const handleOpenDtrPreview = async () => {
+    if (!dtrPayload?.summary) return;
+    const summary = dtrPayload.summary;
+    const hasUploaded = Boolean(dtrPayload.hasUploadedFile);
+    const reqId = ++dtrFileReqRef.current;
+    if (activeDtrUrlRef.current) {
+      URL.revokeObjectURL(activeDtrUrlRef.current);
+      activeDtrUrlRef.current = null;
+    }
+
+    setPrintRecord({
+      kind: 'dtr',
+      data: summary,
+      scheduleSummary: dtrPayload.scheduleSummary,
+      hasUploadedFile: hasUploaded,
+      uploadedFileUrl: null,
+      uploadedFileName: dtrPayload.uploadedFileName,
+      uploadedFileMimeType: dtrPayload.uploadedFileMimeType,
+      loadingUploadedFile: hasUploaded,
+      onDownloadUploadedFile: () => {
+        void downloadEmployeeDtrFile(
+          summary.month,
+          summary.year,
+          dtrPayload.uploadedFileName || 'DTR.pdf'
+        ).catch((err) => {
+          onToast(err instanceof Error ? err.message : 'Unable to download uploaded DTR.');
+        });
+      },
+    });
+
+    if (!hasUploaded) return;
+    try {
+      const result = await fetchEmployeeDtrFileBlobUrl(summary.month, summary.year);
+      if (dtrFileReqRef.current !== reqId) {
+        URL.revokeObjectURL(result.url);
+        return;
+      }
+      activeDtrUrlRef.current = result.url;
+      setPrintRecord((prev) =>
+        prev && prev.kind === 'dtr'
+          ? {
+              ...prev,
+              uploadedFileUrl: result.url,
+              uploadedFileMimeType: result.mimeType,
+              loadingUploadedFile: false,
+            }
+          : prev
+      );
+    } catch (err) {
+      if (dtrFileReqRef.current === reqId) {
+        setPrintRecord((prev) =>
+          prev && prev.kind === 'dtr'
+            ? { ...prev, hasUploadedFile: false, loadingUploadedFile: false }
+            : prev
+        );
+        onToast(err instanceof Error ? err.message : 'Unable to load uploaded DTR PDF.');
+      }
     }
   };
 
@@ -1624,6 +1817,162 @@ export function EmployeeSelfServiceView({
                 </button>
               </div>
 
+              {/* Dedicated IPCRF Dropzone Card */}
+              {(() => {
+                const ipcrfDocs = (data?.documents || []).filter((d) => d.category === 'ipcrf');
+                return (
+                  <form
+                    onSubmit={handleIpcrfSubmit}
+                    className="space-y-3 rounded-xl border border-teal-600/30 bg-teal-50/40 p-4 dark:border-teal-500/30 dark:bg-teal-950/20"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-700/15 text-teal-800 dark:bg-teal-500/20 dark:text-[#7fd4b8]">
+                          <Award className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-xs font-bold text-[var(--app-ink)]">
+                            IPCRF / Performance Rating
+                          </h3>
+                          <p className="text-[11px] text-[var(--app-ink-muted)]">
+                            Drop your signed IPCRF PDF or image scan here · click View PDF to open it like School Memos
+                          </p>
+                        </div>
+                      </div>
+                      <span className="rounded-md bg-[var(--app-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold text-teal-700 dark:text-[#7fd4b8] tabular-nums">
+                        {ipcrfDocs.length} uploaded
+                      </span>
+                    </div>
+
+                    {ipcrfError && (
+                      <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                        {ipcrfError}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                      <div className="sm:col-span-2">
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                            Rating Period / Title
+                          </span>
+                          <input
+                            value={ipcrfTitle}
+                            onChange={(e) => setIpcrfTitle(e.target.value)}
+                            placeholder="e.g. IPCRF SY 2025-2026"
+                            className={inputCls}
+                          />
+                        </label>
+                      </div>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                          School Year / Ref
+                        </span>
+                        <input
+                          value={ipcrfDocNo}
+                          onChange={(e) => setIpcrfDocNo(e.target.value)}
+                          placeholder="SY 2025-2026"
+                          className={inputCls}
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                          Date Rated
+                        </span>
+                        <input
+                          type="date"
+                          value={ipcrfDateIssued}
+                          onChange={(e) => setIpcrfDateIssued(e.target.value)}
+                          className={inputCls}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                      <div className="min-w-0 flex-1">
+                        <FileDropzone
+                          compact
+                          accept="application/pdf,image/jpeg,image/png,image/webp"
+                          title="Drop IPCRF PDF or image scan here, or click to browse"
+                          subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
+                          fileName={ipcrfFileName}
+                          onFilesSelected={(files) => handleIpcrfFileSelected(files[0])}
+                          onClear={() => {
+                            setIpcrfFileName('');
+                            setIpcrfFileDataUrl('');
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={ipcrfBusy || !ipcrfFileDataUrl}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 dark:bg-teal-600 whitespace-nowrap"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        {ipcrfBusy ? 'Uploading...' : 'Upload IPCRF'}
+                      </button>
+                    </div>
+
+                    {ipcrfDocs.length > 0 && (
+                      <div className="divide-y divide-[var(--app-border)] rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)]">
+                        {ipcrfDocs.map((doc) => (
+                          <div
+                            key={doc.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[var(--app-ink)]">
+                                {doc.documentTitle}
+                              </div>
+                              <div className="text-[11px] text-[var(--app-ink-muted)]">
+                                {doc.documentNumber ? `${doc.documentNumber} · ` : ''}
+                                {doc.dateIssued ? `Rated ${doc.dateIssued} · ` : ''}
+                                {doc.fileName || 'No file attached'} ·{' '}
+                                <span className={`font-semibold ${getStatusLabelClass(doc.verificationStatus)}`}>
+                                  {doc.verificationStatus}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {doc.hasFile && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleOpenDocPreview(doc)}
+                                    className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    View PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDownloadDoc(doc)}
+                                    aria-label={`Download ${doc.documentTitle}`}
+                                    className="rounded-md border border-[var(--app-border)] p-1 hover:border-teal-600/50"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                              {doc.verificationStatus === 'Pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteDoc(doc)}
+                                  aria-label={`Delete ${doc.documentTitle}`}
+                                  className="rounded-md border border-[var(--app-border)] p-1 text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </form>
+                );
+              })()}
+
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {HR_201_CHECKLIST.map((item) => {
                   const matched = (data?.documents || []).filter((d) => d.category === item.id);
@@ -1699,14 +2048,24 @@ export function EmployeeSelfServiceView({
                             <td className="px-4 py-2.5 text-right">
                               <div className="inline-flex items-center gap-1.5">
                                 {doc.hasFile && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDownloadDoc(doc)}
-                                    aria-label={`Download ${doc.documentTitle}`}
-                                    className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
-                                  >
-                                    <Download className="h-3.5 w-3.5" />
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleOpenDocPreview(doc)}
+                                      className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-semibold text-teal-700 hover:border-teal-600/50 dark:text-[#7fd4b8]"
+                                    >
+                                      <Eye className="h-3 w-3" />
+                                      View
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDownloadDoc(doc)}
+                                      aria-label={`Download ${doc.documentTitle}`}
+                                      className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
+                                    >
+                                      <Download className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
                                 )}
                                 {doc.verificationStatus === 'Pending' && (
                                   <button
@@ -1765,17 +2124,11 @@ export function EmployeeSelfServiceView({
                   {dtrPayload?.summary && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setPrintRecord({
-                          kind: 'dtr',
-                          data: dtrPayload.summary!,
-                          scheduleSummary: dtrPayload.scheduleSummary,
-                        })
-                      }
+                      onClick={() => void handleOpenDtrPreview()}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
                     >
-                      <Printer className="h-3.5 w-3.5" />
-                      Print CS Form 48
+                      <FileText className="h-3.5 w-3.5" />
+                      {dtrPayload.hasUploadedFile ? 'View Uploaded DTR (PDF)' : 'View DTR (PDF)'}
                     </button>
                   )}
                 </div>
@@ -3934,12 +4287,27 @@ export function EmployeeSelfServiceView({
         onDownload={(m) => void downloadEmployeeMemoFile(m.id, m.fileName)}
       />
 
+      {/* Shared 201 File / IPCRF PDF Reader Modal */}
+      <DocumentPdfReaderModal
+        doc={docPreview?.doc || null}
+        blobUrl={docPreview?.blobUrl || null}
+        mimeType={docPreview?.mimeType || 'application/pdf'}
+        loadingFile={docPreviewLoading}
+        onClose={() => {
+          docPreviewReqRef.current += 1;
+          if (docPreview?.blobUrl) URL.revokeObjectURL(docPreview.blobUrl);
+          setDocPreview(null);
+          setDocPreviewLoading(false);
+        }}
+        onDownload={(doc) => void handleDownloadDoc(doc)}
+      />
+
       {data && (
         <OfficialHrFormsModal
           open={Boolean(printRecord)}
           record={printRecord}
           schoolHeader={data.schoolHeader}
-          onClose={() => setPrintRecord(null)}
+          onClose={handleClosePrintRecord}
         />
       )}
     </div>

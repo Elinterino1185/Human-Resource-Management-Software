@@ -188,10 +188,12 @@ import {
   deleteHistorySnapshotFromSqlite,
   downloadSqliteDatabaseFile,
   fetchSqliteState,
+  fetchUploadedDtrSourceKeys,
   saveHistorySnapshotToSqlite,
   SqliteDbStats,
   SqliteStatePayload,
   syncAllSheetsToSqlite,
+  syncDtrSourceFilesToServer,
   syncMonthSheetsToSqlite,
   syncWorkspaceToSqlite,
   uploadSqliteDatabaseFile,
@@ -817,10 +819,11 @@ export default function App() {
     }
   }, [sheetsByMonth]);
 
-  // Hydrate any missing actual uploaded DTR PDFs from IndexedDB on load / after SQLite hydration
+  // Hydrate any missing actual uploaded DTR PDFs from IndexedDB on load / after SQLite hydration,
+  // and backfill any locally stored DTR files missing on the server so Employee Portal has them.
   useEffect(() => {
     let cancelled = false;
-    void loadAllDtrSourceFiles().then((files) => {
+    void loadAllDtrSourceFiles().then(async (files) => {
       if (cancelled || files.length === 0) return;
       setSheetsByMonth((prev) => {
         let changed = false;
@@ -845,6 +848,26 @@ export default function App() {
         }
         return prev;
       });
+
+      if (authAuthenticated) {
+        try {
+          const serverKeys = new Set(await fetchUploadedDtrSourceKeys());
+          if (cancelled) return;
+          const missingOnServer = files.filter((f) => !serverKeys.has(f.key));
+          if (missingOnServer.length > 0) {
+            await syncDtrSourceFilesToServer(
+              missingOnServer.map((f) => ({
+                monthKey: f.monthKey,
+                employeeId: f.employeeId,
+                fileName: f.fileName,
+                dataUrl: f.dataUrl,
+              }))
+            );
+          }
+        } catch {
+          // Non-fatal background backfill
+        }
+      }
     });
     return () => {
       cancelled = true;
@@ -1613,6 +1636,12 @@ export default function App() {
     };
     const touchedKeys = new Set<string>();
     const importedAt = new Date().toISOString();
+    const serverSourceUploads: {
+      monthKey: string;
+      employeeId: string;
+      fileName: string;
+      dataUrl: string;
+    }[] = [];
 
     for (const item of items) {
       const targetMonth =
@@ -1655,6 +1684,12 @@ export default function App() {
       const savedDataUrl = item.record.sourceFileDataUrl || existingSheet?.sourceFileDataUrl;
       if (item.record.sourceFileDataUrl) {
         void saveDtrSourceFile(key, item.employeeId, item.fileName, item.record.sourceFileDataUrl);
+        serverSourceUploads.push({
+          monthKey: key,
+          employeeId: item.employeeId,
+          fileName: item.fileName,
+          dataUrl: item.record.sourceFileDataUrl,
+        });
       }
 
       existingMonth[item.employeeId] = {
@@ -1673,6 +1708,10 @@ export default function App() {
 
     sheetsByMonthRef.current = mergedSheets;
     setSheetsByMonth(mergedSheets);
+
+    if (authAuthenticated && sqliteHydratedRef.current && serverSourceUploads.length > 0) {
+      void syncDtrSourceFilesToServer(serverSourceUploads);
+    }
 
     // Single-flight debounced SQLite writes per month key so bulk DTR imports never stack overlapping requests
     if (authAuthenticated && sqliteHydratedRef.current) {
@@ -1926,6 +1965,11 @@ export default function App() {
     }
     const safeName = sanitizeDtrFileName(fileName);
     void saveDtrSourceFile(monthKey, employeeId, safeName, dataUrl);
+    if (authAuthenticated && sqliteHydratedRef.current) {
+      void syncDtrSourceFilesToServer([
+        { monthKey, employeeId, fileName: safeName, dataUrl },
+      ]);
+    }
     setSheetsByMonth((prev) => {
       const mSheets = { ...(prev[monthKey] || {}) };
       const existingSheet = mSheets[employeeId] || {

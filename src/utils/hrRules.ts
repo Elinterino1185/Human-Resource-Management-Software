@@ -1,4 +1,4 @@
-import type { SchoolSettings } from '../types/dtr';
+import type { SchoolEmployee, SchoolSettings } from '../types/dtr';
 import type {
   FilingConflictItem,
   Hr201CategoryId,
@@ -366,6 +366,23 @@ export function formatTimeRange12h(startHHMM: string, endHHMM: string): string {
   const b = formatTime12hSimple(endHHMM);
   if (!a || !b) return '';
   return `${a} - ${b}`;
+}
+
+export function formatEmployeeScheduleSummary(
+  emp: Pick<SchoolEmployee, 'scheduleType' | 'flexStart' | 'flexEnd' | 'flexOutStart' | 'flexOutEnd' | 'schedule'>
+): string {
+  if (emp.scheduleType === 'flextime') {
+    return `Flextime (${formatTimeRange12h(
+      emp.flexStart || '07:00',
+      emp.flexEnd || '09:00'
+    )} in · ${formatTimeRange12h(
+      emp.flexOutStart || '16:00',
+      emp.flexOutEnd || '18:00'
+    )} out)`;
+  }
+  const mon = emp.schedule?.mon;
+  if (!mon) return 'Standard 8-hour shift';
+  return `${formatTimeRange12h(mon.amIn, mon.amOut)} / ${formatTimeRange12h(mon.pmIn, mon.pmOut)}`;
 }
 
 export function formatPeso(amount: number): string {

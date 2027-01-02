@@ -206,6 +206,14 @@ const MANUAL_SECTIONS: ManualSection[] = [
             lead: 'HR Overview Alerts, Step & Loyalty Notices',
             detail: 'The HR Overview dashboard automatically alerts you about missing 201 files, expiring PRC licenses/documents, upcoming 3-year Step Increments, and 10-to-40-year Loyalty Service Awards based on appointment and promotion dates.',
           },
+          {
+            lead: 'Exact Uploaded DTR PDF in Employee Portal',
+            detail: 'When HR imports monthly DTR PDFs or attaches a DTR scan to an employee worksheet, the exact uploaded DTR file is synced to the server. Teachers and staff can open My DTR → View Uploaded DTR (PDF) to read the exact uploaded DTR PDF just like School Memos, or switch between CS Form 48 PDF and Form View.',
+          },
+          {
+            lead: 'Dedicated IPCRF Dropzone & 201 PDF Reader',
+            detail: 'In both HR Personnel & 201 Files and the Employee Portal 201 Files tab, a dedicated IPCRF / Performance Rating dropzone card lets you drag and drop signed IPCRF PDFs or scans directly. Click View PDF (or View on any uploaded 201 document) to inspect the actual PDF in the full-screen School-Memos-style reader.',
+          },
         ],
       },
     ],

@@ -183,6 +183,29 @@ export async function downloadHr201DocumentFile(doc: Hr201Document): Promise<voi
   URL.revokeObjectURL(url);
 }
 
+export async function fetchHr201DocumentBlobUrl(
+  doc: Hr201Document
+): Promise<{ url: string; mimeType: string }> {
+  const res = await authFetch(`/api/hr/documents/${doc.id}/download?inline=1`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    let msg = 'Unable to load document preview.';
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data.error) msg = data.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  return {
+    url: URL.createObjectURL(blob),
+    mimeType: blob.type || res.headers.get('content-type') || doc.mimeType || 'application/pdf',
+  };
+}
+
 export async function fetchHrLeaveApplications(): Promise<HrLeaveApplication[]> {
   const res = await authFetch('/api/hr/leaves', { cache: 'no-store' });
   const data = await readJson<{ items: HrLeaveApplication[] }>(

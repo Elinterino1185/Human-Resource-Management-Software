@@ -1,4 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, net: electronNet, shell, utilityProcess } = require('electron');
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
@@ -21,9 +22,6 @@ try {
 
 const APP_VERSION = app.getVersion() || '1.0.2';
 process.env.APP_VERSION = APP_VERSION;
-
-// Temporarily disable single-PC license / credential prompt until re-enabled
-const TEMP_DISABLE_LICENSE_CHECK = true;
 
 // Block debugging flags, NODE_OPTIONS injection, or unpacked execution in packaged builds
 function enforceRuntimeIntegrity() {
@@ -389,6 +387,8 @@ async function startLocalBackend() {
 
   appendStartupLog('info', `Starting local backend (packaged=${isPackaged}, port=${port}, entry=${serverEntry}, dist=${distPath})`);
 
+  const desktopSessionToken = crypto.randomBytes(32).toString('hex');
+
   serverProcess = utilityProcess.fork(serverEntry, [], {
     env: {
       ...process.env,
@@ -398,6 +398,7 @@ async function startLocalBackend() {
       DIST_DIR: distPath,
       APP_DATA_DIR: dataDir,
       PRG_REQUIRE_DESKTOP_GATE: isPackaged ? '1' : '0',
+      PRG_DESKTOP_SESSION_TOKEN: desktopSessionToken,
     },
     stdio: 'pipe',
     serviceName: 'HumanResourceManagementLocalServer',
@@ -666,9 +667,17 @@ async function bootLicensedWorkspace(licenseCheck) {
       currentLicenseState.receipt,
       currentLicenseState.fingerprint
     );
-    if (onlineResult.status === 'revoked') {
+    if (
+      onlineResult.status === 'revoked' ||
+      onlineResult.status === 'offline_expired' ||
+      onlineResult.status === 'clock_tampered'
+    ) {
       currentLicenseState = null;
       showLockWindow(onlineResult.reason, licenseCheck.fingerprint);
+      return;
+    }
+    if (onlineResult.status === 'valid' && onlineResult.receipt) {
+      currentLicenseState = { ...currentLicenseState, receipt: onlineResult.receipt };
     }
   };
 
@@ -783,13 +792,17 @@ if (autoUpdater) {
   });
 }
 
+function isRuntimeLicensed() {
+  return !isLockedState && Boolean(currentLicenseState?.valid);
+}
+
 ipcMain.handle('license:status', () => {
-  if (TEMP_DISABLE_LICENSE_CHECK || (!app.isPackaged && process.platform !== 'win32')) {
+  if (!app.isPackaged && process.platform !== 'win32') {
     return { licensed: true, devBypass: true };
   }
   const check = verifyLocalLicense(app);
   return {
-    licensed: check.valid && !isLockedState,
+    licensed: check.valid && isRuntimeLicensed(),
     serial: check.receipt?.serial || '',
     schoolName: check.receipt?.schoolName || '',
     schoolId: check.receipt?.schoolId || '',
@@ -830,7 +843,7 @@ ipcMain.handle('portal:get-config', () => {
 });
 
 ipcMain.handle('portal:save-config', async (_event, payload) => {
-  if (isLockedState) {
+  if (!isRuntimeLicensed()) {
     return { ok: false, error: 'Activate this PC first before changing portal settings.' };
   }
   const mode = payload?.mode === 'cloud' ? 'cloud' : 'local';
@@ -841,7 +854,7 @@ ipcMain.handle('portal:save-config', async (_event, payload) => {
 });
 
 ipcMain.handle('portal:open-mode', async (_event, payload) => {
-  if (isLockedState) {
+  if (!isRuntimeLicensed()) {
     return { ok: false, error: 'Activate this PC first before switching modes.' };
   }
   const mode = payload?.mode === 'cloud' ? 'cloud' : 'local';
@@ -887,7 +900,7 @@ ipcMain.handle('portal:open-mode', async (_event, payload) => {
 });
 
 ipcMain.handle('app:check-for-updates', async () => {
-  if (isLockedState) {
+  if (!isRuntimeLicensed()) {
     return {
       available: false,
       error: true,
@@ -955,7 +968,7 @@ ipcMain.handle('app:check-for-updates', async () => {
 });
 
 ipcMain.handle('app:download-update', async () => {
-  if (isLockedState) {
+  if (!isRuntimeLicensed()) {
     return { ok: false, error: 'Activate this PC first before downloading updates.' };
   }
   if (!hasAutoUpdaterConfig()) {
@@ -984,7 +997,7 @@ ipcMain.handle('app:download-update', async () => {
 });
 
 ipcMain.handle('app:quit-and-install', () => {
-  if (autoUpdater && !isLockedState) {
+  if (autoUpdater && isRuntimeLicensed()) {
     appendStartupLog('info', `Applying downloaded update v${updateDownloadedVersion || 'latest'} via quitAndInstall.`);
     // Silent in-place build update (true) + auto-relaunch after patching (true) — no reinstall wizard or SN prompt
     autoUpdater.quitAndInstall(true, true);
@@ -1219,7 +1232,7 @@ async function runDesktopGoogleOAuth(options = {}) {
 }
 
 ipcMain.handle('auth:google-sign-in', async (_event, options) => {
-  if (isLockedState) {
+  if (!isRuntimeLicensed()) {
     return { ok: false, error: 'Activate this PC first before signing in.' };
   }
   try {
@@ -1242,11 +1255,6 @@ app.whenReady().then(async () => {
       return;
     }
 
-    if (TEMP_DISABLE_LICENSE_CHECK) {
-      await bootLicensedWorkspace({ valid: true, receipt: null, fingerprint: '' });
-      return;
-    }
-
     const localCheck = verifyLocalLicense(app);
     if (!localCheck.valid) {
       showLockWindow(localCheck.reason, localCheck.fingerprint);
@@ -1258,12 +1266,20 @@ app.whenReady().then(async () => {
       localCheck.receipt,
       localCheck.fingerprint
     );
-    if (onlineCheck.status === 'revoked') {
+    if (
+      onlineCheck.status === 'revoked' ||
+      onlineCheck.status === 'offline_expired' ||
+      onlineCheck.status === 'clock_tampered'
+    ) {
       showLockWindow(onlineCheck.reason, localCheck.fingerprint);
       return;
     }
 
-    await bootLicensedWorkspace(localCheck);
+    const activeCheck =
+      onlineCheck.status === 'valid' && onlineCheck.receipt
+        ? { ...localCheck, receipt: onlineCheck.receipt }
+        : localCheck;
+    await bootLicensedWorkspace(activeCheck);
   } catch (err) {
     const message = err instanceof Error ? err.stack || err.message : String(err || 'Unknown startup error.');
     console.error('Desktop startup error:', err);

@@ -1,5 +1,5 @@
-; Temporarily bypass installation credentials (comment out this line with ';' to re-enable the Serial Number prompt)
-!define TEMP_DISABLE_INSTALL_CREDENTIALS
+; Single-PC activation enabled (requires School Name, School ID, and Serial Number online)
+; !define TEMP_DISABLE_INSTALL_CREDENTIALS
 
 !ifndef TEMP_DISABLE_INSTALL_CREDENTIALS
   !ifndef BUILD_UNINSTALLER

@@ -2524,8 +2524,11 @@ app.use(
 );
 
 async function startServer() {
-  if (process.env.PRG_REQUIRE_DESKTOP_GATE === '1' && !process.versions.electron) {
-    throw new Error('Desktop server must be launched by the licensed Payroll Reports Generator runtime.');
+  if (process.env.PRG_REQUIRE_DESKTOP_GATE === '1') {
+    const gateToken = String(process.env.PRG_DESKTOP_SESSION_TOKEN || '');
+    if (!process.versions.electron || !/^[a-f0-9]{64}$/.test(gateToken)) {
+      throw new Error('Desktop server must be launched by the licensed Human Resource Management Software runtime.');
+    }
   }
   await initSqliteStore(ADMIN_AUTH_DIR);
   const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));

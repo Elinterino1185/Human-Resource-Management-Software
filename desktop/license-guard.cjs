@@ -4,15 +4,24 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const FIREBASE_PROJECT_ID = 'manifest-classifier-43zd3';
-const FIRESTORE_DB_ID = 'ai-studio-payrollgenerator-fb7b3d3a-78b7-4a12-8fc9-a873f27e2b65';
-const FIREBASE_API_KEY = 'AIzaSyBz_9LdpNDGEfF40vAZe6SXaOeNff7HSRk';
-const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIRESTORE_DB_ID}`;
+const firebaseAppletConfig = require('../firebase-applet-config.json');
+
+const FIREBASE_PROJECT_ID = String(firebaseAppletConfig.projectId || '').trim();
+const FIRESTORE_DB_ID = String(firebaseAppletConfig.firestoreDatabaseId || '(default)').trim();
+const FIREBASE_API_KEY = String(firebaseAppletConfig.apiKey || '').trim();
+if (!FIREBASE_PROJECT_ID || !FIRESTORE_DB_ID || !FIREBASE_API_KEY) {
+  throw new Error('Firebase licensing configuration is incomplete.');
+}
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}`;
 
 const SERIAL_REGEX = /^PRG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const SCHOOL_ID_REGEX = /^[A-Za-z0-9\-]+$/;
 const TOKEN_REGEX = /^[A-Za-z0-9]{32,64}$/;
 const FP_REGEX = /^[a-f0-9]{64}$/;
+const BASE64_REGEX = /^[A-Za-z0-9+/=]*$/;
+const OFFLINE_GRACE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const CLOCK_ROLLBACK_TOLERANCE_MS = 48 * 60 * 60 * 1000; // 48 hours
+const VERIFY_PERSIST_INTERVAL_MS = 24 * 60 * 60 * 1000; // persist at most once daily
 
 const DPAPI_ENTROPY_BYTES = [
   0x50, 0x52, 0x47, 0x2d, 0x32, 0x30, 0x32, 0x36,
@@ -44,12 +53,22 @@ function getLicenseStoragePaths(app) {
   };
 }
 
-function computeIntegrityHmac(serial, schoolIdUpper, fingerprint, token, activatedAt) {
-  const sealKey = crypto
+function deriveSealKey(fingerprint) {
+  return crypto
     .createHash('sha256')
     .update(`PRG-SEAL-V2|${fingerprint}|E9F4A7C281B63D50`, 'utf8')
     .digest();
+}
+
+function computeIntegrityHmac(serial, schoolIdUpper, fingerprint, token, activatedAt) {
+  const sealKey = deriveSealKey(fingerprint);
   const msg = `PRG-V2|${serial}|${schoolIdUpper}|${fingerprint}|${token}|${activatedAt}`;
+  return crypto.createHmac('sha256', sealKey).update(msg, 'utf8').digest('hex').toLowerCase();
+}
+
+function computeVerifiedHmac(serial, fingerprint, token, lastVerifiedAt) {
+  const sealKey = deriveSealKey(fingerprint);
+  const msg = `PRG-VER-V2|${serial}|${fingerprint}|${token}|${lastVerifiedAt}`;
   return crypto.createHmac('sha256', sealKey).update(msg, 'utf8').digest('hex').toLowerCase();
 }
 
@@ -123,6 +142,10 @@ function readProtectedLicenseBlob(app) {
     }
   }
 
+  if (cipherB64 && !BASE64_REGEX.test(cipherB64)) {
+    return null;
+  }
+
   const entropyLiteral = DPAPI_ENTROPY_BYTES.map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(',');
   const escapedReg = regPath.replace(/'/g, "''");
   const script = `
@@ -154,6 +177,9 @@ function saveProtectedLicenseBlob(app, receipt) {
   if (process.platform !== 'win32') return;
   const json = JSON.stringify(receipt);
   const plainB64 = Buffer.from(json, 'utf8').toString('base64');
+  if (!BASE64_REGEX.test(plainB64)) {
+    throw new Error('Failed to encode license payload.');
+  }
   const entropyLiteral = DPAPI_ENTROPY_BYTES.map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(',');
   const escapedFile = licenseFile.replace(/'/g, "''");
   const escapedDir = appDataDir.replace(/'/g, "''");
@@ -197,6 +223,13 @@ foreach ($prop in @('LicenseData','ActivatedSerial','ActivatedSchoolName','Activ
   }
 }
 
+function parseValidIsoMs(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return null;
+  const ms = Date.parse(str);
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
 function validateReceiptObject(receipt, currentFp) {
   if (!receipt || typeof receipt !== 'object') return false;
   if (Number(receipt.v) !== 2) return false;
@@ -211,10 +244,20 @@ function validateReceiptObject(receipt, currentFp) {
   if (!schoolId || !SCHOOL_ID_REGEX.test(schoolId)) return false;
   if (!FP_REGEX.test(fp) || fp !== currentFp) return false;
   if (!TOKEN_REGEX.test(token)) return false;
-  if (!activatedAt) return false;
+  if (!parseValidIsoMs(activatedAt)) return false;
 
   const expected = computeIntegrityHmac(serial, schoolId, fp, token, activatedAt);
-  return timingSafeHexEqual(integrity, expected);
+  if (!timingSafeHexEqual(integrity, expected)) return false;
+
+  if (receipt.lastVerifiedAt || receipt.verifiedIntegrity) {
+    const lastVer = String(receipt.lastVerifiedAt || '');
+    const verSig = String(receipt.verifiedIntegrity || '');
+    if (!parseValidIsoMs(lastVer) || !verSig) return false;
+    const expectedVer = computeVerifiedHmac(serial, fp, token, lastVer);
+    if (!timingSafeHexEqual(verSig, expectedVer)) return false;
+  }
+
+  return true;
 }
 
 function verifyLocalLicense(app) {
@@ -283,6 +326,38 @@ function httpsJson(method, urlStr, bodyObj = null, timeoutMs = 15000) {
   });
 }
 
+function stampLastVerifiedReceipt(receipt, currentFp, nowIso) {
+  const serial = String(receipt.serial || '').trim().toUpperCase();
+  const token = String(receipt.activationToken || '');
+  return {
+    ...receipt,
+    lastVerifiedAt: nowIso,
+    verifiedIntegrity: computeVerifiedHmac(serial, currentFp, token, nowIso),
+  };
+}
+
+function evaluateOfflineGrace(receipt) {
+  const nowMs = Date.now();
+  const referenceMs =
+    parseValidIsoMs(receipt.lastVerifiedAt) || parseValidIsoMs(receipt.activatedAt);
+  if (!referenceMs) return { ok: true };
+  if (nowMs + CLOCK_ROLLBACK_TOLERANCE_MS < referenceMs) {
+    return {
+      ok: false,
+      status: 'clock_tampered',
+      reason: 'System date appears to have been rolled back. Connect to the internet and fix your PC clock to verify this license.',
+    };
+  }
+  if (nowMs - referenceMs > OFFLINE_GRACE_MS) {
+    return {
+      ok: false,
+      status: 'offline_expired',
+      reason: 'This PC has been offline for more than 30 days. Connect to the internet once to refresh your single-PC activation.',
+    };
+  }
+  return { ok: true };
+}
+
 async function verifyLicenseOnline(app, receipt, currentFp) {
   const sn = String(receipt.serial || '').trim().toUpperCase();
   if (!SERIAL_REGEX.test(sn)) {
@@ -292,7 +367,7 @@ async function verifyLicenseOnline(app, receipt, currentFp) {
   try {
     const resp = await httpsJson(
       'GET',
-      `${FIRESTORE_BASE}/documents/serial_keys/${encodeURIComponent(sn)}?key=${FIREBASE_API_KEY}`,
+      `${FIRESTORE_BASE}/documents/serial_keys/${encodeURIComponent(sn)}?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
       null,
       15000
     );
@@ -304,7 +379,8 @@ async function verifyLicenseOnline(app, receipt, currentFp) {
       };
     }
     if (resp.status !== 200 || !resp.json || !resp.json.fields) {
-      return { status: 'offline' };
+      const grace = evaluateOfflineGrace(receipt);
+      return grace.ok ? { status: 'offline' } : { status: grace.status, reason: grace.reason };
     }
     const fields = resp.json.fields;
     const docStatus = String(fields.status?.stringValue || '');
@@ -340,9 +416,25 @@ async function verifyLicenseOnline(app, receipt, currentFp) {
         reason: `Assigned School ID changed for Serial Number ${sn}. Please reactivate.`,
       };
     }
-    return { status: 'valid' };
+
+    const lastVerMs = parseValidIsoMs(receipt.lastVerifiedAt) || 0;
+    if (Date.now() - lastVerMs >= VERIFY_PERSIST_INTERVAL_MS) {
+      try {
+        const refreshed = stampLastVerifiedReceipt(
+          receipt,
+          currentFp,
+          new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+        );
+        saveProtectedLicenseBlob(app, refreshed);
+        return { status: 'valid', receipt: refreshed };
+      } catch {
+        // Keep current valid receipt in memory
+      }
+    }
+    return { status: 'valid', receipt };
   } catch {
-    return { status: 'offline' };
+    const grace = evaluateOfflineGrace(receipt);
+    return grace.ok ? { status: 'offline' } : { status: grace.status, reason: grace.reason };
   }
 }
 
@@ -433,16 +525,21 @@ async function activateSerialOnThisPc(app, input) {
           ? String(existingLocal.activatedAt)
           : String(fields.usedAt?.timestampValue || '') ||
             new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-      const receipt = {
-        v: 2,
-        serial: sn,
-        schoolName: storedSchoolName,
-        schoolId: schoolIdUpper,
-        machineFingerprint: currentFp,
-        activationToken: docToken,
-        activatedAt: preservedAt,
-        integrity: computeIntegrityHmac(sn, schoolIdUpper, currentFp, docToken, preservedAt),
-      };
+      const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const receipt = stampLastVerifiedReceipt(
+        {
+          v: 2,
+          serial: sn,
+          schoolName: storedSchoolName,
+          schoolId: schoolIdUpper,
+          machineFingerprint: currentFp,
+          activationToken: docToken,
+          activatedAt: preservedAt,
+          integrity: computeIntegrityHmac(sn, schoolIdUpper, currentFp, docToken, preservedAt),
+        },
+        currentFp,
+        nowIso
+      );
       saveProtectedLicenseBlob(app, receipt);
       return { ok: true, receipt };
     }
@@ -515,16 +612,20 @@ async function activateSerialOnThisPc(app, input) {
     };
   }
 
-  const receipt = {
-    v: 2,
-    serial: sn,
-    schoolName: storedSchoolName,
-    schoolId: schoolIdUpper,
-    machineFingerprint: currentFp,
-    activationToken,
-    activatedAt,
-    integrity: computeIntegrityHmac(sn, schoolIdUpper, currentFp, activationToken, activatedAt),
-  };
+  const receipt = stampLastVerifiedReceipt(
+    {
+      v: 2,
+      serial: sn,
+      schoolName: storedSchoolName,
+      schoolId: schoolIdUpper,
+      machineFingerprint: currentFp,
+      activationToken,
+      activatedAt,
+      integrity: computeIntegrityHmac(sn, schoolIdUpper, currentFp, activationToken, activatedAt),
+    },
+    currentFp,
+    activatedAt
+  );
 
   saveProtectedLicenseBlob(app, receipt);
   return { ok: true, receipt };
@@ -621,4 +722,9 @@ module.exports = {
   activateSerialOnThisPc,
   wipeLocalLicense,
   buildLockPageHtml,
+  computeIntegrityHmac,
+  computeVerifiedHmac,
+  validateReceiptObject,
+  evaluateOfflineGrace,
+  stampLastVerifiedReceipt,
 };

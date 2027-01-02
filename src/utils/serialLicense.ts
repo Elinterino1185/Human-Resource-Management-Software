@@ -65,12 +65,10 @@ export function normalizeSchoolId(raw: string): string {
 
 export function createRandomSerialCode(): string {
   const bytes = new Uint8Array(12);
-  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(bytes);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
   } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    throw new Error('Secure random number generator is unavailable on this runtime.');
   }
   const chars = Array.from(bytes, (b) => SERIAL_ALPHABET[b % SERIAL_ALPHABET.length]);
   return `PRG-${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`;

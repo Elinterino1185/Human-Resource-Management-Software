@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
 
 $projectId  = "manifest-classifier-43zd3"
-$databaseId = "ai-studio-payrollgenerator-fb7b3d3a-78b7-4a12-8fc9-a873f27e2b65"
+$databaseId = "ai-studio-duplicatepayroll-2cd13487-a861-4696-8782-75370a806e01"
 $apiKey     = "AIzaSyBz_9LdpNDGEfF40vAZe6SXaOeNff7HSRk"
 $baseUrl    = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$databaseId"
 

@@ -160,9 +160,11 @@ import {
 import { isSafeRasterLogoDataUrl } from './utils/logoImage';
 import {
   CloudBackupSummary,
+  getActiveBackupAuth,
   readAutoBackupEnabled,
   saveSqliteBackupToFirestore,
 } from './utils/cloudBackup';
+import type { DriveBackupItem } from './utils/googleDriveBackup';
 import { CloudRestoreBanner } from './components/dtr/CloudRestoreBanner';
 import { ServerWakeBanner } from './components/dtr/ServerWakeBanner';
 import { OWNER_ADMIN_EMAIL } from './utils/serialLicense';
@@ -1152,7 +1154,7 @@ export default function App() {
     if (!authAuthenticated || !sqliteHydratedRef.current || !effectiveOnline) return;
     if (!readAutoBackupEnabled()) return;
     const timer = setTimeout(() => {
-      if (!readAutoBackupEnabled() || !auth.currentUser?.emailVerified) return;
+      if (!readAutoBackupEnabled() || !getActiveBackupAuth().currentUser?.emailVerified) return;
       void saveSqliteBackupToFirestore({
         schoolName: settings.schoolName || '',
         schoolId: settings.schoolId || settings.stationCode || '',
@@ -1546,6 +1548,16 @@ export default function App() {
     applySqliteState(freshState);
     setShowCloudRestoreBanner(false);
     showToast(`Restored database from cloud backup (${backup.schoolName || backup.dbFileName})`);
+  };
+
+  const handleDriveBackupRestored = async (
+    _stats: SqliteDbStats,
+    backup: DriveBackupItem
+  ): Promise<void> => {
+    const freshState = await fetchSqliteState();
+    applySqliteState(freshState);
+    setShowCloudRestoreBanner(false);
+    showToast(`Restored database from Google Drive (${backup.name})`);
   };
 
   const handleImportDataSetFile = async (
@@ -3879,6 +3891,7 @@ export default function App() {
                 onDownloadSqliteDb={handleDownloadSqliteBackup}
                 onRestoreSqliteDb={handleRestoreSqliteBackup}
                 onCloudBackupRestored={handleCloudBackupRestored}
+                onDriveBackupRestored={handleDriveBackupRestored}
                 onChangeConnectionMode={setConnectionMode}
                 onInstallApp={installStandaloneApp}
                 onUpdateSettings={setSettings}

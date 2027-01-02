@@ -8,10 +8,15 @@ import {
   query,
   serverTimestamp,
   Timestamp,
+  where,
   writeBatch,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { GoogleAuthProvider, signInWithCredential, signInWithPopup, signOut } from 'firebase/auth';
+import { handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  getActiveBackupFirebase,
+  type ActiveBackupFirebase,
+} from './customFirebaseConfig';
 import {
   fetchSqliteDatabaseBuffer,
   SqliteDbStats,
@@ -47,7 +52,46 @@ export const LAST_BACKUP_HASH_KEY = 'hr_portal_firestore_last_hash_v1';
 export const LAST_BACKUP_AT_KEY = 'hr_portal_firestore_last_at_v1';
 export const AUTO_BACKUP_MIN_INTERVAL_MS = 15 * 60 * 1000; // 15 min cooldown to stay free
 
-export const FIRESTORE_DATA_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+export function getActiveFirestoreDataUrl(): string {
+  return getActiveBackupFirebase().dataUrl;
+}
+
+export const FIRESTORE_DATA_URL = getActiveBackupFirebase().dataUrl;
+
+export function getActiveBackupAuth() {
+  return getActiveBackupFirebase().auth;
+}
+
+export function getActiveBackupProjectInfo(): ActiveBackupFirebase {
+  return getActiveBackupFirebase();
+}
+
+export async function signInToActiveBackupFirebase() {
+  const { auth, mode } = getActiveBackupFirebase();
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  if (mode === 'default' && typeof window !== 'undefined' && window.desktopApp?.signInWithGoogleDesktop) {
+    const res = await window.desktopApp.signInWithGoogleDesktop();
+    if (!res?.ok) {
+      const err = new Error(
+        res?.error || 'Google sign-in was cancelled or failed.'
+      ) as Error & { code?: string };
+      if (res?.cancelled) err.code = 'auth/popup-closed-by-user';
+      throw err;
+    }
+    const credential = GoogleAuthProvider.credential(
+      res.idToken || undefined,
+      res.accessToken || undefined
+    );
+    return signInWithCredential(auth, credential);
+  }
+  return signInWithPopup(auth, provider);
+}
+
+export async function signOutFromActiveBackupFirebase(): Promise<void> {
+  const { auth } = getActiveBackupFirebase();
+  await signOut(auth);
+}
 
 export type BackupEncoding = 'gzip-base64' | 'raw-base64';
 
@@ -219,6 +263,14 @@ export function isFirestoreQuotaError(err: unknown): boolean {
   return /quota exceeded|resource-exhausted|free daily/i.test(msg);
 }
 
+function formatPermissionDeniedMessage(): string {
+  const active = getActiveBackupFirebase();
+  if (active.mode === 'custom') {
+    return `Access denied on your custom Firebase project (${active.projectId}). Make sure you published the recommended Firestore Security Rules and signed in with a verified Google account.`;
+  }
+  return 'This Google account does not have permission on the built-in Firebase project. Use Google Drive Cloud Backup above with your DepEd/Google account, or connect your school\'s own free Firebase project below.';
+}
+
 export function formatFriendlyCloudBackupError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   if (/auth\/unauthorized-domain/i.test(raw)) {
@@ -235,7 +287,7 @@ export function formatFriendlyCloudBackupError(err: unknown): string {
     const parsed = JSON.parse(raw) as { error?: string };
     if (parsed?.error) {
       if (/permission|insufficient/i.test(parsed.error)) {
-        return 'This Google account does not have permission to access cloud backups. Please sign in with the authorized owner Google account.';
+        return formatPermissionDeniedMessage();
       }
       return parsed.error;
     }
@@ -243,15 +295,20 @@ export function formatFriendlyCloudBackupError(err: unknown): string {
     // Plain error message
   }
   if (/permission|insufficient/i.test(raw)) {
-    return 'This Google account does not have permission to access cloud backups. Please sign in with the authorized owner Google account.';
+    return formatPermissionDeniedMessage();
   }
   return raw || 'Cloud backup action failed.';
+}
+
+function getScopedStorageKey(baseKey: string): string {
+  const active = getActiveBackupFirebase();
+  return active.mode === 'default' ? baseKey : `${baseKey}:${active.projectId}`;
 }
 
 export function readAutoBackupEnabled(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    return window.localStorage.getItem(AUTO_BACKUP_STORAGE_KEY) === '1';
+    return window.localStorage.getItem(getScopedStorageKey(AUTO_BACKUP_STORAGE_KEY)) === '1';
   } catch {
     return false;
   }
@@ -260,7 +317,7 @@ export function readAutoBackupEnabled(): boolean {
 export function writeAutoBackupEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(AUTO_BACKUP_STORAGE_KEY, enabled ? '1' : '0');
+    window.localStorage.setItem(getScopedStorageKey(AUTO_BACKUP_STORAGE_KEY), enabled ? '1' : '0');
   } catch {
     // Ignore storage errors
   }
@@ -269,8 +326,8 @@ export function writeAutoBackupEnabled(enabled: boolean): void {
 export function readLastBackupMeta(): { hash: string; timestampMs: number } {
   if (typeof window === 'undefined') return { hash: '', timestampMs: 0 };
   try {
-    const hash = window.localStorage.getItem(LAST_BACKUP_HASH_KEY) || '';
-    const tsRaw = Number(window.localStorage.getItem(LAST_BACKUP_AT_KEY) || 0);
+    const hash = window.localStorage.getItem(getScopedStorageKey(LAST_BACKUP_HASH_KEY)) || '';
+    const tsRaw = Number(window.localStorage.getItem(getScopedStorageKey(LAST_BACKUP_AT_KEY)) || 0);
     return {
       hash,
       timestampMs: Number.isFinite(tsRaw) ? tsRaw : 0,
@@ -283,8 +340,8 @@ export function readLastBackupMeta(): { hash: string; timestampMs: number } {
 function writeLastBackupMeta(hash: string, timestampMs: number): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LAST_BACKUP_HASH_KEY, hash);
-    window.localStorage.setItem(LAST_BACKUP_AT_KEY, String(timestampMs));
+    window.localStorage.setItem(getScopedStorageKey(LAST_BACKUP_HASH_KEY), hash);
+    window.localStorage.setItem(getScopedStorageKey(LAST_BACKUP_AT_KEY), String(timestampMs));
   } catch {
     // Ignore storage errors
   }
@@ -323,20 +380,32 @@ function mapDocToSummary(id: string, data: Record<string, unknown>): CloudBackup
 }
 
 export async function listCloudBackups(): Promise<CloudBackupSummary[]> {
+  const { auth, db, mode } = getActiveBackupFirebase();
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) return [];
 
   try {
-    const q = query(
-      collection(db, CLOUD_BACKUPS_COLLECTION),
-      orderBy('updatedAt', 'desc'),
-      limit(MAX_CLOUD_BACKUP_LIST)
-    );
+    const q =
+      mode === 'custom'
+        ? query(
+            collection(db, CLOUD_BACKUPS_COLLECTION),
+            where('ownerUid', '==', user.uid),
+            limit(MAX_CLOUD_BACKUP_LIST)
+          )
+        : query(
+            collection(db, CLOUD_BACKUPS_COLLECTION),
+            orderBy('updatedAt', 'desc'),
+            limit(MAX_CLOUD_BACKUP_LIST)
+          );
     const snap = await getDocs(q);
-    return snap.docs.map((docSnap) =>
+    const items = snap.docs.map((docSnap) =>
       mapDocToSummary(docSnap.id, docSnap.data() as Record<string, unknown>)
     );
+    if (mode === 'custom') {
+      items.sort((a, b) => (b.updatedAtIso || b.createdAtIso).localeCompare(a.updatedAtIso || a.createdAtIso));
+    }
+    return items;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, CLOUD_BACKUPS_COLLECTION);
   }
@@ -352,6 +421,7 @@ export async function saveSqliteBackupToFirestore(options: {
   respectCooldown?: boolean;
   onProgress?: (message: string) => void;
 }): Promise<SaveCloudBackupResult> {
+  const { auth, db } = getActiveBackupFirebase();
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) {
@@ -521,8 +591,10 @@ export async function restoreSqliteBackupFromFirestore(
   if (!BACKUP_ID_PATTERN.test(backupId)) {
     throw new Error('Invalid backup identifier.');
   }
+  const { auth, db, mode } = getActiveBackupFirebase();
   await auth.authStateReady();
-  if (!auth.currentUser) {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
     throw new Error('Sign in with your authorized Google account first.');
   }
 
@@ -547,11 +619,18 @@ export async function restoreSqliteBackupFromFirestore(
   onProgress?.(`Downloading ${summary.chunkCount} backup part${summary.chunkCount === 1 ? '' : 's'}...`);
   let chunkDocs: { index: number; data: string }[];
   try {
-    const q = query(
-      collection(db, CLOUD_BACKUPS_COLLECTION, backupId, CLOUD_BACKUP_CHUNKS_SUBCOLLECTION),
-      orderBy('index', 'asc'),
-      limit(MAX_BACKUP_CHUNKS)
-    );
+    const q =
+      mode === 'custom'
+        ? query(
+            collection(db, CLOUD_BACKUPS_COLLECTION, backupId, CLOUD_BACKUP_CHUNKS_SUBCOLLECTION),
+            where('ownerUid', '==', currentUser.uid),
+            limit(MAX_BACKUP_CHUNKS)
+          )
+        : query(
+            collection(db, CLOUD_BACKUPS_COLLECTION, backupId, CLOUD_BACKUP_CHUNKS_SUBCOLLECTION),
+            orderBy('index', 'asc'),
+            limit(MAX_BACKUP_CHUNKS)
+          );
     const snap = await getDocs(q);
     chunkDocs = snap.docs
       .map((d) => {
@@ -593,8 +672,10 @@ export async function deleteCloudBackup(backupId: string): Promise<void> {
   if (!BACKUP_ID_PATTERN.test(backupId)) {
     throw new Error('Invalid backup identifier.');
   }
+  const { auth, db, mode } = getActiveBackupFirebase();
   await auth.authStateReady();
-  if (!auth.currentUser) {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
     throw new Error('Sign in with your authorized Google account first.');
   }
 
@@ -603,10 +684,17 @@ export async function deleteCloudBackup(backupId: string): Promise<void> {
 
   let chunkDocRefs: ReturnType<typeof doc>[];
   try {
-    const q = query(
-      collection(db, CLOUD_BACKUPS_COLLECTION, backupId, CLOUD_BACKUP_CHUNKS_SUBCOLLECTION),
-      limit(MAX_BACKUP_CHUNKS)
-    );
+    const q =
+      mode === 'custom'
+        ? query(
+            collection(db, CLOUD_BACKUPS_COLLECTION, backupId, CLOUD_BACKUP_CHUNKS_SUBCOLLECTION),
+            where('ownerUid', '==', currentUser.uid),
+            limit(MAX_BACKUP_CHUNKS)
+          )
+        : query(
+            collection(db, CLOUD_BACKUPS_COLLECTION, backupId, CLOUD_BACKUP_CHUNKS_SUBCOLLECTION),
+            limit(MAX_BACKUP_CHUNKS)
+          );
     const snap = await getDocs(q);
     chunkDocRefs = snap.docs.map((d) => d.ref);
   } catch (err) {

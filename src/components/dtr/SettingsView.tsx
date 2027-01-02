@@ -42,7 +42,9 @@ import {
 import { DEFAULT_SCHOOL_SETTINGS } from '../../data/schoolData';
 import { DesktopPortalModeCard } from './DesktopPortalModeCard';
 import { CloudBackupCard } from './CloudBackupCard';
+import { GoogleDriveBackupCard } from './GoogleDriveBackupCard';
 import type { CloudBackupSummary } from '../../utils/cloudBackup';
+import type { DriveBackupItem } from '../../utils/googleDriveBackup';
 import {
   getDaysInMonth,
   getHolidayTargetGroupLabel,
@@ -124,6 +126,7 @@ interface SettingsViewProps {
   onDownloadSqliteDb?: () => Promise<void>;
   onRestoreSqliteDb?: (file: File) => Promise<SqliteDbStats>;
   onCloudBackupRestored?: (stats: SqliteDbStats, backup: CloudBackupSummary) => Promise<void>;
+  onDriveBackupRestored?: (stats: SqliteDbStats, backup: DriveBackupItem) => Promise<void>;
   onChangeConnectionMode?: (mode: ConnectionMode) => void;
   onInstallApp?: () => Promise<boolean>;
   theme?: AppThemeId;
@@ -165,6 +168,7 @@ export function SettingsView({
   onDownloadSqliteDb,
   onRestoreSqliteDb,
   onCloudBackupRestored,
+  onDriveBackupRestored,
   onChangeConnectionMode,
   onInstallApp,
   theme = 'day',
@@ -1545,6 +1549,14 @@ export function SettingsView({
           </div>
         )}
       </div>
+
+      <GoogleDriveBackupCard
+        schoolName={settings.schoolName || ''}
+        schoolId={settings.schoolId || settings.stationCode || ''}
+        dbStats={dbStats}
+        effectiveOnline={effectiveOnline}
+        onBackupRestored={onDriveBackupRestored}
+      />
 
       <CloudBackupCard
         schoolName={settings.schoolName || ''}

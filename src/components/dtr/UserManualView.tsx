@@ -955,12 +955,37 @@ const MANUAL_SECTIONS: ManualSection[] = [
         ],
       },
       {
+        heading: 'Google Drive Cloud Backup (Recommended for Schools)',
+        points: [
+          {
+            lead: 'Use your school DepEd or personal Google Drive',
+            detail:
+              'Open School Settings → Advanced → Google Drive Cloud Backup, click Sign in with Google, and click Back Up to Drive. Each school stores compressed backups privately inside its own "DepEd HR Portal Backups" folder — using zero developer cloud quota and requiring no technical setup.',
+          },
+          {
+            lead: 'Strict privacy (app-created files only)',
+            detail:
+              'The portal can only view, restore, and delete the backup files it creates. It never accesses or modifies any other files inside your Google Drive, and it always asks for your confirmation before restoring or deleting a backup.',
+          },
+          {
+            lead: 'Session & DepEd IT policy notes',
+            detail:
+              'Browser Drive sign-in stays in memory only and expires after about 1 hour (just sign in again to back up or restore). If a @deped.gov.ph organization admin blocks third-party Drive connections, use Download Database (.db) above and upload the file to Google Drive manually.',
+          },
+        ],
+      },
+      {
         heading: 'Free Cloud Backup & Restore (Firebase Firestore)',
         points: [
           {
             lead: 'Keep free Render deployments safe from resets',
             detail:
               'Open School Settings → Advanced → Firebase Firestore Cloud Backup, click Sign in with Google using the authorized owner Google account, and click Back Up Now. Your school database (settings, personnel, DTRs, HR records, memos, calendars, and employee accounts) is compressed and saved securely for free ($0/month free tier).',
+          },
+          {
+            lead: 'Use your school’s own free Firebase project (optional)',
+            detail:
+              'Schools that want silent 15-minute background auto-backup in their own isolated Firebase project can expand "Use your school’s own free Firebase project (optional)" inside that card, paste their Firebase Web App config (JSON or JS snippet), and publish the provided per-user Firestore Security Rules. Each school gets its own data, login, and free daily quota.',
           },
           {
             lead: 'Turn on Auto-Backup (stays free)',

@@ -2,30 +2,45 @@ import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   CloudUpload,
+  Copy,
   ExternalLink,
   Loader2,
   LogIn,
   LogOut,
   RefreshCw,
   RotateCcw,
+  Settings2,
   Trash2,
 } from 'lucide-react';
-import { auth, logOut, signInWithGoogle } from '../../lib/firebase';
 import { formatDbSize, SqliteDbStats } from '../../utils/sqliteClient';
+import {
+  clearCustomFirebaseConfig,
+  parseFirebaseConfigInput,
+  RECOMMENDED_SCHOOL_FIRESTORE_RULES,
+  saveCustomFirebaseConfig,
+  subscribeBackupFirebaseChange,
+} from '../../utils/customFirebaseConfig';
 import {
   CloudBackupSummary,
   deleteCloudBackup,
-  FIRESTORE_DATA_URL,
   formatFriendlyCloudBackupError,
+  getActiveBackupAuth,
+  getActiveBackupProjectInfo,
+  getActiveFirestoreDataUrl,
   isFirestoreQuotaError,
   listCloudBackups,
   readAutoBackupEnabled,
   readLastBackupMeta,
   restoreSqliteBackupFromFirestore,
   saveSqliteBackupToFirestore,
+  signInToActiveBackupFirebase,
+  signOutFromActiveBackupFirebase,
   writeAutoBackupEnabled,
 } from '../../utils/cloudBackup';
 
@@ -57,6 +72,14 @@ export function CloudBackupCard({
   effectiveOnline = true,
   onBackupRestored,
 }: CloudBackupCardProps) {
+  const [configVersion, setConfigVersion] = useState(0);
+  const [projectInfo, setProjectInfo] = useState(() => getActiveBackupProjectInfo());
+  const [showCustomConfig, setShowCustomConfig] = useState(false);
+  const [configDraft, setConfigDraft] = useState('');
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [confirmResetConfig, setConfirmResetConfig] = useState(false);
+  const [copiedRules, setCopiedRules] = useState(false);
+
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [backups, setBackups] = useState<CloudBackupSummary[]>([]);
@@ -77,15 +100,27 @@ export function CloudBackupCard({
   } | null>(null);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
+    return subscribeBackupFirebaseChange(() => {
+      setConfigVersion((v) => v + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const info = getActiveBackupProjectInfo();
+    setProjectInfo(info);
+    setAutoBackup(readAutoBackupEnabled());
+    setLastBackupTs(readLastBackupMeta().timestampMs);
+    setBackups([]);
+    setAuthReady(false);
+    const unsub = onAuthStateChanged(info.auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [configVersion]);
 
   const refreshBackups = useCallback(async () => {
-    if (!auth.currentUser || !effectiveOnline) return;
+    if (!getActiveBackupAuth().currentUser || !effectiveOnline) return;
     setLoadingList(true);
     try {
       const items = await listCloudBackups();
@@ -107,13 +142,13 @@ export function CloudBackupCard({
     } else if (!firebaseUser) {
       setBackups([]);
     }
-  }, [authReady, firebaseUser, effectiveOnline, refreshBackups]);
+  }, [authReady, firebaseUser, effectiveOnline, refreshBackups, configVersion]);
 
   const handleSignIn = async () => {
     setSigningIn(true);
     setNotice(null);
     try {
-      await signInWithGoogle();
+      await signInToActiveBackupFirebase();
     } catch (err) {
       setNotice({
         type: 'err',
@@ -127,12 +162,55 @@ export function CloudBackupCard({
   const handleSignOut = async () => {
     setNotice(null);
     try {
-      await logOut();
+      await signOutFromActiveBackupFirebase();
       setBackups([]);
     } catch (err) {
       setNotice({
         type: 'err',
         text: formatFriendlyCloudBackupError(err),
+      });
+    }
+  };
+
+  const handleSaveCustomConfig = () => {
+    setConfigError(null);
+    const parsed = parseFirebaseConfigInput(configDraft);
+    if (!parsed.ok) {
+      setConfigError(parsed.error);
+      return;
+    }
+    try {
+      saveCustomFirebaseConfig(parsed.config);
+      setConfigDraft('');
+      setConfirmResetConfig(false);
+      setNotice({
+        type: 'ok',
+        text: `Switched to your school's Firebase project (${parsed.config.projectId}). Click Sign in with Google to connect and back up.`,
+      });
+    } catch (err) {
+      setConfigError(err instanceof Error ? err.message : 'Could not save Firebase config.');
+    }
+  };
+
+  const handleResetToDefaultConfig = () => {
+    clearCustomFirebaseConfig();
+    setConfirmResetConfig(false);
+    setConfigError(null);
+    setNotice({
+      type: 'ok',
+      text: 'Switched back to the built-in Firebase project.',
+    });
+  };
+
+  const handleCopyRules = async () => {
+    try {
+      await navigator.clipboard.writeText(RECOMMENDED_SCHOOL_FIRESTORE_RULES);
+      setCopiedRules(true);
+      setTimeout(() => setCopiedRules(false), 2000);
+    } catch {
+      setNotice({
+        type: 'warn',
+        text: 'Could not copy automatically. Select and copy the Firestore rules text manually.',
       });
     }
   };
@@ -253,9 +331,14 @@ export function CloudBackupCard({
               <span className="font-mono text-[11px] font-semibold text-teal-700 dark:text-[#7fd4b8]">
                 Free Tier ($0/mo)
               </span>
+              {projectInfo.mode === 'custom' && (
+                <span className="font-mono text-[11px] font-medium text-sky-700 dark:text-[#7bc7f5]">
+                  · School Project: {projectInfo.projectId}
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs leading-relaxed text-[var(--app-ink-secondary)]">
-              Save a compressed copy of your entire school database (settings, personnel, DTRs, HR records, memos, calendars, and employee accounts) to Firebase Firestore so free Render restarts or redeploys never erase your work.
+              Save a compressed copy of your entire school database (settings, personnel, DTRs, HR records, memos, calendars, and employee accounts) to Firebase Firestore with optional 15-minute auto-backup.
             </p>
           </div>
         </div>
@@ -311,7 +394,19 @@ export function CloudBackupCard({
 
       {!firebaseUser && authReady && (
         <div className="mt-4 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-alt)] px-3.5 py-2.5 text-xs text-[var(--app-ink-secondary)]">
-          Sign in with your authorized owner Google account to save or restore encrypted-in-transit backups.
+          {projectInfo.mode === 'custom' ? (
+            <>
+              Using your school&apos;s own Firebase project (
+              <span className="font-mono font-semibold text-[var(--app-ink)]">
+                {projectInfo.projectId}
+              </span>
+              ). Sign in with your verified Google account to save or restore backups.
+            </>
+          ) : (
+            <>
+              Sign in with the authorized owner Google account for the built-in project — or connect your school&apos;s own free Firebase project below (or use <strong>Google Drive Cloud Backup</strong> above).
+            </>
+          )}
           {isHostedNonLocal && (
             <span className="mt-1 block text-[11px] text-[var(--app-ink-muted)]">
               First time on this site? If Google Sign-In says unauthorized domain, add{' '}
@@ -514,7 +609,7 @@ export function CloudBackupCard({
               {notice.text}
               {notice.showQuotaLink && (
                 <a
-                  href={FIRESTORE_DATA_URL}
+                  href={getActiveFirestoreDataUrl()}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="ml-1.5 inline-flex items-center gap-0.5 font-semibold underline"
@@ -534,6 +629,144 @@ export function CloudBackupCard({
           </button>
         </div>
       )}
+      {/* Optional per-school Firebase project setup */}
+      <div className="mt-4 border-t border-[var(--app-border)] pt-3.5">
+        <button
+          type="button"
+          onClick={() => setShowCustomConfig((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-[var(--app-ink-secondary)] hover:text-[var(--app-ink)]"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Settings2 className="h-3.5 w-3.5 text-[var(--app-ink-muted)]" />
+            <span>
+              {projectInfo.mode === 'custom'
+                ? `Custom School Firebase Project (${projectInfo.projectId})`
+                : "Use your school's own free Firebase project (optional)"}
+            </span>
+          </span>
+          {showCustomConfig ? (
+            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          )}
+        </button>
+
+        {showCustomConfig && (
+          <div className="mt-3 space-y-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-alt)] p-3.5 text-xs">
+            <ol className="list-decimal space-y-1 pl-4 text-[11.5px] text-[var(--app-ink-secondary)]">
+              <li>
+                Create a free Spark project at{' '}
+                <a
+                  href="https://console.firebase.google.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-teal-700 underline dark:text-[#7fd4b8]"
+                >
+                  console.firebase.google.com
+                </a>
+                .
+              </li>
+              <li>
+                Enable <strong>Authentication → Google</strong> (add{' '}
+                <span className="font-mono text-[var(--app-ink)]">
+                  {currentHost || 'your domain'}
+                </span>{' '}
+                under Authorized domains) and create a <strong>Firestore Database</strong>.
+              </li>
+              <li>
+                In <strong>Project Settings → General → Your apps (Web)</strong>, copy your{' '}
+                <span className="font-mono">firebaseConfig</span> snippet or JSON and paste it below.
+              </li>
+              <li>
+                In <strong>Firestore → Rules</strong>, paste and publish the per-user rules below so only your signed-in account can read or write your backups.
+              </li>
+            </ol>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="custom-firebase-config-input"
+                className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--app-ink-muted)]"
+              >
+                Firebase Web App Config (JSON or JS snippet)
+              </label>
+              <textarea
+                id="custom-firebase-config-input"
+                value={configDraft}
+                onChange={(e) => {
+                  setConfigDraft(e.target.value);
+                  if (configError) setConfigError(null);
+                }}
+                rows={4}
+                placeholder={'{\n  "apiKey": "...",\n  "authDomain": "your-school.firebaseapp.com",\n  "projectId": "your-school",\n  "appId": "1:..."\n}'}
+                className="w-full rounded-lg border border-[var(--app-border-strong)] bg-[var(--app-surface)] px-3 py-2 font-mono text-[11px] text-[var(--app-ink)] focus:border-teal-600 focus:outline-none"
+              />
+              {configError && (
+                <p className="text-[11px] text-rose-700 dark:text-[#f0b4ba]">{configError}</p>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleSaveCustomConfig}
+                  disabled={!configDraft.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  Save &amp; Use Project
+                </button>
+                {projectInfo.mode === 'custom' && !confirmResetConfig && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetConfig(true)}
+                    className="rounded-lg border border-[var(--app-border-strong)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-medium text-[var(--app-ink-secondary)] hover:text-[var(--app-ink)]"
+                  >
+                    Reset to Built-in Project
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {confirmResetConfig && (
+              <div className="flex flex-col justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-950 sm:flex-row sm:items-center dark:border-amber-800 dark:bg-[#2c2516] dark:text-[#ebd090]">
+                <span>Switch back to the built-in Firebase project? Your custom project&apos;s backups stay untouched in Firebase.</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResetToDefaultConfig}
+                    className="rounded bg-teal-700 px-2.5 py-1 font-semibold text-white hover:bg-teal-800"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetConfig(false)}
+                    className="rounded border border-amber-400 bg-white/80 px-2 py-1 font-medium text-amber-950 dark:border-amber-700 dark:bg-black/25 dark:text-[#ebd090]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--app-ink-muted)]">
+                  Recommended Firestore Security Rules
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyRules()}
+                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-teal-700 hover:bg-[var(--app-surface)] dark:text-[#7fd4b8]"
+                >
+                  {copiedRules ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copiedRules ? 'Copied' : 'Copy Rules'}
+                </button>
+              </div>
+              <pre className="max-h-40 overflow-auto rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5 font-mono text-[10.5px] leading-relaxed text-[var(--app-ink-secondary)]">
+                {RECOMMENDED_SCHOOL_FIRESTORE_RULES}
+              </pre>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

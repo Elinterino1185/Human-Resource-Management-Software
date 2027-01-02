@@ -1,6 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { useEffect } from 'react';
 import {
   AlertCircle,
   CloudDownload,
@@ -8,13 +7,15 @@ import {
   LogIn,
   X,
 } from 'lucide-react';
-import { auth, signInWithGoogle } from '../../lib/firebase';
 import {
   CloudBackupSummary,
   formatFriendlyCloudBackupError,
+  getActiveBackupAuth,
   listCloudBackups,
   restoreSqliteBackupFromFirestore,
+  signInToActiveBackupFirebase,
 } from '../../utils/cloudBackup';
+import { subscribeBackupFirebaseChange } from '../../utils/customFirebaseConfig';
 import { formatDbSize, SqliteDbStats } from '../../utils/sqliteClient';
 
 interface CloudRestoreBannerProps {
@@ -28,7 +29,8 @@ export function CloudRestoreBanner({
   onDismiss,
   onRestored,
 }: CloudRestoreBannerProps) {
-  const [user, setUser] = useState<User | null>(auth.currentUser);
+  const [configVersion, setConfigVersion] = useState(0);
+  const [user, setUser] = useState<User | null>(() => getActiveBackupAuth().currentUser);
   const [latestBackup, setLatestBackup] = useState<CloudBackupSummary | null>(null);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,10 +38,18 @@ export function CloudRestoreBanner({
   const [errorText, setErrorText] = useState<string | null>(null);
 
   useEffect(() => {
-    return onAuthStateChanged(auth, (u) => {
-      setUser(u);
+    return subscribeBackupFirebaseChange(() => {
+      setConfigVersion((v) => v + 1);
     });
   }, []);
+
+  useEffect(() => {
+    const activeAuth = getActiveBackupAuth();
+    setUser(activeAuth.currentUser);
+    return onAuthStateChanged(activeAuth, (u) => {
+      setUser(u);
+    });
+  }, [configVersion]);
 
   useEffect(() => {
     if (!visible || !user?.emailVerified) {
@@ -66,7 +76,7 @@ export function CloudRestoreBanner({
     return () => {
       cancelled = true;
     };
-  }, [visible, user?.emailVerified, user?.uid]);
+  }, [visible, user?.emailVerified, user?.uid, configVersion]);
 
   if (!visible) return null;
 
@@ -74,7 +84,7 @@ export function CloudRestoreBanner({
     setBusy(true);
     setErrorText(null);
     try {
-      await signInWithGoogle();
+      await signInToActiveBackupFirebase();
     } catch (err) {
       setErrorText(formatFriendlyCloudBackupError(err));
     } finally {

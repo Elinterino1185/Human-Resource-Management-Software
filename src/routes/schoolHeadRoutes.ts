@@ -3,31 +3,63 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
 import {
+  getHr201DocumentFile,
   getHrLeaveById,
   getHrLocatorById,
+  getHrSchoolMemoFile,
   getHrTravelById,
+  listAllHrMemoReads,
+  listHr201Documents,
+  listHrDocRequests,
   listHrLeaveApplications,
   listHrLocatorSlips,
   listHrPersonnel,
+  listHrProfileUpdates,
+  listHrSchoolMemos,
   listHrTravelAuthorities,
+  updateHr201DocumentStatus,
   updateHrLeaveStatus,
   updateHrLocatorStatus,
+  updateHrProfileUpdateStatus,
   updateHrTravelStatus,
 } from '../db/hrService.ts';
 import {
+  getDtrSourceFileRecord,
+  listStoredDtrSourceKeys,
+  loadAllSqliteState,
+} from '../../serverSqlite.ts';
+import { DEFAULT_SCHOOL_SETTINGS } from '../data/schoolData.ts';
+import { sendStoredFileResponse } from '../utils/blobHttp.ts';
+import { computeEmployeeAttendance, getMonthKey } from '../utils/dtrEngine.ts';
+import {
+  formatEmployeeScheduleSummary,
   formatShortDateRange,
+  validate201FileDataUrl,
   validateDecisionPayload,
+  validateMemoFileDataUrl,
 } from '../utils/hrRules.ts';
+import type {
+  EmployeeMonthlySheet,
+  SchoolEmployee,
+  SchoolSettings,
+} from '../types/dtr.ts';
 import type {
   HrLeaveApplication,
   HrLocatorSlip,
+  HrProfileUpdateStatus,
   HrTravelAuthority,
   SchoolHeadDashboardPayload,
+  SchoolHeadDtrOverviewPayload,
+  SchoolHeadDtrRow,
   SchoolHeadPendingItem,
   SchoolHeadRequestKind,
   SchoolHeadSessionInfo,
   SchoolHeaderInfo,
 } from '../types/hr.ts';
+
+const VALID_DOC_VERIFY_STATUSES = new Set<string>(['Verified', 'Needs Renewal']);
+const VALID_PROFILE_DECISIONS = new Set<string>(['Approved', 'Disapproved']);
+const MONTH_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
@@ -541,13 +573,67 @@ export function createSchoolHeadRouter(
     }
   });
 
+  router.post('/auth/change-password', requireSchoolHeadAuth, (req: SchoolHeadRequest, res: Response) => {
+    const envCred = getEnvCred();
+    const stored = loadCred();
+    if (envCred && !stored) {
+      res.status(400).json({
+        error: 'This School Head account is managed via server environment variables. Update SCHOOL_HEAD_PASSWORD in your host settings to change it.',
+      });
+      return;
+    }
+    if (!stored) {
+      res.status(404).json({ error: 'School Head credential record not found.' });
+      return;
+    }
+    const b = (req.body || {}) as Record<string, unknown>;
+    const currentPassword = String(b.currentPassword || '');
+    const newPassword = String(b.newPassword || '');
+    if (!currentPassword || !verifyPasswordScrypt(currentPassword, stored.salt, stored.hash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+      return;
+    }
+    if (newPassword === currentPassword) {
+      res.status(400).json({ error: 'Choose a new password different from your current password.' });
+      return;
+    }
+    const hashed = hashPasswordScrypt(newPassword);
+    saveCred({
+      ...stored,
+      salt: hashed.salt,
+      hash: hashed.hash,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({ ok: true });
+  });
+
   router.get('/dashboard', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
     try {
-      const [leaves, travels, locators, personnel, schoolHeader] = await Promise.all([
+      const [
+        leaves,
+        travels,
+        locators,
+        personnel,
+        documents,
+        docRequests,
+        profileUpdates,
+        schoolMemos,
+        memoReads,
+        schoolHeader,
+      ] = await Promise.all([
         listHrLeaveApplications(),
         listHrTravelAuthorities(),
         listHrLocatorSlips(),
         listHrPersonnel(),
+        listHr201Documents(),
+        listHrDocRequests(),
+        listHrProfileUpdates(),
+        listHrSchoolMemos(),
+        listAllHrMemoReads(),
         getSchoolHeader(),
       ]);
 
@@ -612,23 +698,38 @@ export function createSchoolHeadRouter(
           })),
       ]
         .sort((a, b) => (b.createdAt || b.dateFiled).localeCompare(a.createdAt || a.dateFiled))
-        .slice(0, 30);
+        .slice(0, 40);
+
+      const pendingProfileUpdates = profileUpdates.filter((u) => u.status === 'Pending').length;
+      const pendingDocRequests = docRequests.filter(
+        (r) => r.status === 'Pending' || r.status === 'Processing'
+      ).length;
+      const pendingDocuments = documents.filter((d) => d.verificationStatus === 'Pending').length;
 
       const { token: _t, expiresAt: _e, ...publicSession } = req.schoolHeadSession!;
       const payload: SchoolHeadDashboardPayload = {
         session: publicSession,
+        configuredViaEnv: Boolean(getEnvCred() && !loadCred()),
         pendingItems,
         recentHistory,
         leaves,
         travels,
         locators,
         personnel,
+        documents,
+        docRequests,
+        profileUpdates,
+        schoolMemos,
+        memoReads,
         schoolHeader,
         pendingCount: pendingItems.length,
         counts: {
           pendingLeaves: pendingItems.filter((i) => i.kind === 'leave').length,
           pendingTravels: pendingItems.filter((i) => i.kind === 'travel').length,
           pendingLocators: pendingItems.filter((i) => i.kind === 'locator').length,
+          pendingProfileUpdates,
+          pendingDocRequests,
+          pendingDocuments,
           totalPending: pendingItems.length,
         },
       };
@@ -636,6 +737,274 @@ export function createSchoolHeadRouter(
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to load School Head dashboard.',
+      });
+    }
+  });
+
+  // ---- Read-only 201 / IPCRF streaming & executive verification (no delete) ----
+  router.get('/documents/:id/download', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
+    try {
+      const id = parsePositiveInt(req.params.id);
+      if (!id) {
+        res.status(400).json({ error: 'Invalid document ID.' });
+        return;
+      }
+      const doc = await getHr201DocumentFile(id);
+      if (!doc || !doc.fileDataUrl) {
+        res.status(404).json({ error: 'Attachment file not found.' });
+        return;
+      }
+      sendStoredFileResponse(res, {
+        storedRef: doc.fileDataUrl,
+        fileName: doc.fileName || 'document',
+        mimeType: doc.mimeType,
+        inline: String(req.query.inline || '') === '1',
+        notFoundMessage: 'Attachment file not found.',
+        validateDataUrl: validate201FileDataUrl,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load document attachment.',
+      });
+    }
+  });
+
+  router.patch('/documents/:id/verify', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
+    try {
+      const id = parsePositiveInt(req.params.id);
+      if (!id) {
+        res.status(400).json({ error: 'Invalid document ID.' });
+        return;
+      }
+      const b = (req.body || {}) as Record<string, unknown>;
+      const status = str(b.verificationStatus, 40);
+      if (!VALID_DOC_VERIFY_STATUSES.has(status)) {
+        res.status(400).json({ error: 'Verification status must be Verified or Needs Renewal.' });
+        return;
+      }
+      const updated = await updateHr201DocumentStatus(
+        id,
+        status as 'Verified' | 'Needs Renewal',
+        b.remarks !== undefined ? str(b.remarks, 500) : undefined
+      );
+      if (!updated) {
+        res.status(404).json({ error: '201 document not found.' });
+        return;
+      }
+      res.json({ item: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to update document verification status.',
+      });
+    }
+  });
+
+  // ---- Executive decision on Employee Profile Correction requests (no delete) ----
+  router.patch('/profile-updates/:id/decision', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
+    try {
+      const id = parsePositiveInt(req.params.id);
+      if (!id) {
+        res.status(400).json({ error: 'Invalid profile update ID.' });
+        return;
+      }
+      const b = (req.body || {}) as Record<string, unknown>;
+      const status = str(b.status, 30);
+      if (!VALID_PROFILE_DECISIONS.has(status)) {
+        res.status(400).json({ error: 'Decision must be Approved or Disapproved.' });
+        return;
+      }
+      const remarks = str(b.reviewerRemarks, 600);
+      if (status === 'Disapproved' && remarks.length < 3) {
+        res.status(400).json({ error: 'Please provide a brief reason when disapproving a correction request.' });
+        return;
+      }
+      const session = req.schoolHeadSession!;
+      const reviewedBy = session.displayName || 'School Head';
+      const updated = await updateHrProfileUpdateStatus(id, {
+        status: status as HrProfileUpdateStatus,
+        reviewedBy,
+        reviewerRemarks: remarks,
+        applyToProfile: status === 'Approved',
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Profile correction request not found.' });
+        return;
+      }
+      res.json({ item: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to save profile correction decision.',
+      });
+    }
+  });
+
+  // ---- Read-only School Memos & Calendars PDF streaming + read acknowledgments ----
+  router.get('/memos/:id/file', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
+    try {
+      const id = parsePositiveInt(req.params.id);
+      if (!id) {
+        res.status(400).json({ error: 'Invalid memo ID.' });
+        return;
+      }
+      const memo = await getHrSchoolMemoFile(id);
+      if (!memo || !memo.fileDataUrl) {
+        res.status(404).json({ error: 'Memorandum file not found.' });
+        return;
+      }
+      sendStoredFileResponse(res, {
+        storedRef: memo.fileDataUrl,
+        fileName: memo.fileName || 'memorandum',
+        mimeType: memo.mimeType || 'application/pdf',
+        inline: String(req.query.download || '') !== '1',
+        notFoundMessage: 'Memorandum file not found.',
+        validateDataUrl: validateMemoFileDataUrl,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load school memorandum.',
+      });
+    }
+  });
+
+  router.get('/memos/:id/reads', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
+    try {
+      const id = parsePositiveInt(req.params.id);
+      if (!id) {
+        res.status(400).json({ error: 'Invalid memo ID.' });
+        return;
+      }
+      const allReads = await listAllHrMemoReads();
+      const readers = allReads.filter((r) => r.memoId === id);
+      res.json({ memoId: id, count: readers.length, readers });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load memo read confirmations.',
+      });
+    }
+  });
+
+  // ---- Read-only School-Wide Monthly DTR Summary & exact uploaded PDF streaming ----
+  router.get('/dtr/summary', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
+    try {
+      const now = new Date();
+      const rawMonth = Number(req.query.month);
+      const rawYear = Number(req.query.year);
+      const month = Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12
+        ? rawMonth
+        : now.getMonth() + 1;
+      const year = Number.isInteger(rawYear) && rawYear >= 2000 && rawYear <= 2100
+        ? rawYear
+        : now.getFullYear();
+      const monthKey = getMonthKey(year, month);
+
+      const [state, storedSourceKeys] = await Promise.all([
+        loadAllSqliteState(),
+        listStoredDtrSourceKeys(),
+      ]);
+      const employees = Array.isArray(state.employees)
+        ? (state.employees as SchoolEmployee[])
+        : [];
+      const settings: SchoolSettings = {
+        ...DEFAULT_SCHOOL_SETTINGS,
+        ...((state.settings || {}) as Partial<SchoolSettings>),
+        holidaysByMonth:
+          ((state.settings as Partial<SchoolSettings> | null)?.holidaysByMonth) || {},
+      };
+      const sheetsByMonth = (state.sheetsByMonth || {}) as Record<
+        string,
+        Record<string, EmployeeMonthlySheet>
+      >;
+      const sourceKeySet = new Set(storedSourceKeys);
+
+      const rows: SchoolHeadDtrRow[] = await Promise.all(
+        employees
+          .slice()
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map(async (emp) => {
+            const sheet = sheetsByMonth[monthKey]?.[emp.id];
+            const summary = computeEmployeeAttendance(
+              emp,
+              sheet,
+              month,
+              year,
+              settings,
+              sheetsByMonth
+            );
+            // Strip any legacy inline sourceFileDataUrl before returning JSON
+            const { sourceFileDataUrl: _omit, ...safeSummary } = summary;
+            const hasKey = sourceKeySet.has(`${monthKey}::${emp.id}`);
+            const uploaded = hasKey ? await getDtrSourceFileRecord(monthKey, emp.id) : null;
+            const presentDays = safeSummary.days.filter(
+              (d) =>
+                d.status === 'full_present' ||
+                d.status === 'late_or_ut' ||
+                d.status === 'half_day_absent'
+            ).length;
+            return {
+              employeeId: emp.id,
+              empNo: emp.empNo || '',
+              employeeName: emp.name,
+              department: emp.department,
+              positionTitle: emp.positionTitle || '',
+              scheduleSummary: formatEmployeeScheduleSummary(emp),
+              hasUploadedFile: Boolean(uploaded),
+              uploadedFileName: uploaded?.fileName,
+              uploadedFileMimeType: uploaded?.mimeType,
+              presentDays,
+              absentDays: safeSummary.totalAbsentDaysCount,
+              lateMinutes: safeSummary.totalLateMins,
+              undertimeMinutes: safeSummary.totalUtMins,
+              incompleteDays: safeSummary.incompleteDates.length,
+              form7Total: safeSummary.form7DyHrMi,
+              estimatedDeduction: safeSummary.estimatedSalaryDeduction,
+              summary: safeSummary,
+            };
+          })
+      );
+
+      const payload: SchoolHeadDtrOverviewPayload = {
+        month,
+        year,
+        monthKey,
+        staffCount: rows.length,
+        dtrsWithLogs: rows.filter((r) => r.summary.hasAnyDtrLog).length,
+        uploadedPdfCount: rows.filter((r) => r.hasUploadedFile).length,
+        totalAbsentDays: rows.reduce((sum, r) => sum + r.absentDays, 0),
+        totalEstimatedDeduction: rows.reduce((sum, r) => sum + r.estimatedDeduction, 0),
+        rows,
+      };
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load monthly DTR overview.',
+      });
+    }
+  });
+
+  router.get('/dtr/file/:monthKey/:employeeId', requireSchoolHeadAuth, async (req: SchoolHeadRequest, res: Response) => {
+    try {
+      const monthKey = str(req.params.monthKey, 10);
+      const employeeId = str(req.params.employeeId, 160);
+      if (!MONTH_KEY_RE.test(monthKey) || !employeeId || employeeId.includes('..') || employeeId.includes('/')) {
+        res.status(400).json({ error: 'Invalid DTR period or employee ID.' });
+        return;
+      }
+      const sourceRecord = await getDtrSourceFileRecord(monthKey, employeeId);
+      if (!sourceRecord) {
+        res.status(404).json({ error: 'No uploaded DTR file is stored for this employee and month.' });
+        return;
+      }
+      sendStoredFileResponse(res, {
+        storedRef: sourceRecord.blobRef,
+        fileName: sourceRecord.fileName || 'DTR.pdf',
+        mimeType: sourceRecord.mimeType || 'application/pdf',
+        inline: String(req.query.download || '') !== '1',
+        notFoundMessage: 'No uploaded DTR file is stored for this employee and month.',
+        validateDataUrl: validateMemoFileDataUrl,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to load uploaded DTR file.',
       });
     }
   });

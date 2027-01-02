@@ -133,11 +133,11 @@ const ROLE_QUICK_STARTS: Record<
   school_head: {
     label: 'School Head (Principal)',
     icon: BellRing,
-    intro: 'Use the School Head tab on the login screen to review and approve requests with one click.',
+    intro: 'Use the School Head tab on the login screen for your Executive Approval & Oversight workspace (separate from HR Admin).',
     steps: [
-      { title: '1. Watch for the Pop-Up Alert', desc: 'Whenever a teacher or staff files anything, a floating box pops up on your screen with their details.' },
-      { title: '2. Click Approved or Disapproved', desc: 'Click Approved to issue an official tracking number right away. If you click Disapproved, type a short reason first.' },
-      { title: '3. View or Print Anytime', desc: 'Check your Pending Queue, Leaves, Travel, Locator Slips, or Personnel tabs anytime to review past decisions.' },
+      { title: '1. Watch for the Pop-Up Alert', desc: 'Whenever a teacher or staff files a Leave, Travel Authority, or Locator Slip, a floating box pops up on your screen with their details.' },
+      { title: '2. Approve Filings & Profile Corrections', desc: 'Approve requests to issue official tracking numbers automatically, verify or flag 201 & IPCRF PDFs, and approve or disapprove profile correction requests.' },
+      { title: '3. Oversee DTR, Memos & Reports', desc: 'Use the left sidebar to check Overview alerts (staff out today, PRC expiries, step/loyalty milestones), inspect read-only Monthly DTRs & uploaded PDFs, read School Memos/Calendars with read-confirmation counts, and export CSV summaries. Roster edits, deletions, and credentials remain exclusive to HR Admin.' },
     ],
   },
   admin: {
@@ -291,11 +291,11 @@ const MANUAL_SECTIONS: ManualSection[] = [
           },
           {
             lead: 'School ID-AT-YYYY-nnn (Authority to Travel)',
-            detail: 'Issued sequentially per year (for example, 303646-AT-2026-001). Unlocks the official DepEd Authority to Travel with your school letterhead.',
+            detail: 'Issued sequentially per year (for example, 303646-AT-2026-001). Unlocks direct A4 PDF download and printing of the official DepEd Travel Authority for Official Travel matching the school letterhead and signatory layout.',
           },
           {
             lead: 'School ID-LS-YYYY-nnn (Locator Slip)',
-            detail: 'Issued sequentially per year (for example, 303646-LS-2026-001). Unlocks the official DepEd Locator Slip ready for signature and printing.',
+            detail: 'Issued sequentially per year (for example, 303646-LS-2026-001). Unlocks direct A4 PDF download and printing of the official DepEd Locator Slip complete with the Certification box.',
           },
           {
             lead: 'Where the School ID comes from',

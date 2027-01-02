@@ -275,20 +275,61 @@ export interface SchoolHeadPendingItem {
   createdAt?: string;
 }
 
+export interface SchoolHeadDtrRow {
+  employeeId: string;
+  empNo: string;
+  employeeName: string;
+  department: string;
+  positionTitle: string;
+  scheduleSummary: string;
+  hasUploadedFile: boolean;
+  uploadedFileName?: string;
+  uploadedFileMimeType?: string;
+  presentDays: number;
+  absentDays: number;
+  lateMinutes: number;
+  undertimeMinutes: number;
+  incompleteDays: number;
+  form7Total: string;
+  estimatedDeduction: number;
+  summary: ComputedEmployeeSummary;
+}
+
+export interface SchoolHeadDtrOverviewPayload {
+  month: number;
+  year: number;
+  monthKey: string;
+  staffCount: number;
+  dtrsWithLogs: number;
+  uploadedPdfCount: number;
+  totalAbsentDays: number;
+  totalEstimatedDeduction: number;
+  rows: SchoolHeadDtrRow[];
+}
+
 export interface SchoolHeadDashboardPayload {
   session: SchoolHeadSessionInfo;
+  configuredViaEnv?: boolean;
   pendingItems: SchoolHeadPendingItem[];
   recentHistory: SchoolHeadPendingItem[];
   leaves: HrLeaveApplication[];
   travels: HrTravelAuthority[];
   locators: HrLocatorSlip[];
   personnel: HrPersonnelRecord[];
+  documents?: Hr201Document[];
+  docRequests?: HrDocumentRequest[];
+  profileUpdates?: HrProfileUpdateRequest[];
+  schoolMemos?: HrSchoolMemoItem[];
+  memoReads?: HrMemoReadReceipt[];
   schoolHeader: SchoolHeaderInfo;
   pendingCount: number;
   counts: {
     pendingLeaves: number;
     pendingTravels: number;
     pendingLocators: number;
+    pendingProfileUpdates?: number;
+    pendingDocRequests?: number;
+    pendingDocuments?: number;
     totalPending: number;
   };
 }

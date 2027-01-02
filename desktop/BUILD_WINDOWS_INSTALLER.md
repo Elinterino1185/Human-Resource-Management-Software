@@ -13,6 +13,8 @@ The Windows setup (`Human-Resource-Management-Software-Setup-1.0.2.exe`) install
 2. Double-click **`Build_Windows_Installer.bat`** in the main folder.
 3. When finished, the `desktop\release\` folder opens automatically with your `.exe` installer inside.
 
-## Avoiding "Unknown Publisher" Antivirus Prompts
-- **Extract first / use GitHub Releases**: Running an `.exe` straight from inside WinRAR's temporary folder (`Temp\Rar$...`) triggers AVG CyberCapture heuristic scans. Download the `.exe` from **Releases** or extract the `.zip` before running it.
-- **Add a Windows Code Signing Certificate (optional)**: To eliminate unknown-publisher scans on any PC, add `CSC_LINK` (base64 `.pfx` certificate) and `CSC_KEY_PASSWORD` in your GitHub repository **Settings → Secrets and variables → Actions**; the workflow already signs the `.exe` automatically when those secrets are present.
+## Passing Antivirus & Windows SmartScreen Checks
+- **PowerShell-free clean installer**: The installer no longer extracts temporary `.ps1` scripts, uses `ExecutionPolicy Bypass`, or writes custom registry entries during setup. Single-PC activation runs natively inside the app using Windows DPAPI (`safeStorage`) upon launch.
+- **Extract first / use GitHub Releases**: Running an `.exe` straight from inside WinRAR's temporary folder (`Temp\Rar$...`) triggers AVG/Avast CyberCapture heuristic scans. Download the `.exe` from **Releases** or extract the `.zip` before running it.
+- **Add a Windows Code Signing Certificate (recommended for public distribution)**: To remove Windows SmartScreen "Unknown Publisher" warnings on every PC, add `CSC_LINK` (base64 `.pfx` certificate) and `CSC_KEY_PASSWORD` in your GitHub repository **Settings → Secrets and variables → Actions**; the workflow automatically signs the `.exe` when those secrets are present.
+

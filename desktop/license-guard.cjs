@@ -2,7 +2,15 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const https = require('https');
+const os = require('os');
 const path = require('path');
+
+let electronSafeStorage = null;
+try {
+  ({ safeStorage: electronSafeStorage } = require('electron'));
+} catch {
+  electronSafeStorage = null;
+}
 
 const firebaseAppletConfig = require('../firebase-applet-config.json');
 
@@ -18,30 +26,34 @@ const SERIAL_REGEX = /^PRG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const SCHOOL_ID_REGEX = /^[A-Za-z0-9\-]+$/;
 const TOKEN_REGEX = /^[A-Za-z0-9]{32,64}$/;
 const FP_REGEX = /^[a-f0-9]{64}$/;
-const BASE64_REGEX = /^[A-Za-z0-9+/=]*$/;
 const OFFLINE_GRACE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const CLOCK_ROLLBACK_TOLERANCE_MS = 48 * 60 * 60 * 1000; // 48 hours
 const VERIFY_PERSIST_INTERVAL_MS = 24 * 60 * 60 * 1000; // persist at most once daily
+const SAFE_STORAGE_MAGIC = Buffer.from('PRG-SS-V3\0', 'ascii');
 
-const DPAPI_ENTROPY_BYTES = [
-  0x50, 0x52, 0x47, 0x2d, 0x32, 0x30, 0x32, 0x36,
-  0x2d, 0x44, 0x50, 0x41, 0x50, 0x49, 0x2d, 0x53,
-  0x45, 0x41, 0x4c, 0x2d, 0x39, 0x46, 0x34, 0x41,
-  0x37, 0x43, 0x32, 0x45, 0x38, 0x31, 0x42, 0x36,
-];
-
-function getPowerShellExe() {
+function getRegExe() {
   const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-  return path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return path.join(sysRoot, 'System32', 'reg.exe');
 }
 
-function runEncodedPowerShell(script) {
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  return execFileSync(
-    getPowerShellExe(),
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-    { encoding: 'utf8', windowsHide: true, timeout: 12000 }
-  ).trim();
+function queryWindowsRegValue(keyPath, valueName, view64 = true) {
+  if (process.platform !== 'win32') return '';
+  try {
+    const args = ['query', keyPath, '/v', valueName];
+    if (view64) args.push('/reg:64');
+    const out = execFileSync(getRegExe(), args, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 4000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const escapedName = valueName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`^\\s*${escapedName}\\s+REG_[A-Z_]+\\s+(.+?)\\s*$`, 'im');
+    const match = String(out || '').match(re);
+    return match ? match[1].trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 function getLicenseStoragePaths(app) {
@@ -49,7 +61,6 @@ function getLicenseStoragePaths(app) {
   return {
     appDataDir: dir,
     licenseFile: path.join(dir, 'license.dat'),
-    regPath: 'HKCU:\\Software\\HumanResourceManagementSoftware',
   };
 }
 
@@ -79,147 +90,120 @@ function timingSafeHexEqual(a, b) {
   return crypto.timingSafeEqual(Buffer.from(cleanA, 'utf8'), Buffer.from(cleanB, 'utf8'));
 }
 
+// Pure read-only hardware fingerprint using built-in reg.exe and Node os APIs (no PowerShell / no WMI scripts)
 function getWindowsHardwareFingerprint() {
   if (process.platform !== 'win32') {
-    const raw = `PRG-HW-V2|NONWIN|${process.arch}|${process.platform}`;
+    const raw = `PRG-HW-V3|NONWIN|${process.arch}|${process.platform}|${os.hostname()}`;
     return crypto.createHash('sha256').update(raw, 'utf8').digest('hex').toLowerCase();
   }
-  const script = `
-$ErrorActionPreference = 'SilentlyContinue'
-$mg = ''
-try {
-  $regBase = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
-  $cryptKey = $regBase.OpenSubKey('SOFTWARE\\Microsoft\\Cryptography')
-  if ($null -ne $cryptKey) {
-    $mg = [string]$cryptKey.GetValue('MachineGuid')
-    $cryptKey.Dispose()
+
+  const machineGuid = queryWindowsRegValue(
+    'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
+    'MachineGuid',
+    true
+  ).toUpperCase();
+  const sysMfg = queryWindowsRegValue(
+    'HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS',
+    'SystemManufacturer',
+    true
+  ).toUpperCase();
+  const sysProd = queryWindowsRegValue(
+    'HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS',
+    'SystemProductName',
+    true
+  ).toUpperCase();
+  const boardProd = queryWindowsRegValue(
+    'HKLM\\HARDWARE\\DESCRIPTION\\System\\BIOS',
+    'BaseBoardProduct',
+    true
+  ).toUpperCase();
+  const cpuName = queryWindowsRegValue(
+    'HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0',
+    'ProcessorNameString',
+    true
+  ).toUpperCase();
+
+  let raw;
+  if (machineGuid || sysMfg || sysProd || boardProd || cpuName) {
+    raw = `PRG-HW-V3|${machineGuid}|${sysMfg}|${sysProd}|${boardProd}|${cpuName}`;
+  } else {
+    const host = String(os.hostname() || '').trim().toUpperCase();
+    const cpuModel = String(os.cpus()?.[0]?.model || '').trim().toUpperCase();
+    raw = `PRG-HW-V3|FALLBACK|${host}|${cpuModel}|${process.arch}`;
   }
-  $regBase.Dispose()
-} catch {}
-if ([string]::IsNullOrWhiteSpace($mg)) {
-  $mg = [string](Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Cryptography' -Name 'MachineGuid').MachineGuid
-}
-$bu = [string](Get-CimInstance -ClassName Win32_ComputerSystemProduct).UUID
-if ([string]::IsNullOrWhiteSpace($bu)) {
-  $bu = [string](Get-WmiObject -Class Win32_ComputerSystemProduct).UUID
-}
-$ci = [string](Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1 -ExpandProperty ProcessorId)
-if ([string]::IsNullOrWhiteSpace($ci)) {
-  $ci = [string](Get-WmiObject -Class Win32_Processor | Select-Object -First 1 -ExpandProperty ProcessorId)
-}
-$mg = $mg.Trim().ToUpperInvariant()
-$bu = $bu.Trim().ToUpperInvariant()
-$ci = $ci.Trim().ToUpperInvariant()
-if ([string]::IsNullOrWhiteSpace($mg) -and [string]::IsNullOrWhiteSpace($bu) -and [string]::IsNullOrWhiteSpace($ci)) {
-  $comp = ([string]$env:COMPUTERNAME).Trim().ToUpperInvariant()
-  $proc = ([string]$env:PROCESSOR_IDENTIFIER).Trim().ToUpperInvariant()
-  $raw = "PRG-HW-V2|$comp|$proc"
-} else {
-  $raw = "PRG-HW-V2|$mg|$bu|$ci"
-}
-$sha = [System.Security.Cryptography.SHA256]::Create()
-$bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($raw))
-([BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
-`;
-  const fp = runEncodedPowerShell(script);
-  if (!FP_REGEX.test(fp)) {
-    throw new Error('Unable to read Windows hardware fingerprint.');
-  }
-  return fp;
+
+  return crypto.createHash('sha256').update(raw, 'utf8').digest('hex').toLowerCase();
 }
 
+function getSafeStorage() {
+  if (
+    electronSafeStorage &&
+    typeof electronSafeStorage.isEncryptionAvailable === 'function' &&
+    typeof electronSafeStorage.encryptString === 'function' &&
+    typeof electronSafeStorage.decryptString === 'function'
+  ) {
+    return electronSafeStorage;
+  }
+  return null;
+}
+
+// Reads DPAPI-protected license.dat using Electron's native in-process safeStorage (zero PowerShell)
 function readProtectedLicenseBlob(app) {
-  const { licenseFile, regPath } = getLicenseStoragePaths(app);
-  if (process.platform !== 'win32') return null;
+  const { licenseFile } = getLicenseStoragePaths(app);
+  if (!fs.existsSync(licenseFile)) return null;
 
-  let cipherB64 = '';
-  if (fs.existsSync(licenseFile)) {
-    try {
-      const buf = fs.readFileSync(licenseFile);
-      if (buf && buf.length > 0) cipherB64 = buf.toString('base64');
-    } catch {
-      cipherB64 = '';
+  try {
+    const raw = fs.readFileSync(licenseFile);
+    if (!raw || raw.length === 0) return null;
+
+    if (
+      raw.length > SAFE_STORAGE_MAGIC.length &&
+      raw.subarray(0, SAFE_STORAGE_MAGIC.length).equals(SAFE_STORAGE_MAGIC)
+    ) {
+      const ss = getSafeStorage();
+      if (!ss || !ss.isEncryptionAvailable()) return null;
+      const cipherBuf = raw.subarray(SAFE_STORAGE_MAGIC.length);
+      const json = ss.decryptString(cipherBuf);
+      return JSON.parse(json);
     }
-  }
 
-  if (cipherB64 && !BASE64_REGEX.test(cipherB64)) {
+    // Legacy unrecognized/PowerShell-DPAPI blobs are ignored cleanly so the user activates once natively
     return null;
-  }
-
-  const entropyLiteral = DPAPI_ENTROPY_BYTES.map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(',');
-  const escapedReg = regPath.replace(/'/g, "''");
-  const script = `
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Security
-$entropy = [byte[]](${entropyLiteral})
-$b64 = '${cipherB64}'
-if ([string]::IsNullOrWhiteSpace($b64)) {
-  try {
-    $b64 = [string](Get-ItemProperty -Path '${escapedReg}' -Name 'LicenseData' -ErrorAction Stop).LicenseData
-  } catch { $b64 = '' }
-}
-if ([string]::IsNullOrWhiteSpace($b64)) { exit 0 }
-$cipher = [Convert]::FromBase64String($b64)
-$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($cipher, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-[System.Text.Encoding]::UTF8.GetString($plain)
-`;
-  try {
-    const rawJson = runEncodedPowerShell(script);
-    if (!rawJson) return null;
-    return JSON.parse(rawJson);
   } catch {
     return null;
   }
 }
 
+// Writes DPAPI-protected license.dat using Electron's native in-process safeStorage (no registry writes, no PowerShell)
 function saveProtectedLicenseBlob(app, receipt) {
-  const { appDataDir, licenseFile, regPath } = getLicenseStoragePaths(app);
-  if (process.platform !== 'win32') return;
-  const json = JSON.stringify(receipt);
-  const plainB64 = Buffer.from(json, 'utf8').toString('base64');
-  if (!BASE64_REGEX.test(plainB64)) {
-    throw new Error('Failed to encode license payload.');
+  const { appDataDir, licenseFile } = getLicenseStoragePaths(app);
+  const ss = getSafeStorage();
+  if (!ss || !ss.isEncryptionAvailable()) {
+    throw new Error('Windows secure storage is unavailable on this PC.');
   }
-  const entropyLiteral = DPAPI_ENTROPY_BYTES.map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(',');
-  const escapedFile = licenseFile.replace(/'/g, "''");
-  const escapedDir = appDataDir.replace(/'/g, "''");
-  const escapedReg = regPath.replace(/'/g, "''");
 
-  const script = `
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Security
-$entropy = [byte[]](${entropyLiteral})
-$plain = [Convert]::FromBase64String('${plainB64}')
-$cipher = [System.Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-if (-not (Test-Path -LiteralPath '${escapedDir}')) {
-  $null = New-Item -Path '${escapedDir}' -ItemType Directory -Force
-}
-[System.IO.File]::WriteAllBytes('${escapedFile}', $cipher)
-if (-not (Test-Path -Path '${escapedReg}')) {
-  $null = New-Item -Path '${escapedReg}' -Force
-}
-Set-ItemProperty -Path '${escapedReg}' -Name 'LicenseData' -Value ([Convert]::ToBase64String($cipher)) -Type String
-foreach ($legacy in @('ActivatedSerial','ActivatedSchoolName','ActivatedSchoolId')) {
-  try { Remove-ItemProperty -Path '${escapedReg}' -Name $legacy -ErrorAction SilentlyContinue } catch {}
-}
-`;
-  runEncodedPowerShell(script);
+  const json = JSON.stringify(receipt);
+  const cipherBuf = ss.encryptString(json);
+  const fileBuf = Buffer.concat([SAFE_STORAGE_MAGIC, cipherBuf]);
+
+  fs.mkdirSync(appDataDir, { recursive: true });
+  const tmpFile = `${licenseFile}.tmp`;
+  fs.writeFileSync(tmpFile, fileBuf);
+  fs.renameSync(tmpFile, licenseFile);
 }
 
 function wipeLocalLicense(app) {
-  const { licenseFile, regPath } = getLicenseStoragePaths(app);
+  const { licenseFile } = getLicenseStoragePaths(app);
   try {
     if (fs.existsSync(licenseFile)) fs.unlinkSync(licenseFile);
-  } catch {}
-  if (process.platform === 'win32') {
-    const escapedReg = regPath.replace(/'/g, "''");
-    try {
-      runEncodedPowerShell(`
-foreach ($prop in @('LicenseData','ActivatedSerial','ActivatedSchoolName','ActivatedSchoolId')) {
-  try { Remove-ItemProperty -Path '${escapedReg}' -Name $prop -ErrorAction SilentlyContinue } catch {}
-}
-`);
-    } catch {}
+  } catch {
+    // Ignore cleanup errors
+  }
+  try {
+    const tmpFile = `${licenseFile}.tmp`;
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  } catch {
+    // Ignore cleanup errors
   }
 }
 
@@ -555,7 +539,9 @@ async function activateSerialOnThisPc(app, input) {
 
   const currentCount = Number.parseInt(String(fields.activationCount?.integerValue || '0'), 10) || 0;
   const nextCount = currentCount + 1;
-  const rawPc = String(process.env.COMPUTERNAME || 'Windows-PC').replace(/[^a-zA-Z0-9_\-\s]/g, '').trim();
+  const rawPc = String(process.env.COMPUTERNAME || os.hostname() || 'Windows-PC')
+    .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+    .trim();
   const pcName = (rawPc || 'Windows-PC').slice(0, 60);
   const activationToken = createActivationToken();
   const activatedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');

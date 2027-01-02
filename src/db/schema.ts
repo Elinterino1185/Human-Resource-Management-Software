@@ -102,6 +102,14 @@ export const hrLeaveApplications = pgTable('hr_leave_applications', {
   sickIllness: text('sick_illness').notNull().default(''),
   reason: text('reason').notNull().default(''),
   creditBalanceAtFiling: doublePrecision('credit_balance_at_filing').notNull().default(0),
+  vlEarned: doublePrecision('vl_earned').notNull().default(0),
+  vlLess: doublePrecision('vl_less').notNull().default(0),
+  slEarned: doublePrecision('sl_earned').notNull().default(0),
+  slLess: doublePrecision('sl_less').notNull().default(0),
+  creditsAsOf: text('credits_as_of').notNull().default(''),
+  recommendedAction: text('recommended_action').notNull().default('For approval'),
+  endorsedBy: text('endorsed_by').notNull().default(''),
+  endorsedAt: text('endorsed_at').notNull().default(''),
   status: text('status').notNull().default('Pending'),
   approverName: text('approver_name').notNull().default(''),
   approverRemarks: text('approver_remarks').notNull().default(''),
@@ -164,4 +172,30 @@ export const hrEmployeeAccounts = pgTable('hr_employee_accounts', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+// DepEd Official Locator Slips (matches existing live table)
+export const hrLocatorSlips = pgTable('hr_locator_slips', {
+  id: serial('id').primaryKey(),
+  controlNo: text('control_no').notNull().unique(),
+  employeeKey: text('employee_key').notNull(),
+  employeeName: text('employee_name').notNull(),
+  empNo: text('emp_no').notNull().default(''),
+  department: text('department').notNull().default('JHS'),
+  positionTitle: text('position_title').notNull().default(''),
+  permanentStation: text('permanent_station').notNull().default(''),
+  dateFiled: text('date_filed').notNull(),
+  locatorDate: text('locator_date').notNull(),
+  timeRange: text('time_range').notNull().default(''),
+  locatorType: text('locator_type').notNull().default('On Official Business'),
+  destination: text('destination').notNull(),
+  purpose: text('purpose').notNull(),
+  status: text('status').notNull().default('Pending'),
+  approverName: text('approver_name').notNull().default(''),
+  approverRemarks: text('approver_remarks').notNull().default(''),
+  decidedAt: text('decided_at').notNull().default(''),
+  postedToDtr: boolean('posted_to_dtr').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 

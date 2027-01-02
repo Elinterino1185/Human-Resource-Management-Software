@@ -4,6 +4,7 @@ import {
   BookOpen,
   CalendarPlus,
   Check,
+  Download,
   Printer,
   Search,
   Send,
@@ -30,6 +31,7 @@ import {
   formatShortDateRange,
   getStatusLabelClass,
 } from '../../utils/hrRules';
+import { downloadCsvFile, formatIsoTodayLocal } from '../../utils/csvExport';
 import {
   checkHrFilingOverlap,
   createHrLeaveApplication,
@@ -456,6 +458,51 @@ export function HrLeaveApplicationsView({
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              downloadCsvFile(
+                `Leave_Register_${formatIsoTodayLocal()}.csv`,
+                [
+                  'Tracking No.',
+                  'Employee Name',
+                  'Emp No.',
+                  'Department',
+                  'Position',
+                  'Leave Type',
+                  'Start Date',
+                  'End Date',
+                  'Working Days',
+                  'With Pay',
+                  'Location Detail',
+                  'Status',
+                  'Approver',
+                  'Remarks',
+                ],
+                filtered.map((l) => [
+                  l.controlNo,
+                  l.employeeName,
+                  l.empNo,
+                  l.department,
+                  l.positionTitle,
+                  l.leaveTypeLabel,
+                  l.startDate,
+                  l.endDate,
+                  l.workingDays,
+                  l.withPay ? 'Yes' : 'No',
+                  l.locationDetail || '',
+                  l.status,
+                  l.approverName,
+                  l.approverRemarks,
+                ])
+              );
+              onToast(`Exported ${filtered.length} leave record(s) to CSV.`);
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+            Export CSV
+          </button>
           <button
             type="button"
             onClick={() => setLedgerOpen(true)}

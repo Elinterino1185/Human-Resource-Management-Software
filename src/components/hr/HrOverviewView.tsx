@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  BarChart3,
   Calendar,
   CalendarClock,
   CheckCircle2,
@@ -286,6 +287,14 @@ export function HrOverviewView({
               Cloud Sync
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => onNavigate('hr-reports')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+            Reports &amp; Exports
+          </button>
           <button
             type="button"
             onClick={() => onNavigate('hr-leave')}
@@ -737,6 +746,17 @@ export function HrOverviewView({
                 <span className="flex items-center gap-2">
                   <FileCheck2 className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
                   Process Docs &amp; Publish Memos ({locatorSlips.length} locators)
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-[var(--app-ink-muted)]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('hr-reports')}
+                className="flex w-full items-center justify-between rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--app-ink)] transition-colors hover:border-teal-600/50"
+              >
+                <span className="flex items-center gap-2">
+                  <BarChart3 className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+                  HR Reports &amp; CSV Exports
                 </span>
                 <ArrowRight className="h-3.5 w-3.5 text-[var(--app-ink-muted)]" />
               </button>

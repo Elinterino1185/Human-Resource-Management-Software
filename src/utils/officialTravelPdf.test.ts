@@ -15,6 +15,7 @@ import {
   buildTravelAuthorityPdfFilename,
 } from './officialTravelPdf.ts';
 import { escapeCsvCell } from '../components/hr/SchoolHeadOversightPanels.tsx';
+import { buildCsvContent } from './csvExport.ts';
 
 const SAMPLE_HEADER: SchoolHeaderInfo = {
   schoolName: 'TINAWAGAN NATIONAL HIGH SCHOOL',
@@ -172,4 +173,8 @@ test('escapeCsvCell neutralizes formula injection and quotes RFC 4180 delimiters
   assert.equal(escapeCsvCell('@evil'), "'@evil");
   assert.equal(escapeCsvCell('Doe, "John"'), '"Doe, ""John"""');
   assert.equal(escapeCsvCell('Plain Text'), 'Plain Text');
+  assert.equal(
+    buildCsvContent(['Name', 'Note'], [['=bad', 'a,b']]),
+    '\uFEFFName,Note\r\n\'=bad,"a,b"'
+  );
 });

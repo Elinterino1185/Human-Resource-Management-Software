@@ -48,35 +48,9 @@ import {
   isApprovedForOfficialForm,
 } from '../../utils/hrRules';
 
-/**
- * Neutralize spreadsheet formula injection (leading =, +, -, @, tab, CR) and quote per RFC 4180.
- */
-export function escapeCsvCell(raw: unknown): string {
-  const s = String(raw ?? '');
-  const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-  if (/[",\r\n]/.test(neutralized)) {
-    return `"${neutralized.replace(/"/g, '""')}"`;
-  }
-  return neutralized;
-}
+import { downloadCsvFile, escapeCsvCell } from '../../utils/csvExport';
 
-export function downloadCsvFile(filename: string, headers: string[], rows: unknown[][]): void {
-  const lines = [
-    headers.map(escapeCsvCell).join(','),
-    ...rows.map((r) => r.map(escapeCsvCell).join(',')),
-  ];
-  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
+export { downloadCsvFile, escapeCsvCell };
 
 function daysUntilDate(iso: string): number | null {
   if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return null;

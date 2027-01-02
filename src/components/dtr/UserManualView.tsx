@@ -145,9 +145,9 @@ const ROLE_QUICK_STARTS: Record<
     icon: ShieldCheck,
     intro: 'Use the Admin tab on the login screen to manage 201 files, DTRs, and official payroll reports.',
     steps: [
-      { title: '1. Keep Staff & 201 Files Updated', desc: 'Upload your Excel DataSet template, manage employee portal logins, and check expiring PRC licenses or 201 scans.' },
+      { title: '1. Keep Staff & 201 Files Updated', desc: 'Upload your Excel DataSet template, manage employee portal logins, bulk-import IPCRF PDFs, and check expiring PRC licenses or 201 scans.' },
       { title: '2. Import DTRs Every Month', desc: 'Go to Import PDF DTRs, drop your PDFs, then review red late/undertime entries inside Employee Worksheets.' },
-      { title: '3. Download Form 7 & MPWRS', desc: 'Click Generate All Reports at the top-right to export clean Excel or PDF reports for both JHS and SHS.' },
+      { title: '3. Export Payroll & HR Reports', desc: 'Use Generate All Reports (Form 7, MPWRS & Transmittals) or open Reports & Exports in the sidebar to export Leave, Travel, Locator, 201/IPCRF, and Monthly DTR CSV registers.' },
     ],
     target: 'hr-overview',
     targetLabel: 'Open HR Overview',
@@ -181,7 +181,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
     targetSection: 'hr-overview',
     targetLabel: 'Open HR Overview',
     illustratedGuideId: 'three-roles',
-    keywords: ['roles', 'portal', 'employee', 'school head', 'principal', 'admin', 'login', 'beginner', 'start'],
+    keywords: ['roles', 'portal', 'employee', 'school head', 'principal', 'admin', 'login', 'beginner', 'start', 'ipcrf', 'sync', 'real-time'],
     blocks: [
       {
         heading: 'Pick the Right Sign-In Tab',
@@ -211,8 +211,12 @@ const MANUAL_SECTIONS: ManualSection[] = [
             detail: 'When HR imports monthly DTR PDFs or attaches a DTR scan to an employee worksheet, the exact uploaded DTR file is synced to the server. Teachers and staff can open My DTR → View Uploaded DTR (PDF) to read the exact uploaded DTR PDF just like School Memos, or switch between CS Form 48 PDF and Form View.',
           },
           {
-            lead: 'Dedicated IPCRF Dropzone & 201 PDF Reader',
-            detail: 'In both HR Personnel & 201 Files and the Employee Portal 201 Files tab, a dedicated IPCRF / Performance Rating dropzone card lets you drag and drop signed IPCRF PDFs or scans directly. Click View PDF (or View on any uploaded 201 document) to inspect the actual PDF in the full-screen School-Memos-style reader.',
+            lead: 'Dedicated IPCRF Sidebar View & Bulk Upload Dropzone',
+            detail: 'Both the Admin Portal and the Employee Portal now include a dedicated IPCRF section in the sidebar matching the clean layout of School Memos. Admins can drag and drop multiple IPCRF PDFs at once — the reader automatically reads Name of Employee, Review Period (converted to the matching School Year), Rater, and Position, and keeps blank Date of Review fields empty. Click View PDF to open any IPCRF in the built-in reader.',
+          },
+          {
+            lead: 'Real-Time Cross-Portal Synchronization',
+            detail: 'Admin Portal, School Head Portal, and Employee Portal stay synchronized automatically as filings, approvals, 201 updates, memos, calendars, IPCRFs, and DTRs change — with draft protection so background updates never erase active typing inside forms.',
           },
         ],
       },
@@ -230,7 +234,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
     targetSection: 'hr-locator',
     targetLabel: 'Open Locator Slips',
     illustratedGuideId: 'approval-flow',
-    keywords: ['leave', 'travel', 'locator', 'slip', 'popup', 'pop-up', 'approve', 'disapprove', 'reason', 'notification', 'alert'],
+    keywords: ['leave', 'travel', 'locator', 'slip', 'popup', 'pop-up', 'approve', 'disapprove', 'reason', 'notification', 'alert', 'district supervisor', 'psds', 'csc', 'solo parent', 'philippines'],
     blocks: [
       {
         heading: 'How to File a Request (Easy 3 Steps)',
@@ -259,6 +263,14 @@ const MANUAL_SECTIONS: ManualSection[] = [
           {
             lead: 'To Disapprove',
             detail: 'Click the red Disapproved button. A text box will appear asking for the reason — type a short, clear explanation (this is required) and click Confirm Disapprove.',
+          },
+          {
+            lead: 'Strict CSC Leave Eligibility & Form 6 Box 6.B Rules',
+            detail: 'Eligible leave types follow CSC rules based on Personnel Category (Teaching vs. Non-Teaching), Sex (Female-only Maternity, 10-Day VAWC, and Magna Carta Special Leave Benefits; Married Male-only Paternity Leave), and Solo Parent eligibility. On CS Form No. 6 Box 6.B (Details of Leave), location lines such as "Within the Philippines" or "Abroad (Specify)" remain blank unless specified by the applicant.',
+          },
+          {
+            lead: 'District Supervisor Signatory Routing for School Head / Principal Filings',
+            detail: 'Whenever the Principal or School Head is the applicant on a Leave Application, Authority to Travel, or Locator Slip, Recommending Approval automatically routes to the Public Schools District Supervisor (PSDS) configured in School Settings, and Authority to Travel final approval routes to the Schools Division Superintendent instead of self-approval.',
           },
         ],
       },
@@ -298,8 +310,8 @@ const MANUAL_SECTIONS: ManualSection[] = [
             detail: 'Issued sequentially per year (for example, 303646-LS-2026-001). Unlocks direct A4 PDF download and printing of the official DepEd Locator Slip complete with the Certification box.',
           },
           {
-            lead: 'Where the School ID comes from',
-            detail: 'Set your School ID in School Settings → School ID (Tracking Prefix). If left blank, the app falls back to your Station Code automatically. Older previously approved LA/AT/LS numbers remain valid and printable.',
+            lead: 'Official School Name & DepEd Footer on All Forms',
+            detail: 'Every printed CS Form No. 6, Authority to Travel, Locator Slip, Certificate of Employment, and Certificate of Employment With Compensation displays your full School Name (never raw JHS/SHS department codes) along with your school motto, address, email, phone, and Facebook Page from School Settings → School Profile. Set your School ID there too so official tracking numbers prefix cleanly.',
           },
           {
             lead: 'Printable Leave & Service Credit Card',
@@ -794,6 +806,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
       'retired',
       'export',
       'excel',
+      'csv',
+      'reports and exports',
+      'leave register',
       'print',
       'hide none',
     ],
@@ -830,6 +845,21 @@ const MANUAL_SECTIONS: ManualSection[] = [
             lead: 'Download one report or full workbook',
             detail:
               'Inside any report page, click its Export Excel button for that single sheet. From the Generate All Reports dropdown, you can also pick Form 7 & MPWRS Only (.xlsx) or Full Workbook + Worksheets (.xlsx).',
+          },
+        ],
+      },
+      {
+        heading: 'HR Reports & CSV Exports (Admin & School Head)',
+        points: [
+          {
+            lead: 'Open Human Resources → Reports & Exports',
+            detail:
+              'Both the Admin Portal and School Head Portal include a dedicated Reports & Exports screen. Filter by status, department (JHS, SHS, NTP), or keyword, print a clean summary, or export Excel-safe CSV files for Leave Applications, Authority to Travel, Locator Slips, Personnel & 201 Compliance, IPCRF Rating Archive, Doc Requests & 201 Updates, and Monthly DTR Attendance Summary.',
+          },
+          {
+            lead: 'Quick Export CSV buttons inside Leave, Travel & Locator views',
+            detail:
+              'Admin users can also click Export CSV directly inside Leave Applications, Authority to Travel, or Locator Slips to download the currently filtered rows in one click.',
           },
         ],
       },

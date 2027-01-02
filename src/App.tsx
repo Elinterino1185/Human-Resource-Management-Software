@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  BarChart3,
   BookOpen,
   Briefcase,
   Calendar,
@@ -98,6 +99,7 @@ import { HrLocatorSlipView } from './components/hr/HrLocatorSlipView';
 import { HrDocRequestsView } from './components/hr/HrDocRequestsView';
 import { HrSchoolIssuancesView } from './components/hr/HrSchoolIssuancesView';
 import { HrIpcrfView } from './components/hr/HrIpcrfView';
+import { HrReportsExportsView } from './components/hr/HrReportsExportsView';
 import { EmployeeSelfServiceView } from './components/hr/EmployeeSelfServiceView';
 import { SchoolHeadPortalView } from './components/hr/SchoolHeadPortalView';
 import { HrCloudSyncModal } from './components/hr/HrCloudSyncModal';
@@ -244,6 +246,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { id: 'hr-memos', label: 'School Memos', icon: Megaphone },
       { id: 'hr-calendars', label: 'School Calendars', icon: Calendar },
       { id: 'hr-ipcrf', label: 'IPCRF', icon: Award },
+      { id: 'hr-reports', label: 'Reports & Exports', icon: BarChart3 },
     ],
   },
   {
@@ -3599,6 +3602,42 @@ export default function App() {
                 onDocumentDeleted={(id) =>
                   setHrDocuments((prev) => prev.filter((d) => d.id !== id))
                 }
+                onToast={showToast}
+              />
+            )}
+
+            {section === 'hr-reports' && (
+              <HrReportsExportsView
+                employees={employees}
+                summaries={summaries}
+                settings={settings}
+                month={month}
+                year={year}
+                personnelRecords={hrPersonnel}
+                documents={hrDocuments}
+                leaveApplications={hrLeaves}
+                travelAuthorities={hrTravels}
+                locatorSlips={hrLocators}
+                docRequests={hrDocRequests}
+                profileUpdates={hrProfileUpdates}
+                onNavigate={(sec) => {
+                  if (sec !== 'import-dtr') setPdfTargetEmployeeId(null);
+                  setSection(sec);
+                }}
+                onExportAllReportsPdf={() => void handleExportAllReportsPdf(false)}
+                onExportAllReportsExcel={() => handleExportAllReportsExcel(false)}
+                onExportForm7AndMpwrs={() => handleExportForm7AndMpwrs(false)}
+                onExportWorkbook={handleExportWorkbook}
+                onDownloadDataSetTemplate={() => {
+                  void exportDataSetTemplateExcel()
+                    .then(() => {
+                      showToast('Downloaded updated Employees DataSet Template.xlsx (includes HR/201 columns AM–BG)');
+                    })
+                    .catch(() => {
+                      showToast('Unable to generate the DataSet template right now.');
+                    });
+                }}
+                onDownloadSqliteDb={() => void handleDownloadSqliteBackup()}
                 onToast={showToast}
               />
             )}

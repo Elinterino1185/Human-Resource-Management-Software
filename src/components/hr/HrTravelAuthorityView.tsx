@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  Download,
   Plane,
   Printer,
   Search,
@@ -31,6 +32,7 @@ import {
   HR_TRAVEL_TYPES,
   resolveOfficialSchoolName,
 } from '../../utils/hrRules';
+import { downloadCsvFile, formatIsoTodayLocal } from '../../utils/csvExport';
 import {
   checkHrFilingOverlap,
   createHrTravelAuthority,
@@ -336,14 +338,61 @@ export function HrTravelAuthorityView({
             Prepare, endorse, approve, print, and post Official Business travel dates to employee DTR worksheets.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNewModal}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
-        >
-          <Plane className="h-3.5 w-3.5" />
-          New Travel Request
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              downloadCsvFile(
+                `Travel_Authority_Register_${formatIsoTodayLocal()}.csv`,
+                [
+                  'Tracking No.',
+                  'Employee Name',
+                  'Department',
+                  'Position',
+                  'Scope',
+                  'Type',
+                  'Destination',
+                  'Purpose',
+                  'Start Date',
+                  'End Date',
+                  'Fund Source',
+                  'Est. Expense',
+                  'Status',
+                  'Approver',
+                ],
+                filtered.map((t) => [
+                  t.controlNo,
+                  t.employeeName,
+                  t.department,
+                  t.positionTitle,
+                  t.travelScope,
+                  t.travelType,
+                  t.destination,
+                  t.purpose,
+                  t.startDate,
+                  t.endDate,
+                  t.fundSource,
+                  t.estimatedExpense,
+                  t.status,
+                  t.approverName,
+                ])
+              );
+              onToast(`Exported ${filtered.length} travel record(s) to CSV.`);
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--app-ink)] transition-colors hover:border-teal-600/60 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8]" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={openNewModal}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-[#f3faf7] transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
+          >
+            <Plane className="h-3.5 w-3.5" />
+            New Travel Request
+          </button>
+        </div>
       </div>
 
       {/* Filters */}

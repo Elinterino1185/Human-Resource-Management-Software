@@ -6,6 +6,7 @@ import {
 } from '../types/dtr';
 import { authFetch } from './adminAuth';
 import { decodeSafeDtrSourceFile } from './dtrFileStore';
+import { broadcastPortalSync } from './portalBroadcast';
 
 export interface SqliteDbStats {
   dbEngine: 'sqlite';
@@ -62,6 +63,7 @@ export async function syncWorkspaceToSqlite(params: {
     res,
     'Could not save workspace to SQLite.'
   );
+  broadcastPortalSync('dtr_workspace');
   return data.dbStats;
 }
 
@@ -94,6 +96,7 @@ export async function syncMonthSheetsToSqlite(
     res,
     'Could not save monthly attendance sheets to SQLite.'
   );
+  broadcastPortalSync('dtr_workspace');
   return data.dbStats;
 }
 
@@ -113,6 +116,7 @@ export async function syncAllSheetsToSqlite(
     res,
     'Could not sync attendance sheets to SQLite.'
   );
+  broadcastPortalSync('dtr_workspace');
   return data.dbStats;
 }
 
@@ -218,6 +222,7 @@ export async function uploadSqliteDatabaseBase64(
     res,
     'Could not restore that SQLite database backup.'
   );
+  broadcastPortalSync('all');
   return data.dbStats;
 }
 
@@ -276,6 +281,7 @@ export async function uploadDtrSourceFileToServer(
     linkRes,
     'Could not link DTR source file.'
   );
+  broadcastPortalSync('dtr_workspace');
   return Number(linked.updated || entries.length);
 }
 

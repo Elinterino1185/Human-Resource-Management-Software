@@ -152,6 +152,15 @@ function mapPersonnel(row: SqlRow): HrPersonnelRecord {
     emergencyContactRelation: str(row['emergency_contact_relation']),
     emergencyContactPhone: str(row['emergency_contact_phone']),
     notes: str(row['notes']),
+    gender: (['male', 'female', 'unspecified'].includes(str(row['gender']))
+      ? str(row['gender'])
+      : 'unspecified') as HrPersonnelRecord['gender'],
+    civilStatus: (['single', 'married', 'widowed', 'separated', 'unspecified'].includes(
+      str(row['civil_status'])
+    )
+      ? str(row['civil_status'])
+      : 'unspecified') as HrPersonnelRecord['civilStatus'],
+    isSoloParent: Boolean(Number(row['is_solo_parent'])),
     updatedAt: str(row['updated_at']) || undefined,
   };
 }
@@ -349,8 +358,8 @@ function upsertPersonnelStmt(
        prc_license_no, prc_expiry_date, highest_education, eligibility,
        blood_type, mobile_number, email, residential_address,
        emergency_contact_name, emergency_contact_relation, emergency_contact_phone,
-       notes, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       notes, gender, civil_status, is_solo_parent, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(employee_key) DO UPDATE SET
        emp_no = excluded.emp_no,
        full_name = excluded.full_name,
@@ -378,6 +387,9 @@ function upsertPersonnelStmt(
        emergency_contact_relation = excluded.emergency_contact_relation,
        emergency_contact_phone = excluded.emergency_contact_phone,
        notes = excluded.notes,
+       gender = excluded.gender,
+       civil_status = excluded.civil_status,
+       is_solo_parent = excluded.is_solo_parent,
        updated_at = excluded.updated_at`,
     [
       record.employeeKey,
@@ -407,6 +419,9 @@ function upsertPersonnelStmt(
       record.emergencyContactRelation,
       record.emergencyContactPhone,
       record.notes,
+      record.gender || 'unspecified',
+      record.civilStatus || 'unspecified',
+      record.isSoloParent ? 1 : 0,
       nowIso,
     ]
   );
@@ -648,6 +663,71 @@ export async function updateHr201DocumentStatusSqlite(
   return mapDoc(updated);
 }
 
+export async function updateHr201DocumentMetadataSqlite(
+  id: number,
+  patch: {
+    employeeKey?: string;
+    employeeName?: string;
+    documentTitle?: string;
+    documentNumber?: string;
+    dateIssued?: string;
+    expiryDate?: string;
+    remarks?: string;
+  }
+): Promise<Hr201Document | null> {
+  const db = await getSqliteDbHandle();
+  const existing = oneRow(db, 'SELECT id FROM hr_201_documents WHERE id = ?', [id]);
+  if (!existing) return null;
+
+  const sets: string[] = [];
+  const vals: (string | number | null)[] = [];
+  if (patch.employeeKey !== undefined) {
+    sets.push('employee_key = ?');
+    vals.push(patch.employeeKey);
+  }
+  if (patch.employeeName !== undefined) {
+    sets.push('employee_name = ?');
+    vals.push(patch.employeeName);
+  }
+  if (patch.documentTitle !== undefined) {
+    sets.push('document_title = ?');
+    vals.push(patch.documentTitle);
+  }
+  if (patch.documentNumber !== undefined) {
+    sets.push('document_number = ?');
+    vals.push(patch.documentNumber);
+  }
+  if (patch.dateIssued !== undefined) {
+    sets.push('date_issued = ?');
+    vals.push(patch.dateIssued);
+  }
+  if (patch.expiryDate !== undefined) {
+    sets.push('expiry_date = ?');
+    vals.push(patch.expiryDate);
+  }
+  if (patch.remarks !== undefined) {
+    sets.push('remarks = ?');
+    vals.push(patch.remarks);
+  }
+
+  if (sets.length > 0) {
+    vals.push(id);
+    runStmt(db, `UPDATE hr_201_documents SET ${sets.join(', ')} WHERE id = ?`, vals);
+    commitSqliteChanges();
+  }
+
+  const updated = oneRow(
+    db,
+    `SELECT id, employee_key, employee_name, category, document_title, document_number,
+            date_issued, expiry_date, file_name, mime_type, file_size_bytes,
+            (length(file_data_url) > 0) AS has_file,
+            verification_status, remarks, uploaded_by, created_at
+     FROM hr_201_documents WHERE id = ?`,
+    [id]
+  );
+  return updated ? mapDoc(updated) : null;
+}
+
 export async function deleteHr201DocumentSqlite(id: number): Promise<boolean> {
   const db = await getSqliteDbHandle();
   const existing = oneRow(db, 'SELECT id, file_data_url FROM hr_201_documents WHERE id = ?', [id]);
@@ -681,6 +761,8 @@ export async function createHrLeaveApplicationSqlite(input: {
   workingDays: number;
   commutation: 'Not Requested' | 'Requested';
   locationDetail: string;
+  leaveDetailOption?: string;
+  sickIllness?: string;
   reason: string;
   creditBalanceAtFiling: number;
 }): Promise<HrLeaveApplication> {
@@ -696,9 +778,10 @@ export async function createHrLeaveApplicationSqlite(input: {
       `INSERT INTO hr_leave_applications (
          control_no, employee_key, employee_name, emp_no, department, position_title,
          monthly_salary, leave_type_id, leave_type_label, with_pay, date_filed,
-         start_date, end_date, working_days, commutation, location_detail, reason,
+         start_date, end_date, working_days, commutation, location_detail,
+         leave_detail_option, sick_illness, reason,
          credit_balance_at_filing, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
       [
         `TMP-AL-${randomUUID()}`,
         input.employeeKey,
@@ -716,6 +799,8 @@ export async function createHrLeaveApplicationSqlite(input: {
         input.workingDays,
         input.commutation,
         input.locationDetail,
+        input.leaveDetailOption || '',
+        input.sickIllness || '',
         input.reason,
         input.creditBalanceAtFiling,
         nowIso,
@@ -808,12 +893,14 @@ export async function createHrTravelAuthoritySqlite(input: {
   empNo: string;
   department: string;
   positionTitle: string;
+  permanentStation?: string;
   accompanyingPersonnel: HrTravelAccompanyingPerson[];
   dateFiled: string;
   travelScope: HrTravelScope;
   travelType: HrTravelType;
   destination: string;
   venue: string;
+  hostOfActivity?: string;
   purpose: string;
   memoReference: string;
   startDate: string;
@@ -822,6 +909,7 @@ export async function createHrTravelAuthoritySqlite(input: {
   fundSource: HrTravelFundSource;
   estimatedExpense: number;
   itineraryNotes: string;
+  recommendingAuthority?: string;
 }): Promise<HrTravelAuthority> {
   const db = await getSqliteDbHandle();
   const year = Number(input.dateFiled.slice(0, 4)) || new Date().getFullYear();
@@ -834,10 +922,10 @@ export async function createHrTravelAuthoritySqlite(input: {
       db,
       `INSERT INTO hr_travel_authorities (
          control_no, employee_key, employee_name, emp_no, department, position_title,
-         accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
-         venue, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
-         estimated_expense, itinerary_notes, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+         permanent_station, accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
+         venue, host_of_activity, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
+         estimated_expense, itinerary_notes, recommending_authority, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
       [
         `TMP-AT-${randomUUID()}`,
         input.employeeKey,
@@ -845,12 +933,14 @@ export async function createHrTravelAuthoritySqlite(input: {
         input.empNo,
         input.department || 'JHS',
         input.positionTitle,
+        input.permanentStation || '',
         JSON.stringify(input.accompanyingPersonnel || []),
         input.dateFiled,
         input.travelScope,
         input.travelType,
         input.destination,
         input.venue,
+        input.hostOfActivity || '',
         input.purpose,
         input.memoReference,
         input.startDate,
@@ -859,6 +949,7 @@ export async function createHrTravelAuthoritySqlite(input: {
         input.fundSource,
         input.estimatedExpense,
         input.itineraryNotes,
+        input.recommendingAuthority || '',
         nowIso,
         nowIso,
       ]
@@ -1364,6 +1455,15 @@ export async function applySyncSnapshotToSqlite(payload: {
           emergencyContactRelation: s(p.emergencyContactRelation, 80),
           emergencyContactPhone: s(p.emergencyContactPhone, 40),
           notes: s(p.notes, 1000),
+          gender: (['male', 'female', 'unspecified'].includes(s(p.gender, 20))
+            ? s(p.gender, 20)
+            : 'unspecified') as HrPersonnelRecord['gender'],
+          civilStatus: (['single', 'married', 'widowed', 'separated', 'unspecified'].includes(
+            s(p.civilStatus, 20)
+          )
+            ? s(p.civilStatus, 20)
+            : 'unspecified') as HrPersonnelRecord['civilStatus'],
+          isSoloParent: Boolean(p.isSoloParent),
         },
         nowIso
       );
@@ -1520,10 +1620,11 @@ export async function applySyncSnapshotToSqlite(payload: {
           `INSERT INTO hr_leave_applications (
              control_no, employee_key, employee_name, emp_no, department, position_title,
              monthly_salary, leave_type_id, leave_type_label, with_pay, date_filed,
-             start_date, end_date, working_days, commutation, location_detail, reason,
+             start_date, end_date, working_days, commutation, location_detail,
+             leave_detail_option, sick_illness, reason,
              credit_balance_at_filing, status, approver_name, approver_remarks,
              decided_at, posted_to_dtr, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             controlNo,
             employeeKey,
@@ -1541,6 +1642,8 @@ export async function applySyncSnapshotToSqlite(payload: {
             Number(l.workingDays) || 1,
             l.commutation === 'Requested' ? 'Requested' : 'Not Requested',
             s(l.locationDetail, 200),
+            s(l.leaveDetailOption, 60),
+            s(l.sickIllness, 240),
             s(l.reason, 800),
             Number(l.creditBalanceAtFiling) || 0,
             status,
@@ -1602,11 +1705,11 @@ export async function applySyncSnapshotToSqlite(payload: {
           db,
           `INSERT INTO hr_travel_authorities (
              control_no, employee_key, employee_name, emp_no, department, position_title,
-             accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
-             venue, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
-             estimated_expense, itinerary_notes, status, approver_name, approver_remarks,
+             permanent_station, accompanying_personnel_json, date_filed, travel_scope, travel_type, destination,
+             venue, host_of_activity, purpose, memo_reference, start_date, end_date, estimated_days, fund_source,
+             estimated_expense, itinerary_notes, recommending_authority, status, approver_name, approver_remarks,
              decided_at, posted_to_dtr, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             controlNo,
             employeeKey,
@@ -1614,12 +1717,14 @@ export async function applySyncSnapshotToSqlite(payload: {
             s(t.empNo, 80),
             s(t.department, 40) || 'JHS',
             s(t.positionTitle, 140),
+            s(t.permanentStation, 180),
             JSON.stringify(accompanying),
             isValidIsoDate(s(t.dateFiled, 20)) ? s(t.dateFiled, 20) : nowIso.slice(0, 10),
             s(t.travelScope, 60) || 'Within Division',
             s(t.travelType, 60) || 'Official Business',
             s(t.destination, 200),
             s(t.venue, 200),
+            s(t.hostOfActivity, 180),
             s(t.purpose, 800),
             s(t.memoReference, 140),
             isValidIsoDate(s(t.startDate, 20)) ? s(t.startDate, 20) : nowIso.slice(0, 10),
@@ -1628,6 +1733,7 @@ export async function applySyncSnapshotToSqlite(payload: {
             s(t.fundSource, 80) || 'School MOOE',
             Number(t.estimatedExpense) || 0,
             s(t.itineraryNotes, 600),
+            s(t.recommendingAuthority, 140),
             status,
             s(t.approverName, 140),
             s(t.approverRemarks, 500),

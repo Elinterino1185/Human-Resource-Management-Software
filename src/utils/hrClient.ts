@@ -1,4 +1,9 @@
-import { authFetch } from './adminAuth';
+import { authFetch, getAdminToken } from './adminAuth';
+import {
+  broadcastPortalSync,
+  subscribeAuthenticatedSseStream,
+  type PortalBroadcastDomain,
+} from './portalBroadcast';
 import type {
   FilingConflictItem,
   Hr201CategoryId,
@@ -88,6 +93,7 @@ export async function saveHrPersonnel(
     res,
     'Unable to save personnel record.'
   );
+  broadcastPortalSync('personnel', employeeKey);
   return data.item;
 }
 
@@ -99,10 +105,12 @@ export async function saveHrPersonnelBulk(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ items: records }),
   });
-  return readJson<{ items: HrPersonnelRecord[]; count: number }>(
+  const data = await readJson<{ items: HrPersonnelRecord[]; count: number }>(
     res,
     'Unable to sync personnel records.'
   );
+  broadcastPortalSync('personnel');
+  return data;
 }
 
 export async function fetchHr201Documents(employeeKey?: string): Promise<Hr201Document[]> {
@@ -137,6 +145,7 @@ export async function uploadHr201Document(input: {
     res,
     'Unable to save 201 document.'
   );
+  broadcastPortalSync('documents', input.employeeKey);
   return data.item;
 }
 
@@ -154,12 +163,39 @@ export async function verifyHr201Document(
     res,
     'Unable to update verification status.'
   );
+  broadcastPortalSync('documents', data.item.employeeKey);
+  return data.item;
+}
+
+export async function updateHr201Document(
+  id: number,
+  patch: {
+    employeeKey?: string;
+    employeeName?: string;
+    documentTitle?: string;
+    documentNumber?: string;
+    dateIssued?: string;
+    expiryDate?: string;
+    remarks?: string;
+  }
+): Promise<Hr201Document> {
+  const res = await authFetch(`/api/hr/documents/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const data = await readJson<{ item: Hr201Document }>(
+    res,
+    'Unable to update document details.'
+  );
+  broadcastPortalSync('documents', data.item.employeeKey);
   return data.item;
 }
 
 export async function deleteHr201Document(id: number): Promise<void> {
   const res = await authFetch(`/api/hr/documents/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete document.');
+  broadcastPortalSync('documents');
 }
 
 export async function downloadHr201DocumentFile(doc: Hr201Document): Promise<void> {
@@ -206,6 +242,16 @@ export async function fetchHr201DocumentBlobUrl(
   };
 }
 
+export async function fetchHr201DocumentArrayBuffer(doc: Hr201Document): Promise<ArrayBuffer> {
+  const res = await authFetch(`/api/hr/documents/${doc.id}/download?inline=1`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error('Unable to read stored PDF file.');
+  }
+  return res.arrayBuffer();
+}
+
 export async function fetchHrLeaveApplications(): Promise<HrLeaveApplication[]> {
   const res = await authFetch('/api/hr/leaves', { cache: 'no-store' });
   const data = await readJson<{ items: HrLeaveApplication[] }>(
@@ -231,6 +277,8 @@ export async function createHrLeaveApplication(input: {
   workingDays: number;
   commutation: 'Not Requested' | 'Requested';
   locationDetail: string;
+  leaveDetailOption?: string;
+  sickIllness?: string;
   reason: string;
   creditBalanceAtFiling: number;
   confirmSupersede?: boolean;
@@ -244,6 +292,7 @@ export async function createHrLeaveApplication(input: {
     res,
     'Unable to file leave application.'
   );
+  broadcastPortalSync('leaves', input.employeeKey);
   return data.item;
 }
 
@@ -265,12 +314,14 @@ export async function updateHrLeaveStatus(
     res,
     'Unable to update leave status.'
   );
+  broadcastPortalSync('leaves', data.item.employeeKey);
   return data.item;
 }
 
 export async function deleteHrLeaveApplication(id: number): Promise<void> {
   const res = await authFetch(`/api/hr/leaves/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete leave application.');
+  broadcastPortalSync('leaves');
 }
 
 export async function fetchHrTravelAuthorities(): Promise<HrTravelAuthority[]> {
@@ -288,12 +339,14 @@ export async function createHrTravelAuthority(input: {
   empNo: string;
   department: string;
   positionTitle: string;
+  permanentStation?: string;
   accompanyingPersonnel: HrTravelAccompanyingPerson[];
   dateFiled: string;
   travelScope: HrTravelScope;
   travelType: HrTravelType;
   destination: string;
   venue: string;
+  hostOfActivity?: string;
   purpose: string;
   memoReference: string;
   startDate: string;
@@ -313,6 +366,7 @@ export async function createHrTravelAuthority(input: {
     res,
     'Unable to file authority to travel.'
   );
+  broadcastPortalSync('travels', input.employeeKey);
   return data.item;
 }
 
@@ -334,12 +388,14 @@ export async function updateHrTravelStatus(
     res,
     'Unable to update authority to travel.'
   );
+  broadcastPortalSync('travels', data.item.employeeKey);
   return data.item;
 }
 
 export async function deleteHrTravelAuthority(id: number): Promise<void> {
   const res = await authFetch(`/api/hr/travels/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete authority to travel.');
+  broadcastPortalSync('travels');
 }
 
 export async function fetchHrEmployeeAccounts(): Promise<HrEmployeeAccount[]> {
@@ -374,6 +430,7 @@ export async function saveHrEmployeeAccount(
     res,
     'Unable to save employee portal account.'
   );
+  broadcastPortalSync('accounts', employeeKey);
   return data.item;
 }
 
@@ -382,6 +439,7 @@ export async function deleteHrEmployeeAccount(employeeKey: string): Promise<void
     method: 'DELETE',
   });
   await readJson<{ ok: boolean }>(res, 'Unable to delete employee portal account.');
+  broadcastPortalSync('accounts', employeeKey);
 }
 
 export async function testRemotePortalSync(input: {
@@ -469,12 +527,14 @@ export async function createHrLocatorSlip(input: {
     res,
     'Unable to create locator slip.'
   );
+  broadcastPortalSync('locators', input.employeeKey);
   return data.item;
 }
 
 export async function deleteHrLocatorSlip(id: number): Promise<void> {
   const res = await authFetch(`/api/hr/locators/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete locator slip.');
+  broadcastPortalSync('locators');
 }
 
 export async function updateHrLocatorStatus(
@@ -495,6 +555,7 @@ export async function updateHrLocatorStatus(
     res,
     'Unable to update locator status.'
   );
+  broadcastPortalSync('locators', data.item.employeeKey);
   return data.item;
 }
 
@@ -543,12 +604,14 @@ export async function updateHrDocRequestStatus(
     res,
     'Unable to update document request.'
   );
+  broadcastPortalSync('doc_requests', data.item.employeeKey);
   return data.item;
 }
 
 export async function deleteHrDocRequest(id: number): Promise<void> {
   const res = await authFetch(`/api/hr/doc-requests/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete document request.');
+  broadcastPortalSync('doc_requests');
 }
 
 export async function downloadHrDocRequestAttachment(
@@ -596,12 +659,17 @@ export async function updateHrProfileUpdateStatus(
     res,
     'Unable to update profile correction request.'
   );
+  broadcastPortalSync('profile_updates', data.item.employeeKey);
+  if (payload.status === 'Approved') {
+    broadcastPortalSync('personnel', data.item.employeeKey);
+  }
   return data.item;
 }
 
 export async function deleteHrProfileUpdate(id: number): Promise<void> {
   const res = await authFetch(`/api/hr/profile-updates/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete profile correction request.');
+  broadcastPortalSync('profile_updates');
 }
 
 export async function fetchHrSchoolMemos(): Promise<HrSchoolMemoItem[]> {
@@ -665,6 +733,7 @@ export async function createHrSchoolMemo(input: {
     res,
     'Unable to publish school memorandum.'
   );
+  broadcastPortalSync('memos');
   return data.item;
 }
 
@@ -689,12 +758,14 @@ export async function updateHrSchoolMemo(
     res,
     'Unable to update school issuance.'
   );
+  broadcastPortalSync('memos');
   return data.item;
 }
 
 export async function deleteHrSchoolMemo(id: number): Promise<void> {
   const res = await authFetch(`/api/hr/memos/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete school memorandum.');
+  broadcastPortalSync('memos');
 }
 
 export async function fetchHrMemoBlobUrl(
@@ -737,8 +808,26 @@ export async function fetchHrMemoReads(): Promise<
   return data.items || [];
 }
 
+export interface HrPortalSyncEvent {
+  type: 'sync_update' | 'heartbeat';
+  domain?: PortalBroadcastDomain;
+  action?: string;
+  employeeKey?: string;
+  id?: number | string;
+  sourcePortal?: string;
+  timestamp: string;
+}
 
-
-
-
-
+export function subscribeHrPortalStream(handlers: {
+  onSyncEvent: (evt: HrPortalSyncEvent) => void;
+}): () => void {
+  return subscribeAuthenticatedSseStream<HrPortalSyncEvent>({
+    url: '/api/hr/events',
+    getToken: getAdminToken,
+    onEvent: (evt) => {
+      if (evt.type === 'sync_update') {
+        handlers.onSyncEvent(evt);
+      }
+    },
+  });
+}

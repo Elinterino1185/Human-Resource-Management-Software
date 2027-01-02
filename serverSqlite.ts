@@ -91,6 +91,9 @@ function ensureSchema(db: Database): void {
       emergency_contact_relation TEXT NOT NULL DEFAULT '',
       emergency_contact_phone TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
+      gender TEXT NOT NULL DEFAULT 'unspecified',
+      civil_status TEXT NOT NULL DEFAULT 'unspecified',
+      is_solo_parent INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
 
@@ -335,6 +338,12 @@ function ensureSchema(db: Database): void {
       }
     }
   };
+
+  ensureColumns('hr_personnel_records', [
+    ['gender', "TEXT NOT NULL DEFAULT 'unspecified'"],
+    ['civil_status', "TEXT NOT NULL DEFAULT 'unspecified'"],
+    ['is_solo_parent', 'INTEGER NOT NULL DEFAULT 0'],
+  ]);
 
   ensureColumns('hr_leave_applications', [
     ['leave_detail_option', "TEXT NOT NULL DEFAULT ''"],

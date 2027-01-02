@@ -21,7 +21,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type { SchoolEmployee } from '../../types/dtr';
+import type { CivilStatus, Gender, SchoolEmployee } from '../../types/dtr';
 import type {
   Hr201CategoryId,
   Hr201Document,
@@ -58,6 +58,7 @@ import {
 import { DEFAULT_CLOUD_PORTAL_URL, validateSyncServerUrl } from '../../utils/hrSyncRules';
 import { PortalQrModal } from './PortalQrModal';
 import { DocumentPdfReaderModal } from './DocumentPdfReaderModal';
+import { readIpcrfFile } from '../../utils/ipcrfReader';
 
 interface HrPersonnel201ViewProps {
   employees: SchoolEmployee[];
@@ -119,6 +120,9 @@ function emptyRecord(person: RosterPerson): Omit<HrPersonnelRecord, 'id' | 'upda
     emergencyContactRelation: '',
     emergencyContactPhone: '',
     notes: '',
+    gender: 'unspecified',
+    civilStatus: 'unspecified',
+    isSoloParent: false,
   };
 }
 
@@ -313,40 +317,69 @@ export function HrPersonnel201View({
     emergencyContactRelation: '',
     emergencyContactPhone: '',
     notes: '',
+    gender: 'unspecified',
+    civilStatus: 'unspecified',
+    isSoloParent: false,
   }));
 
+  const prevSelectedKeyRef = useRef<string>('');
+  const prevSavedUpdatedAtRef = useRef<string>('');
+  const prevSavedAcctSigRef = useRef<string>('');
+
   useEffect(() => {
-    setProfileError(null);
-    setAcctError(null);
-    setAcctNewPassword('');
-    setIpcrfFileName('');
-    setIpcrfFileDataUrl('');
-    setIpcrfError(null);
     if (!selectedPerson) return;
     const saved = recordsByKey.get(selectedPerson.employeeKey);
-    if (saved) {
-      const { id: _id, updatedAt: _u, ...rest } = saved;
-      setDraft(rest);
-    } else {
-      setDraft(emptyRecord(selectedPerson));
-    }
     const existingAcct = portalAccounts.find((a) => a.employeeKey === selectedPerson.employeeKey);
-    if (existingAcct) {
-      setAcctUsername(existingAcct.username);
-      setAcctGoogleEmail(existingAcct.googleEmail);
-      setAcctActive(existingAcct.active);
-      setAcctMustChange(existingAcct.mustChangePassword);
-    } else {
-      setAcctUsername(
-        suggestEmployeeUsername(
-          selectedPerson.empNo,
-          selectedPerson.fullName,
-          selectedPerson.employeeKey
-        )
-      );
-      setAcctGoogleEmail(saved?.email || selectedPerson.email || '');
-      setAcctActive(true);
-      setAcctMustChange(true);
+    const selectionChanged = prevSelectedKeyRef.current !== selectedPerson.employeeKey;
+    const savedStamp = saved?.updatedAt || (saved ? 'present' : 'none');
+    const acctSig = existingAcct
+      ? `${existingAcct.username}|${existingAcct.googleEmail}|${existingAcct.active}|${existingAcct.mustChangePassword}`
+      : 'none';
+
+    if (selectionChanged) {
+      prevSelectedKeyRef.current = selectedPerson.employeeKey;
+      setProfileError(null);
+      setAcctError(null);
+      setAcctNewPassword('');
+      setIpcrfFileName('');
+      setIpcrfFileDataUrl('');
+      setIpcrfError(null);
+    }
+
+    if (selectionChanged || prevSavedUpdatedAtRef.current !== savedStamp) {
+      prevSavedUpdatedAtRef.current = savedStamp;
+      if (saved) {
+        const { id: _id, updatedAt: _u, ...rest } = saved;
+        setDraft({
+          ...rest,
+          gender: rest.gender || 'unspecified',
+          civilStatus: rest.civilStatus || 'unspecified',
+          isSoloParent: Boolean(rest.isSoloParent),
+        });
+      } else {
+        setDraft(emptyRecord(selectedPerson));
+      }
+    }
+
+    if (selectionChanged || prevSavedAcctSigRef.current !== acctSig) {
+      prevSavedAcctSigRef.current = acctSig;
+      if (existingAcct) {
+        setAcctUsername(existingAcct.username);
+        setAcctGoogleEmail(existingAcct.googleEmail);
+        setAcctActive(existingAcct.active);
+        setAcctMustChange(existingAcct.mustChangePassword);
+      } else {
+        setAcctUsername(
+          suggestEmployeeUsername(
+            selectedPerson.empNo,
+            selectedPerson.fullName,
+            selectedPerson.employeeKey
+          )
+        );
+        setAcctGoogleEmail(saved?.email || selectedPerson.email || '');
+        setAcctActive(true);
+        setAcctMustChange(true);
+      }
     }
   }, [selectedPerson, recordsByKey, portalAccounts]);
 
@@ -488,6 +521,9 @@ export function HrPersonnel201View({
         emergencyContactRelation: '',
         emergencyContactPhone: '',
         notes: '',
+        gender: 'unspecified',
+        civilStatus: 'unspecified',
+        isSoloParent: false,
       });
       onPersonnelSaved(saved);
       setSelectedKey(saved.employeeKey);
@@ -631,25 +667,25 @@ export function HrPersonnel201View({
     }
   };
 
-  const handleIpcrfFileSelected = (file: File | undefined) => {
+  const handleIpcrfFileSelected = async (file: File | undefined) => {
     setIpcrfError(null);
     if (!file) return;
     if (file.size > MAX_201_FILE_BYTES) {
       setIpcrfError(`File exceeds ${MAX_201_FILE_MB} MB maximum upload size.`);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      const check = validate201FileDataUrl(dataUrl);
-      if (!check.ok) {
-        setIpcrfError(check.error || 'Unsupported file type.');
-        return;
-      }
-      setIpcrfFileName(file.name);
-      setIpcrfFileDataUrl(dataUrl);
-    };
-    reader.readAsDataURL(file);
+    try {
+      const parsed = await readIpcrfFile(file, [], {
+        fallbackTitle: 'IPCRF / Performance Rating',
+      });
+      setIpcrfFileName(parsed.fileName);
+      setIpcrfFileDataUrl(parsed.fileDataUrl);
+      if (parsed.documentTitle) setIpcrfTitle(parsed.documentTitle);
+      setIpcrfDocNo(parsed.documentNumber || '');
+      setIpcrfDateIssued(parsed.dateReviewed || '');
+    } catch (err) {
+      setIpcrfError(err instanceof Error ? err.message : 'Unsupported file type.');
+    }
   };
 
   const handleIpcrfSubmit = async (e: React.FormEvent) => {
@@ -728,7 +764,12 @@ export function HrPersonnel201View({
             fields: {},
           },
           key,
-          existing
+          existing,
+          {
+            gender: emp.gender,
+            civilStatus: emp.civilStatus,
+            isSoloParent: emp.isSoloParent,
+          }
         );
       });
       const res = await saveHrPersonnelBulk(payload);
@@ -1071,6 +1112,46 @@ export function HrPersonnel201View({
                           <option value="JHS">JHS</option>
                           <option value="SHS">SHS</option>
                           <option value="NTP">NTP</option>
+                        </select>
+                      </Field>
+                      <Field label="Sex (CSC Leave Eligibility)">
+                        <select
+                          value={draft.gender || 'unspecified'}
+                          onChange={(e) =>
+                            setDraft({ ...draft, gender: e.target.value as Gender })
+                          }
+                          className={inputCls}
+                        >
+                          <option value="unspecified">Unspecified</option>
+                          <option value="female">Female</option>
+                          <option value="male">Male</option>
+                        </select>
+                      </Field>
+                      <Field label="Civil Status">
+                        <select
+                          value={draft.civilStatus || 'unspecified'}
+                          onChange={(e) =>
+                            setDraft({ ...draft, civilStatus: e.target.value as CivilStatus })
+                          }
+                          className={inputCls}
+                        >
+                          <option value="unspecified">Unspecified</option>
+                          <option value="single">Single</option>
+                          <option value="married">Married</option>
+                          <option value="widowed">Widowed</option>
+                          <option value="separated">Separated</option>
+                        </select>
+                      </Field>
+                      <Field label="Solo Parent (RA 8972 / 11861)">
+                        <select
+                          value={draft.isSoloParent ? 'yes' : 'no'}
+                          onChange={(e) =>
+                            setDraft({ ...draft, isSoloParent: e.target.value === 'yes' })
+                          }
+                          className={inputCls}
+                        >
+                          <option value="no">No</option>
+                          <option value="yes">Yes — Solo Parent Eligible</option>
                         </select>
                       </Field>
                     </div>

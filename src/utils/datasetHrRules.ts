@@ -1,3 +1,4 @@
+import type { CivilStatus, Gender } from '../types/dtr.ts';
 import type { HrPersonnelRecord } from '../types/hr.ts';
 import { HR_EMPLOYMENT_STATUSES, isValidIsoDate } from './hrRules.ts';
 
@@ -389,7 +390,12 @@ export function buildStableHrEmployeeKey(
 export function mergeHrPersonnelFromDataSetRow(
   row: PartialDataSetHrRow,
   employeeKey: string,
-  existing?: HrPersonnelRecord | null
+  existing?: HrPersonnelRecord | null,
+  qualifiers?: {
+    gender?: Gender;
+    civilStatus?: CivilStatus;
+    isSoloParent?: boolean;
+  }
 ): Omit<HrPersonnelRecord, 'id' | 'updatedAt'> {
   const pick = (key: DataSetHrFieldKey, fallback = ''): string => {
     const incoming = row.fields[key]?.trim() ?? '';
@@ -426,5 +432,8 @@ export function mergeHrPersonnelFromDataSetRow(
     emergencyContactRelation: pick('emergencyContactRelation'),
     emergencyContactPhone: pick('emergencyContactPhone'),
     notes: pick('notes'),
+    gender: qualifiers?.gender || existing?.gender || 'unspecified',
+    civilStatus: qualifiers?.civilStatus || existing?.civilStatus || 'unspecified',
+    isSoloParent: qualifiers?.isSoloParent ?? existing?.isSoloParent ?? false,
   };
 }

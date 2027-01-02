@@ -7,7 +7,9 @@ import {
   Eye,
   FileUp,
   Loader2,
+  Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   X,
@@ -25,10 +27,14 @@ import {
 import {
   deleteHr201Document,
   downloadHr201DocumentFile,
+  fetchHr201DocumentArrayBuffer,
   fetchHr201DocumentBlobUrl,
+  updateHr201Document,
   uploadHr201Document,
   verifyHr201Document,
 } from '../../utils/hrClient';
+import { extractIpcrfPeriodKey } from '../../utils/ipcrfMeta';
+import { readIpcrfBuffer, readIpcrfFile } from '../../utils/ipcrfReader';
 
 interface HrIpcrfViewProps {
   employees: SchoolEmployee[];
@@ -62,6 +68,7 @@ interface IpcrfQueueItem {
   documentTitle: string;
   documentNumber: string;
   dateIssued: string;
+  readMethod: 'pdf-text' | 'filename';
   status: 'ready' | 'uploading' | 'done' | 'error';
   error?: string;
 }
@@ -84,103 +91,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function normalizeTokens(raw: string): string[] {
-  return String(raw || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toUpperCase()
-    .replace(/\.[A-Z0-9]{2,5}$/i, '')
-    .replace(/[^A-Z0-9]+/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
-function inferRatingPeriodFromFileName(fileName: string, fallbackTitle: string): string {
-  const base = fileName.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ');
-  const syMatch = base.match(/\b(?:SY\s*)?(20\d{2})\s*[-–/]\s*(20\d{2})\b/i);
-  if (syMatch) {
-    return `IPCRF SY ${syMatch[1]}-${syMatch[2]}`;
-  }
-  const yearMatch = base.match(/\b(20\d{2})\b/);
-  if (yearMatch) {
-    return `IPCRF ${yearMatch[1]}`;
-  }
-  return fallbackTitle.trim() || 'IPCRF / Performance Rating';
-}
-
-function extractPeriodKey(doc: Hr201Document): string {
-  const title = doc.documentTitle || '';
-  const syMatch = title.match(/\b(?:SY\s*)?(20\d{2})\s*[-–/]\s*(20\d{2})\b/i);
-  if (syMatch) return `SY ${syMatch[1]}-${syMatch[2]}`;
-  const yearMatch = title.match(/\b(20\d{2})\b/);
-  if (yearMatch) return yearMatch[1];
-  if (doc.dateIssued && /^\d{4}/.test(doc.dateIssued)) return doc.dateIssued.slice(0, 4);
-  return '';
-}
-
-function matchEmployeeFromFileName(
-  fileName: string,
-  roster: RosterOption[]
-): RosterOption | null {
-  if (!roster.length) return null;
-  const fileTokens = normalizeTokens(fileName);
-  const tokenSet = new Set(fileTokens);
-  const joinedFile = ` ${fileTokens.join(' ')} `;
-
-  const byEmpNo = roster.filter(
-    (emp) => emp.empNo && emp.empNo.trim().length >= 4 && tokenSet.has(emp.empNo.trim().toUpperCase())
-  );
-  if (byEmpNo.length === 1) return byEmpNo[0];
-
-  let best: RosterOption | null = null;
-  let bestScore = 0;
-  let tied = false;
-
-  for (const emp of roster) {
-    const cleanName = emp.fullName
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toUpperCase();
-    const parts = cleanName.split(',');
-    const surnameTokens = normalizeTokens(parts[0] || '');
-    const firstTokens = normalizeTokens(parts[1] || '').filter((t) => t.length >= 2);
-    const tabTokens = normalizeTokens(emp.sheetTabName || '').filter((t) => t.length >= 3);
-
-    let score = 0;
-    const fullSurname = surnameTokens.join(' ');
-    if (fullSurname.length >= 3 && joinedFile.includes(` ${fullSurname} `)) {
-      score += 6;
-    } else if (surnameTokens.some((t) => t.length >= 4 && tokenSet.has(t))) {
-      score += 3;
-    }
-
-    const firstHits = firstTokens.filter((t) => tokenSet.has(t)).length;
-    if (firstHits > 0 && score > 0) {
-      score += 4 + firstHits;
-    } else if (firstHits >= 2) {
-      score += 4;
-    }
-
-    if (tabTokens.length > 0 && tabTokens.every((t) => tokenSet.has(t))) {
-      score += 2;
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = emp;
-      tied = false;
-    } else if (score === bestScore && score > 0) {
-      tied = true;
-    }
-  }
-
-  if (best && !tied && bestScore >= 3) {
-    return best;
-  }
-  return null;
-}
-
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -193,6 +103,13 @@ function readFileAsDataUrl(file: File): Promise<string> {
 function isSupportedIpcrfFile(file: File): boolean {
   if (ACCEPTED_MIME_SET.has((file.type || '').toLowerCase())) return true;
   return /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
+}
+
+function isPdfDoc(doc: Hr201Document): boolean {
+  return (
+    doc.mimeType.toLowerCase().includes('pdf') ||
+    (doc.fileName || '').toLowerCase().endsWith('.pdf')
+  );
 }
 
 export function HrIpcrfView({
@@ -250,10 +167,13 @@ export function HrIpcrfView({
   const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Verified' | 'Needs Renewal'>('All');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [busyDocId, setBusyDocId] = useState<number | null>(null);
+  const [batchRereading, setBatchRereading] = useState(false);
 
   // Single Upload Modal
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
+  const [singleParsing, setSingleParsing] = useState(false);
+  const [singleParseHint, setSingleParseHint] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [singleForm, setSingleForm] = useState<{
     employeeKey: string;
@@ -267,7 +187,7 @@ export function HrIpcrfView({
     employeeKey: '',
     documentTitle: defaultSchoolYearTitle,
     documentNumber: '',
-    dateIssued: new Date().toISOString().slice(0, 10),
+    dateIssued: '',
     verifyOnUpload: false,
     file: null,
     fileName: '',
@@ -279,9 +199,23 @@ export function HrIpcrfView({
   const [defaultDateIssued, setDefaultDateIssued] = useState('');
   const [verifyOnBulkUpload, setVerifyOnBulkUpload] = useState(false);
   const [queue, setQueue] = useState<IpcrfQueueItem[]>([]);
+  const [bulkReading, setBulkReading] = useState(false);
   const [bulkUploading, setBulkUploading] = useState(false);
   const [bulkProgressText, setBulkProgressText] = useState('');
   const [queueError, setQueueError] = useState<string | null>(null);
+
+  // Edit Metadata Modal
+  const [editDoc, setEditDoc] = useState<Hr201Document | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editRereading, setEditRereading] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({
+    employeeKey: '',
+    documentTitle: '',
+    documentNumber: '',
+    dateIssued: '',
+    remarks: '',
+  });
 
   // Inline PDF Reader Modal
   const [readerDoc, setReaderDoc] = useState<Hr201Document | null>(null);
@@ -298,7 +232,7 @@ export function HrIpcrfView({
   const periodOptions = useMemo(() => {
     const periods = new Set<string>();
     for (const doc of ipcrfDocs) {
-      const p = extractPeriodKey(doc);
+      const p = extractIpcrfPeriodKey(doc);
       if (p) periods.add(p);
     }
     return ['All', ...Array.from(periods).sort((a, b) => b.localeCompare(a))];
@@ -308,7 +242,7 @@ export function HrIpcrfView({
     const q = search.trim().toLowerCase();
     return ipcrfDocs.filter((doc) => {
       if (statusFilter !== 'All' && doc.verificationStatus !== statusFilter) return false;
-      if (periodFilter !== 'All' && extractPeriodKey(doc) !== periodFilter) return false;
+      if (periodFilter !== 'All' && extractIpcrfPeriodKey(doc) !== periodFilter) return false;
       if (!q) return true;
       const emp = rosterByKey.get(doc.employeeKey);
       return (
@@ -331,11 +265,12 @@ export function HrIpcrfView({
 
   const openSingleUploadModal = () => {
     setUploadError(null);
+    setSingleParseHint('');
     setSingleForm({
       employeeKey: '',
       documentTitle: defaultSchoolYearTitle,
       documentNumber: '',
-      dateIssued: new Date().toISOString().slice(0, 10),
+      dateIssued: '',
       verifyOnUpload: false,
       file: null,
       fileName: '',
@@ -343,9 +278,10 @@ export function HrIpcrfView({
     setUploadOpen(true);
   };
 
-  const handleSingleFileSelected = (file: File | undefined) => {
+  const handleSingleFileSelected = async (file: File | undefined) => {
     if (!file) return;
     setUploadError(null);
+    setSingleParseHint('');
     if (!isSupportedIpcrfFile(file)) {
       setUploadError('Unsupported file type. Please select a PDF, PNG, JPG, or WebP file.');
       return;
@@ -354,14 +290,36 @@ export function HrIpcrfView({
       setUploadError(`File exceeds the ${MAX_201_FILE_MB} MB limit.`);
       return;
     }
-    const matched = matchEmployeeFromFileName(file.name, roster);
-    setSingleForm((prev) => ({
-      ...prev,
-      file,
-      fileName: file.name,
-      employeeKey: prev.employeeKey || matched?.employeeKey || '',
-      documentTitle: inferRatingPeriodFromFileName(file.name, prev.documentTitle || defaultSchoolYearTitle),
-    }));
+
+    setSingleParsing(true);
+    setSingleForm((prev) => ({ ...prev, file, fileName: file.name }));
+    try {
+      const parsed = await readIpcrfFile(file, roster, {
+        fallbackTitle: defaultSchoolYearTitle,
+        skipDataUrl: true,
+      });
+      setSingleForm((prev) => ({
+        ...prev,
+        file,
+        fileName: file.name,
+        employeeKey: parsed.matchedEmployee?.employeeKey || prev.employeeKey || '',
+        documentTitle: parsed.documentTitle || prev.documentTitle,
+        documentNumber: parsed.documentNumber || prev.documentNumber,
+        dateIssued: parsed.dateReviewed || '',
+      }));
+      if (parsed.readMethod === 'pdf-text') {
+        const parts = [
+          parsed.employeeName ? `Employee: ${parsed.employeeName}` : '',
+          parsed.reviewPeriod ? `Review Period: ${parsed.reviewPeriod}` : '',
+          parsed.dateReviewed ? `Date of Review: ${parsed.dateReviewed}` : 'Date of Review: blank',
+        ].filter(Boolean);
+        setSingleParseHint(`Read from PDF · ${parts.join(' · ')}`);
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Unable to read IPCRF file.');
+    } finally {
+      setSingleParsing(false);
+    }
   };
 
   const handleSingleSubmit = async (e: React.FormEvent) => {
@@ -412,35 +370,46 @@ export function HrIpcrfView({
     }
   };
 
-  const handleBulkFilesSelected = (files: FileList) => {
+  const handleBulkFilesSelected = async (files: FileList) => {
     setQueueError(null);
     const additions: IpcrfQueueItem[] = [];
     const rejected: string[] = [];
+    const validFiles = Array.from(files);
 
-    Array.from(files).forEach((file, idx) => {
-      if (!isSupportedIpcrfFile(file)) {
-        rejected.push(`${file.name} (unsupported type)`);
-        return;
+    setBulkReading(true);
+    try {
+      for (let idx = 0; idx < validFiles.length; idx++) {
+        const file = validFiles[idx];
+        if (!isSupportedIpcrfFile(file)) {
+          rejected.push(`${file.name} (unsupported type)`);
+          continue;
+        }
+        if (file.size > MAX_201_FILE_BYTES) {
+          rejected.push(`${file.name} (exceeds ${MAX_201_FILE_MB} MB)`);
+          continue;
+        }
+        const parsed = await readIpcrfFile(file, roster, {
+          fallbackTitle: defaultTitle,
+          skipDataUrl: true,
+        });
+        additions.push({
+          localId: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          mimeType: parsed.mimeType,
+          employeeKey: parsed.matchedEmployee?.employeeKey || '',
+          autoMatched: Boolean(parsed.matchedEmployee),
+          documentTitle: parsed.documentTitle || defaultTitle,
+          documentNumber: parsed.documentNumber || '',
+          dateIssued: parsed.dateReviewed || defaultDateIssued,
+          readMethod: parsed.readMethod,
+          status: 'ready',
+        });
       }
-      if (file.size > MAX_201_FILE_BYTES) {
-        rejected.push(`${file.name} (exceeds ${MAX_201_FILE_MB} MB)`);
-        return;
-      }
-      const matched = matchEmployeeFromFileName(file.name, roster);
-      additions.push({
-        localId: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-        file,
-        fileName: file.name,
-        fileSizeBytes: file.size,
-        mimeType: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'),
-        employeeKey: matched?.employeeKey || '',
-        autoMatched: Boolean(matched),
-        documentTitle: inferRatingPeriodFromFileName(file.name, defaultTitle),
-        documentNumber: '',
-        dateIssued: defaultDateIssued,
-        status: 'ready',
-      });
-    });
+    } finally {
+      setBulkReading(false);
+    }
 
     if (rejected.length > 0) {
       setQueueError(`Skipped ${rejected.length} file${rejected.length === 1 ? '' : 's'}: ${rejected.join(', ')}`);
@@ -448,8 +417,9 @@ export function HrIpcrfView({
     if (additions.length > 0) {
       setQueue((prev) => [...prev, ...additions]);
       const matchedCount = additions.filter((a) => a.autoMatched).length;
+      const pdfCount = additions.filter((a) => a.readMethod === 'pdf-text').length;
       onToast(
-        `Added ${additions.length} IPCRF file${additions.length === 1 ? '' : 's'} (${matchedCount} auto-matched).`
+        `Added ${additions.length} IPCRF file${additions.length === 1 ? '' : 's'} (${matchedCount} auto-matched${pdfCount ? `, ${pdfCount} read from PDF` : ''}).`
       );
     }
   };
@@ -539,6 +509,161 @@ export function HrIpcrfView({
     }
   };
 
+  const openEditModal = (doc: Hr201Document) => {
+    setEditError(null);
+    setEditDoc(doc);
+    setEditForm({
+      employeeKey: doc.employeeKey,
+      documentTitle: doc.documentTitle,
+      documentNumber: doc.documentNumber,
+      dateIssued: doc.dateIssued,
+      remarks: doc.remarks,
+    });
+  };
+
+  const handleRereadIntoEdit = async () => {
+    if (!editDoc || !editDoc.hasFile) return;
+    setEditError(null);
+    setEditRereading(true);
+    try {
+      const buffer = await fetchHr201DocumentArrayBuffer(editDoc);
+      const { meta, matchedEmployee } = await readIpcrfBuffer(
+        buffer,
+        editDoc.fileName,
+        roster,
+        editDoc.documentTitle
+      );
+      setEditForm((prev) => ({
+        ...prev,
+        employeeKey: matchedEmployee?.employeeKey || prev.employeeKey,
+        documentTitle: meta.documentTitle || prev.documentTitle,
+        documentNumber: meta.documentNumber || prev.documentNumber,
+        dateIssued: meta.dateReviewed || '',
+      }));
+      onToast(
+        `Re-read PDF: ${meta.reviewPeriod || meta.documentTitle}${meta.dateReviewed ? ` (${meta.dateReviewed})` : ' · Date of Review blank'}.`
+      );
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Unable to read stored PDF.');
+    } finally {
+      setEditRereading(false);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editDoc) return;
+    setEditError(null);
+    if (!editForm.employeeKey) {
+      setEditError('Please select an employee.');
+      return;
+    }
+    if (!editForm.documentTitle.trim()) {
+      setEditError('Rating period / title is required.');
+      return;
+    }
+    const emp = rosterByKey.get(editForm.employeeKey);
+    setEditBusy(true);
+    try {
+      const updated = await updateHr201Document(editDoc.id, {
+        employeeKey: editForm.employeeKey,
+        employeeName: emp?.fullName || editDoc.employeeName,
+        documentTitle: editForm.documentTitle.trim(),
+        documentNumber: editForm.documentNumber.trim(),
+        dateIssued: editForm.dateIssued.trim(),
+        remarks: editForm.remarks.trim(),
+      });
+      onDocumentUpdated(updated);
+      if (readerDoc?.id === updated.id) setReaderDoc(updated);
+      setEditDoc(null);
+      onToast(`Updated IPCRF details for ${updated.employeeName}.`);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Unable to update IPCRF details.');
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const handleRereadDocRow = async (doc: Hr201Document) => {
+    if (!doc.hasFile || !isPdfDoc(doc)) return;
+    setBusyDocId(doc.id);
+    try {
+      const buffer = await fetchHr201DocumentArrayBuffer(doc);
+      const { meta, matchedEmployee, readMethod } = await readIpcrfBuffer(
+        buffer,
+        doc.fileName,
+        roster,
+        doc.documentTitle
+      );
+      if (readMethod !== 'pdf-text') {
+        onToast(`No readable PDF text layer found in ${doc.fileName}. Use Edit to update manually.`);
+        return;
+      }
+      const nextEmployeeKey = matchedEmployee?.employeeKey || doc.employeeKey;
+      const nextEmployeeName = matchedEmployee?.fullName || doc.employeeName;
+      const updated = await updateHr201Document(doc.id, {
+        employeeKey: nextEmployeeKey,
+        employeeName: nextEmployeeName,
+        documentTitle: meta.documentTitle || doc.documentTitle,
+        documentNumber: meta.documentNumber,
+        dateIssued: meta.dateReviewed,
+      });
+      onDocumentUpdated(updated);
+      if (readerDoc?.id === updated.id) setReaderDoc(updated);
+      onToast(
+        `Corrected from PDF: ${updated.employeeName} · ${updated.documentTitle}${updated.dateIssued ? ` · Rated ${updated.dateIssued}` : ' · Date of Review blank'}`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to re-read IPCRF PDF.');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleBatchRereadAllPdfs = async () => {
+    const pdfTargets = ipcrfDocs.filter((d) => d.hasFile && isPdfDoc(d));
+    if (pdfTargets.length === 0) {
+      onToast('No stored IPCRF PDF files found to re-read.');
+      return;
+    }
+    setBatchRereading(true);
+    let updatedCount = 0;
+    try {
+      for (const doc of pdfTargets) {
+        try {
+          const buffer = await fetchHr201DocumentArrayBuffer(doc);
+          const { meta, matchedEmployee, readMethod } = await readIpcrfBuffer(
+            buffer,
+            doc.fileName,
+            roster,
+            doc.documentTitle
+          );
+          if (readMethod !== 'pdf-text') continue;
+          const nextEmployeeKey = matchedEmployee?.employeeKey || doc.employeeKey;
+          const nextEmployeeName = matchedEmployee?.fullName || doc.employeeName;
+          const updated = await updateHr201Document(doc.id, {
+            employeeKey: nextEmployeeKey,
+            employeeName: nextEmployeeName,
+            documentTitle: meta.documentTitle || doc.documentTitle,
+            documentNumber: meta.documentNumber,
+            dateIssued: meta.dateReviewed,
+          });
+          onDocumentUpdated(updated);
+          updatedCount++;
+        } catch {
+          // continue remaining PDFs
+        }
+      }
+      onToast(
+        updatedCount > 0
+          ? `Re-read and updated ${updatedCount} IPCRF PDF${updatedCount === 1 ? '' : 's'}.`
+          : 'No readable PDF text updates were found.'
+      );
+    } finally {
+      setBatchRereading(false);
+    }
+  };
+
   const openReader = async (doc: Hr201Document) => {
     if (!doc.hasFile) return;
     if (readerUrl) URL.revokeObjectURL(readerUrl);
@@ -601,6 +726,8 @@ export function HrIpcrfView({
     }
   };
 
+  const hasStoredPdfs = ipcrfDocs.some((d) => d.hasFile && isPdfDoc(d));
+
   return (
     <div className="space-y-6">
       {/* Header Band (matches School Memos / School Calendars) */}
@@ -613,11 +740,22 @@ export function HrIpcrfView({
             IPCRF
           </h2>
           <p className="mt-1 text-sm text-[var(--app-ink-secondary)]">
-            Upload and manage signed IPCRF PDFs and scans. Bulk-import files, auto-match to employees, and open them inline.
+            Upload and manage signed IPCRF PDFs and scans. Reads Review Period, Employee, and Date of Review straight from PDF text.
           </p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {hasStoredPdfs && (
+            <button
+              type="button"
+              disabled={batchRereading}
+              onClick={() => void handleBatchRereadAllPdfs()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-semibold text-[var(--app-ink)] hover:border-teal-600/50 disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-teal-700 dark:text-[#7fd4b8] ${batchRereading ? 'animate-spin' : ''}`} />
+              {batchRereading ? 'Re-reading PDFs...' : 'Re-read PDFs'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -746,12 +884,12 @@ export function HrIpcrfView({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-xs">
+            <table className="w-full min-w-[780px] text-left text-xs">
               <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Employee / Dept</th>
                   <th className="px-4 py-2.5 font-medium">Rating Period &amp; File Details</th>
-                  <th className="px-4 py-2.5 font-medium">Date Issued</th>
+                  <th className="px-4 py-2.5 font-medium">Date of Review</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
@@ -760,6 +898,7 @@ export function HrIpcrfView({
                 {filteredDocs.map((doc) => {
                   const emp = rosterByKey.get(doc.employeeKey);
                   const isBusy = busyDocId === doc.id;
+                  const canReread = doc.hasFile && isPdfDoc(doc);
                   return (
                     <tr key={doc.id} className="hover:bg-[var(--app-surface-muted)]/40">
                       <td className="px-4 py-3">
@@ -785,9 +924,7 @@ export function HrIpcrfView({
                         </div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                        {doc.dateIssued
-                          ? formatShortMonthDate(doc.dateIssued)
-                          : formatShortMonthDate(doc.createdAt)}
+                        {doc.dateIssued ? formatShortMonthDate(doc.dateIssued) : '—'}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span className={`font-semibold ${getStatusLabelClass(doc.verificationStatus)}`}>
@@ -806,6 +943,27 @@ export function HrIpcrfView({
                               Read
                             </button>
                           )}
+                          {canReread && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRereadDocRow(doc)}
+                              title="Re-read Review Period and Date of Review from stored PDF"
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium hover:border-teal-600/50 disabled:opacity-50"
+                            >
+                              <RefreshCw className={`h-3 w-3 ${isBusy ? 'animate-spin' : ''}`} />
+                              Re-read
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => openEditModal(doc)}
+                            aria-label={`Edit ${doc.documentTitle}`}
+                            className="rounded-md border border-[var(--app-border)] p-1 hover:border-teal-600/50 disabled:opacity-50"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
                           {doc.verificationStatus !== 'Verified' && (
                             <button
                               type="button"
@@ -891,14 +1049,22 @@ export function HrIpcrfView({
                 </span>
                 <FileDropzone
                   accept="application/pdf,image/jpeg,image/png,image/webp"
+                  busy={singleParsing}
+                  busyText="Reading PDF fields..."
                   title="Drop signed IPCRF PDF or image here, or click to browse"
-                  subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB · Auto-matches employee from filename`}
+                  subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB · Reads employee, review period, and date from PDF text`}
                   fileName={singleForm.fileName}
-                  onFilesSelected={(files) => handleSingleFileSelected(files[0])}
-                  onClear={() =>
-                    setSingleForm((prev) => ({ ...prev, file: null, fileName: '' }))
-                  }
+                  onFilesSelected={(files) => void handleSingleFileSelected(files[0])}
+                  onClear={() => {
+                    setSingleParseHint('');
+                    setSingleForm((prev) => ({ ...prev, file: null, fileName: '' }));
+                  }}
                 />
+                {singleParseHint && (
+                  <p className="text-[11px] font-medium text-teal-700 dark:text-[#7fd4b8]">
+                    {singleParseHint}
+                  </p>
+                )}
               </div>
 
               <label className="block space-y-1">
@@ -935,12 +1101,12 @@ export function HrIpcrfView({
                       setSingleForm((prev) => ({ ...prev, documentTitle: e.target.value }))
                     }
                     className={inputCls}
-                    placeholder="e.g., IPCRF SY 2025-2026"
+                    placeholder="e.g., IPCRF August 2022 – July 2023"
                   />
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                    Date Issued
+                    Date of Review (Optional)
                   </span>
                   <input
                     type="date"
@@ -955,7 +1121,7 @@ export function HrIpcrfView({
 
               <label className="block space-y-1">
                 <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                  Reference / Document No. (Optional)
+                  School Year / Reference No. (Optional)
                 </span>
                 <input
                   value={singleForm.documentNumber}
@@ -963,7 +1129,7 @@ export function HrIpcrfView({
                     setSingleForm((prev) => ({ ...prev, documentNumber: e.target.value }))
                   }
                   className={inputCls}
-                  placeholder="Optional reference number"
+                  placeholder="e.g., SY 2022-2023"
                 />
               </label>
 
@@ -990,7 +1156,7 @@ export function HrIpcrfView({
               </button>
               <button
                 type="submit"
-                disabled={uploadBusy}
+                disabled={uploadBusy || singleParsing}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
               >
                 {uploadBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -1011,7 +1177,7 @@ export function HrIpcrfView({
                   Bulk Upload IPCRF
                 </h3>
                 <p className="text-[11px] text-[var(--app-ink-muted)]">
-                  Drop multiple signed IPCRF PDFs or scans to auto-match employees by name or ID, review details, and upload them together.
+                  Drop multiple signed IPCRF PDFs or scans to read employee names, Review Period, and Date of Review automatically.
                 </p>
               </div>
               <button
@@ -1035,7 +1201,7 @@ export function HrIpcrfView({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="block space-y-1">
                   <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                    Default Rating Period / Title
+                    Fallback Rating Period / Title
                   </span>
                   <input
                     type="text"
@@ -1047,7 +1213,7 @@ export function HrIpcrfView({
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                    Default Date Issued (Optional)
+                    Fallback Date of Review (Optional)
                   </span>
                   <input
                     type="date"
@@ -1078,12 +1244,16 @@ export function HrIpcrfView({
                 <FileDropzone
                   accept="application/pdf,image/jpeg,image/png,image/webp"
                   multiple
-                  busy={bulkUploading}
-                  busyText={bulkProgressText || 'Uploading IPCRF files...'}
-                  disabled={bulkUploading}
+                  busy={bulkUploading || bulkReading}
+                  busyText={
+                    bulkReading
+                      ? 'Reading IPCRF PDF fields...'
+                      : bulkProgressText || 'Uploading IPCRF files...'
+                  }
+                  disabled={bulkUploading || bulkReading}
                   title="Drop multiple IPCRF PDF or image scans here, or click to select files"
-                  subtitle="Auto-matches filenames like DELA_CRUZ_JUAN_IPCRF_SY2025-2026.pdf to your roster"
-                  onFilesSelected={handleBulkFilesSelected}
+                  subtitle="Extracts Name of Employee, Review Period (e.g. August 2022 – July 2023), and Date of Review from PDF text"
+                  onFilesSelected={(files) => void handleBulkFilesSelected(files)}
                 />
               </div>
 
@@ -1123,13 +1293,14 @@ export function HrIpcrfView({
                     </div>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[780px] text-left text-xs">
+                    <table className="w-full min-w-[820px] text-left text-xs">
                       <thead className="border-b border-[var(--app-border)] text-[var(--app-ink-muted)]">
                         <tr>
                           <th className="px-3 py-2 font-medium">File &amp; Status</th>
                           <th className="px-3 py-2 font-medium">Assign Employee</th>
                           <th className="px-3 py-2 font-medium">Rating Period / Title</th>
-                          <th className="px-3 py-2 font-medium">Date Issued</th>
+                          <th className="px-3 py-2 font-medium">SY / Ref</th>
+                          <th className="px-3 py-2 font-medium">Date of Review</th>
                           <th className="px-3 py-2 text-right font-medium">Remove</th>
                         </tr>
                       </thead>
@@ -1145,6 +1316,11 @@ export function HrIpcrfView({
                                 {row.autoMatched && (
                                   <span className="ml-1.5 text-teal-700 dark:text-[#7fd4b8]">
                                     · Auto-matched
+                                  </span>
+                                )}
+                                {row.readMethod === 'pdf-text' && (
+                                  <span className="ml-1.5 text-teal-700 dark:text-[#7fd4b8]">
+                                    · PDF read
                                   </span>
                                 )}
                               </div>
@@ -1182,7 +1358,7 @@ export function HrIpcrfView({
                                     status: 'ready',
                                   })
                                 }
-                                className={`w-full max-w-[230px] rounded-lg border px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none ${
+                                className={`w-full max-w-[220px] rounded-lg border px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none ${
                                   !row.employeeKey
                                     ? 'border-amber-400 bg-amber-50/70 text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200'
                                     : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)]'
@@ -1209,6 +1385,21 @@ export function HrIpcrfView({
                                   })
                                 }
                                 className={inputCls}
+                              />
+                            </td>
+                            <td className="px-3 py-2 align-top">
+                              <input
+                                type="text"
+                                disabled={bulkUploading || row.status === 'done'}
+                                value={row.documentNumber}
+                                placeholder="SY 2022-2023"
+                                onChange={(e) =>
+                                  updateQueueRow(row.localId, {
+                                    documentNumber: e.target.value,
+                                    status: 'ready',
+                                  })
+                                }
+                                className={`${inputCls} w-28`}
                               />
                             </td>
                             <td className="px-3 py-2 align-top">
@@ -1257,7 +1448,7 @@ export function HrIpcrfView({
                 </button>
                 <button
                   type="button"
-                  disabled={bulkUploading || readyToUploadCount === 0}
+                  disabled={bulkUploading || bulkReading || readyToUploadCount === 0}
                   onClick={() => void handleBulkUpload()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
                 >
@@ -1269,6 +1460,147 @@ export function HrIpcrfView({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Edit Metadata Modal */}
+      {editDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-[2px]">
+          <form
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-lg rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="text-sm font-bold text-[var(--app-ink)]">Edit IPCRF Details</h3>
+              <button
+                type="button"
+                disabled={editBusy || editRereading}
+                onClick={() => setEditDoc(null)}
+                aria-label="Close"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5">
+              {editError && (
+                <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              {editDoc.hasFile && isPdfDoc(editDoc) && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)]/50 px-3 py-2 text-xs">
+                  <span className="truncate text-[var(--app-ink-secondary)]" title={editDoc.fileName}>
+                    File: {editDoc.fileName}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={editRereading || editBusy}
+                    onClick={() => void handleRereadIntoEdit()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1 text-[11px] font-semibold hover:border-teal-600/50 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${editRereading ? 'animate-spin' : ''}`} />
+                    {editRereading ? 'Reading...' : 'Re-read PDF'}
+                  </button>
+                </div>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                  Employee *
+                </span>
+                <select
+                  required
+                  value={editForm.employeeKey}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, employeeKey: e.target.value }))}
+                  className={inputCls}
+                >
+                  <option value="">Select employee...</option>
+                  {roster.map((emp) => (
+                    <option key={emp.employeeKey} value={emp.employeeKey}>
+                      {emp.fullName}
+                      {emp.department ? ` (${emp.department})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                  Rating Period / Title *
+                </span>
+                <input
+                  required
+                  value={editForm.documentTitle}
+                  onChange={(e) =>
+                    setEditForm((prev) => ({ ...prev, documentTitle: e.target.value }))
+                  }
+                  placeholder="e.g., IPCRF August 2022 – July 2023"
+                  className={inputCls}
+                />
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                    School Year / Reference
+                  </span>
+                  <input
+                    value={editForm.documentNumber}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({ ...prev, documentNumber: e.target.value }))
+                    }
+                    placeholder="e.g., SY 2022-2023"
+                    className={inputCls}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                    Date of Review (leave blank if empty on PDF)
+                  </span>
+                  <input
+                    type="date"
+                    value={editForm.dateIssued}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({ ...prev, dateIssued: e.target.value }))
+                    }
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
+                  Remarks (Optional)
+                </span>
+                <input
+                  value={editForm.remarks}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, remarks: e.target.value }))}
+                  className={inputCls}
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                disabled={editBusy}
+                onClick={() => setEditDoc(null)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={editBusy || editRereading}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
+              >
+                {editBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {editBusy ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

@@ -19,6 +19,11 @@ import type {
   HrTravelType,
 } from '../types/hr';
 import { resilientFetch } from './networkError';
+import {
+  broadcastPortalSync,
+  subscribeAuthenticatedSseStream,
+  type PortalBroadcastDomain,
+} from './portalBroadcast';
 
 // Keep employee session tokens strictly in JS memory (never in localStorage/sessionStorage).
 let employeeSessionToken = '';
@@ -168,6 +173,7 @@ export async function updateEmployeeProfile(
     res,
     'Unable to save contact details.'
   );
+  broadcastPortalSync('personnel', data.profile.employeeKey);
   return data.profile;
 }
 
@@ -190,6 +196,7 @@ export async function uploadEmployeeDocument(input: {
     res,
     'Unable to upload 201 document.'
   );
+  broadcastPortalSync('documents', data.item.employeeKey);
   return data.item;
 }
 
@@ -239,9 +246,42 @@ export async function fetchEmployeeDocumentBlobUrl(
   };
 }
 
+export async function fetchEmployeeDocumentArrayBuffer(doc: Hr201Document): Promise<ArrayBuffer> {
+  const res = await employeeFetch(`/api/employee/documents/${doc.id}/download?inline=1`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error('Unable to read stored PDF file.');
+  }
+  return res.arrayBuffer();
+}
+
+export async function updateEmployeeDocument(
+  id: number,
+  patch: {
+    documentTitle?: string;
+    documentNumber?: string;
+    dateIssued?: string;
+    remarks?: string;
+  }
+): Promise<Hr201Document> {
+  const res = await employeeFetch(`/api/employee/documents/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const data = await readJson<{ item: Hr201Document }>(
+    res,
+    'Unable to update document details.'
+  );
+  broadcastPortalSync('documents', data.item.employeeKey);
+  return data.item;
+}
+
 export async function deleteEmployeeDocument(id: number): Promise<void> {
   const res = await employeeFetch(`/api/employee/documents/${id}`, { method: 'DELETE' });
   await readJson<{ ok: boolean }>(res, 'Unable to delete document.');
+  broadcastPortalSync('documents');
 }
 
 export async function submitEmployeeLeave(input: {
@@ -266,6 +306,7 @@ export async function submitEmployeeLeave(input: {
     res,
     'Unable to submit leave application.'
   );
+  broadcastPortalSync('leaves', data.item.employeeKey);
   return data.item;
 }
 
@@ -275,6 +316,7 @@ export async function cancelEmployeeLeave(id: number): Promise<HrLeaveApplicatio
     res,
     'Unable to cancel leave application.'
   );
+  broadcastPortalSync('leaves', data.item.employeeKey);
   return data.item;
 }
 
@@ -303,6 +345,7 @@ export async function submitEmployeeTravel(input: {
     res,
     'Unable to submit travel request.'
   );
+  broadcastPortalSync('travels', data.item.employeeKey);
   return data.item;
 }
 
@@ -312,6 +355,7 @@ export async function cancelEmployeeTravel(id: number): Promise<HrTravelAuthorit
     res,
     'Unable to cancel travel request.'
   );
+  broadcastPortalSync('travels', data.item.employeeKey);
   return data.item;
 }
 
@@ -333,6 +377,7 @@ export async function submitEmployeeLocator(input: {
     res,
     'Unable to submit locator slip.'
   );
+  broadcastPortalSync('locators', data.item.employeeKey);
   return data.item;
 }
 
@@ -342,6 +387,7 @@ export async function cancelEmployeeLocator(id: number): Promise<HrLocatorSlip> 
     res,
     'Unable to cancel locator slip.'
   );
+  broadcastPortalSync('locators', data.item.employeeKey);
   return data.item;
 }
 
@@ -391,6 +437,7 @@ export async function submitEmployeeDocRequest(input: {
     res,
     'Unable to submit document request.'
   );
+  broadcastPortalSync('doc_requests', data.item.employeeKey);
   return data.item;
 }
 
@@ -402,6 +449,7 @@ export async function cancelEmployeeDocRequest(id: number): Promise<HrDocumentRe
     res,
     'Unable to cancel document request.'
   );
+  broadcastPortalSync('doc_requests', data.item.employeeKey);
   return data.item;
 }
 
@@ -438,6 +486,7 @@ export async function submitEmployeeProfileUpdate(input: {
     res,
     'Unable to submit profile correction.'
   );
+  broadcastPortalSync('profile_updates', data.item.employeeKey);
   return data.item;
 }
 
@@ -477,10 +526,12 @@ export async function acknowledgeEmployeeMemo(
   const res = await employeeFetch(`/api/employee/memos/${id}/acknowledge`, {
     method: 'POST',
   });
-  return readJson<{ memoId: number; readAt: string }>(
+  const receipt = await readJson<{ memoId: number; readAt: string }>(
     res,
     'Unable to record read confirmation.'
   );
+  broadcastPortalSync('memos');
+  return receipt;
 }
 
 export async function fetchEmployeeDtrFileBlobUrl(
@@ -522,4 +573,26 @@ export async function downloadEmployeeDtrFile(
   URL.revokeObjectURL(url);
 }
 
+export interface EmployeePortalSyncEvent {
+  type: 'sync_update' | 'heartbeat';
+  domain?: PortalBroadcastDomain;
+  action?: string;
+  employeeKey?: string;
+  id?: number | string;
+  sourcePortal?: string;
+  timestamp: string;
+}
 
+export function subscribeEmployeePortalStream(handlers: {
+  onSyncEvent: (evt: EmployeePortalSyncEvent) => void;
+}): () => void {
+  return subscribeAuthenticatedSseStream<EmployeePortalSyncEvent>({
+    url: '/api/employee/events',
+    getToken: () => employeeSessionToken,
+    onEvent: (evt) => {
+      if (evt.type === 'sync_update') {
+        handlers.onSyncEvent(evt);
+      }
+    },
+  });
+}

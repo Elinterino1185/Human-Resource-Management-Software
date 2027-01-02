@@ -1,8 +1,11 @@
 import { getDtrSourceFileRecord, loadAllSqliteState } from '../../serverSqlite.ts';
 import { DEFAULT_SCHOOL_SETTINGS } from '../data/schoolData.ts';
 import type {
+  CivilStatus,
   Department,
   EmployeeMonthlySheet,
+  Gender,
+  PersonnelCategory,
   SchoolEmployee,
   SchoolSettings,
 } from '../types/dtr.ts';
@@ -11,6 +14,7 @@ import type {
   EmployeePortalBalances,
   EmployeeWellnessSlot,
   HrLeaveApplication,
+  HrPersonnelRecord,
 } from '../types/hr.ts';
 import {
   CSC_ANNUAL_ENTITLEMENTS,
@@ -168,6 +172,7 @@ export async function computeEmployeePortalBalancesAndMeta(params: {
   department: string;
   positionTitle: string;
   leaveApplications: HrLeaveApplication[];
+  profile?: HrPersonnelRecord | null;
   year?: number;
 }): Promise<{
   balances: EmployeePortalBalances;
@@ -175,6 +180,12 @@ export async function computeEmployeePortalBalancesAndMeta(params: {
   employeeCompensation: {
     basicMonthlySalary: number;
     peraAca: number;
+  };
+  employeeEligibility: {
+    gender: Gender;
+    civilStatus: CivilStatus;
+    isSoloParent: boolean;
+    personnelCategory: PersonnelCategory;
   };
 }> {
   const targetYear = params.year || new Date().getFullYear();
@@ -199,7 +210,7 @@ export async function computeEmployeePortalBalancesAndMeta(params: {
     fullName: params.fullName,
   });
 
-  const evalEmp =
+  const baseEmp =
     matched ||
     buildFallbackEmployee({
       employeeKey: params.employeeKey,
@@ -208,6 +219,23 @@ export async function computeEmployeePortalBalancesAndMeta(params: {
       department: params.department,
       positionTitle: params.positionTitle,
     });
+
+  const resolvedGender: Gender =
+    params.profile?.gender && params.profile.gender !== 'unspecified'
+      ? params.profile.gender
+      : matched?.gender || 'unspecified';
+  const resolvedCivilStatus: CivilStatus =
+    params.profile?.civilStatus && params.profile.civilStatus !== 'unspecified'
+      ? params.profile.civilStatus
+      : matched?.civilStatus || 'unspecified';
+  const resolvedSoloParent = Boolean(params.profile?.isSoloParent || matched?.isSoloParent);
+
+  const evalEmp: SchoolEmployee = {
+    ...baseEmp,
+    gender: resolvedGender,
+    civilStatus: resolvedCivilStatus,
+    isSoloParent: resolvedSoloParent,
+  };
 
   const decKey = getMonthKey(targetYear, 12);
   const decSummary = computeEmployeeAttendance(
@@ -347,10 +375,16 @@ export async function computeEmployeePortalBalancesAndMeta(params: {
       creditsAsOf: new Date().toISOString().slice(0, 10),
       wellnessSlots,
     },
-    matchedEmployee: matched,
+    matchedEmployee: matched ? evalEmp : null,
     employeeCompensation: {
       basicMonthlySalary: matched?.basicMonthlySalary || 0,
       peraAca: matched?.peraAca ?? (settings.defaultPeraAca || 2000),
+    },
+    employeeEligibility: {
+      gender: resolvedGender,
+      civilStatus: resolvedCivilStatus,
+      isSoloParent: resolvedSoloParent,
+      personnelCategory: category,
     },
   };
 }

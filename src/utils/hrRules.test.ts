@@ -10,20 +10,30 @@ import {
   computeProfileCompleteness,
   daysUntilDate,
   detectSupportedFileMimeFromHeader,
+  buildSchoolHeaderFromSettings,
   findOverlappingActiveFilings,
   formatControlNumber,
+  formatLeaveLocationLine,
   formatShortDateRange,
   formatShortMonthDate,
   formatTimeRange12h,
   hasOfficialTrackingNumber,
+  isPrincipalOrSchoolHeadApplicant,
   listWeekdaysInRange,
   MAX_201_FILE_MB,
   MAX_MEMO_FILE_MB,
+  resolveLeaveSignatories,
+  resolveLocatorSignatory,
+  resolveOfficialSchoolName,
+  resolveTravelSignatories,
   sanitizeUploadFileName,
   validate201FileDataUrl,
   validateMemoFileDataUrl,
 } from './hrRules';
-import { validateLeaveFilingRules } from './cscLeaveRules';
+import {
+  getEligibleLeavesForEmployee,
+  validateLeaveFilingRules,
+} from './cscLeaveRules';
 
 test('calculateWorkingDaysInclusive excludes weekends and holidays', () => {
   // Dec 2026: 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun, 7=Mon
@@ -334,4 +344,200 @@ test('findOverlappingActiveFilings detects overlapping active leaves, travels, a
     ['LA-2026-0001', 'LS-2026-0009']
   );
 });
+
+test('resolveOfficialSchoolName rejects raw department codes and placeholders', () => {
+  assert.equal(resolveOfficialSchoolName('SHS'), 'Tinawagan National High School');
+  assert.equal(resolveOfficialSchoolName('JHS'), 'Tinawagan National High School');
+  assert.equal(resolveOfficialSchoolName('NTP'), 'Tinawagan National High School');
+  assert.equal(resolveOfficialSchoolName('SCHOOL NAME'), 'Tinawagan National High School');
+  assert.equal(resolveOfficialSchoolName('Tinawagan National High School', 'SHS'), 'Tinawagan National High School');
+  assert.equal(
+    resolveOfficialSchoolName('Tinawagan National High School', 'Tinawagan High School Annex'),
+    'Tinawagan High School Annex'
+  );
+});
+
+test('Principal/School Head leave, travel, and locator signatories route to District Supervisor & SDS without self-approval', () => {
+  const header = buildSchoolHeaderFromSettings({
+    schoolName: 'Tinawagan National High School',
+    schoolId: '302029',
+    stationCode: '302029',
+    defaultPeraAca: 2000,
+    workingDaysPerMonth: 22,
+    minutesPerDay: 480,
+    graceMinutes: 0,
+    halfDayRule: 'scheduled',
+    countWeekendsAsRest: false,
+    holidaysByMonth: {},
+    regionDivision: 'REGION V\nTANGGAPAN NG MGA PAARALANG PANSANGAY NG CAMARINES SUR',
+    divisionHeaderLine: 'Schools Division of Camarines Sur',
+    districtName: 'Tigaon District',
+    schoolAddress: 'Zone 5, Tinawagan, Tigaon, Camarines Sur',
+    schoolMotto: 'TNHS: Building Character, Cultivating Success.',
+    schoolEmail: '302029@deped.gov.ph',
+    schoolPhone: '09209441419',
+    schoolFacebook: 'https://www.facebook.com/TinawaganNationalHighSchool',
+    schoolLogoDataUrl: '',
+    preparedByName: 'Lino D. Interino III',
+    preparedByTitle: 'Administrative Assistant II',
+    certifiedByName: 'Nerwin R. Ibarrientos, PhD',
+    certifiedByTitle: 'Secondary School Principal II',
+    approvedByName: 'Norma B. Samantela, CESO V',
+    approvedByTitle: 'Schools Division Superintendent',
+    hrmoName: 'Lino D. Interino III',
+    hrmoTitle: 'Administrative Assistant II / HRMO',
+    psdsName: 'Dr. Elena Santos',
+    psdsTitle: 'Public Schools District Supervisor',
+  });
+
+  // Teacher applicant uses Principal as Recommending Approval
+  assert.equal(
+    isPrincipalOrSchoolHeadApplicant({ positionTitle: 'Teacher III', employeeName: 'Juan Dela Cruz' }, header),
+    false
+  );
+  const teacherLeaveSig = resolveLeaveSignatories(
+    { positionTitle: 'Teacher III', employeeName: 'Juan Dela Cruz' },
+    header
+  );
+  assert.equal(teacherLeaveSig.isPrincipalApplicant, false);
+  assert.equal(teacherLeaveSig.recommendingName, 'NERWIN R. IBARRIENTOS, PHD');
+
+  // Principal applicant uses District Supervisor for Recommending Approval and SDS for Travel approval (no self-approval)
+  assert.equal(
+    isPrincipalOrSchoolHeadApplicant(
+      { positionTitle: 'Secondary School Principal II', employeeName: 'Nerwin R. Ibarrientos, PhD' },
+      header
+    ),
+    true
+  );
+  const principalLeaveSig = resolveLeaveSignatories(
+    {
+      positionTitle: 'Secondary School Principal II',
+      employeeName: 'Nerwin R. Ibarrientos, PhD',
+      endorsedBy: 'Nerwin R. Ibarrientos, PhD',
+    },
+    header
+  );
+  assert.equal(principalLeaveSig.isPrincipalApplicant, true);
+  assert.equal(principalLeaveSig.recommendingName, 'DR. ELENA SANTOS');
+  assert.equal(principalLeaveSig.recommendingTitle, 'Public Schools District Supervisor');
+
+  const principalTravelSig = resolveTravelSignatories(
+    {
+      positionTitle: 'Secondary School Principal II',
+      employeeName: 'Nerwin R. Ibarrientos, PhD',
+      recommendingAuthority: 'Nerwin R. Ibarrientos, PhD',
+      approverName: 'Nerwin R. Ibarrientos, PhD',
+    },
+    header
+  );
+  assert.equal(principalTravelSig.isPrincipalApplicant, true);
+  assert.equal(principalTravelSig.recommendingName, 'DR. ELENA SANTOS');
+  assert.equal(principalTravelSig.approvingAuthorityName, 'NORMA B. SAMANTELA, CESO V');
+
+  const principalLocatorSig = resolveLocatorSignatory(
+    {
+      positionTitle: 'Secondary School Principal II',
+      employeeName: 'Nerwin R. Ibarrientos, PhD',
+      approverName: 'Nerwin R. Ibarrientos, PhD',
+    },
+    header
+  );
+  assert.equal(principalLocatorSig.isPrincipalApplicant, true);
+  assert.equal(principalLocatorSig.approvingName, 'DR. ELENA SANTOS');
+});
+
+test('formatLeaveLocationLine keeps 6.B location blank unless applicant specified details', () => {
+  assert.equal(formatLeaveLocationLine('Within the Philippines', true), '');
+  assert.equal(formatLeaveLocationLine('Abroad', true), '');
+  assert.equal(formatLeaveLocationLine('Abroad (Specify)', true), '');
+  assert.equal(formatLeaveLocationLine('', true), '');
+  assert.equal(formatLeaveLocationLine('Naga City, Camarines Sur', true), 'Naga City, Camarines Sur');
+  assert.equal(formatLeaveLocationLine('Naga City, Camarines Sur', false), '');
+});
+
+test('CSC leave eligibility and filing rules strictly enforce gender, civil status, solo parent, and category', () => {
+  const maleSingleTeaching = {
+    department: 'SHS' as const,
+    positionTitle: 'Teacher II',
+    personnelCategory: 'teaching' as const,
+    gender: 'male' as const,
+    civilStatus: 'single' as const,
+    isSoloParent: false,
+  };
+  const maleSingleIds = getEligibleLeavesForEmployee(maleSingleTeaching).map((e) => e.leave.id);
+  assert.equal(maleSingleIds.includes('maternity'), false);
+  assert.equal(maleSingleIds.includes('mcl'), false);
+  assert.equal(maleSingleIds.includes('vawc'), false);
+  assert.equal(maleSingleIds.includes('paternity'), false);
+  assert.equal(maleSingleIds.includes('solo_parent'), false);
+  assert.equal(maleSingleIds.includes('vl_paid'), false);
+  assert.equal(maleSingleIds.includes('spl'), false);
+
+  const maleMarriedNonTeaching = {
+    department: 'NTP' as const,
+    positionTitle: 'Administrative Assistant II',
+    personnelCategory: 'non_teaching' as const,
+    gender: 'male' as const,
+    civilStatus: 'married' as const,
+    isSoloParent: false,
+  };
+  const maleMarriedIds = getEligibleLeavesForEmployee(maleMarriedNonTeaching).map((e) => e.leave.id);
+  assert.equal(maleMarriedIds.includes('paternity'), true);
+  assert.equal(maleMarriedIds.includes('vl_paid'), true);
+  assert.equal(maleMarriedIds.includes('spl'), true);
+  assert.equal(maleMarriedIds.includes('maternity'), false);
+  assert.equal(maleMarriedIds.includes('solo_parent'), false);
+
+  const femaleSoloParent = {
+    department: 'JHS' as const,
+    positionTitle: 'Teacher I',
+    personnelCategory: 'teaching' as const,
+    gender: 'female' as const,
+    civilStatus: 'separated' as const,
+    isSoloParent: true,
+  };
+  const femaleSoloIds = getEligibleLeavesForEmployee(femaleSoloParent).map((e) => e.leave.id);
+  assert.equal(femaleSoloIds.includes('maternity'), true);
+  assert.equal(femaleSoloIds.includes('mcl'), true);
+  assert.equal(femaleSoloIds.includes('vawc'), true);
+  assert.equal(femaleSoloIds.includes('solo_parent'), true);
+  assert.equal(femaleSoloIds.includes('paternity'), false);
+
+  // validateLeaveFilingRules rejects Paternity for single male and Solo Parent when not Solo Parent
+  assert.equal(
+    validateLeaveFilingRules({
+      leaveTypeId: 'paternity',
+      startDate: '2027-02-01',
+      endDate: '2027-02-05',
+      workingDays: 5,
+      todayIso: '2027-01-10',
+      employee: maleSingleTeaching,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateLeaveFilingRules({
+      leaveTypeId: 'solo_parent',
+      startDate: '2027-02-01',
+      endDate: '2027-02-01',
+      workingDays: 1,
+      todayIso: '2027-01-10',
+      employee: maleMarriedNonTeaching,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateLeaveFilingRules({
+      leaveTypeId: 'solo_parent',
+      startDate: '2027-02-01',
+      endDate: '2027-02-01',
+      workingDays: 1,
+      todayIso: '2027-01-10',
+      employee: femaleSoloParent,
+    }).ok,
+    true
+  );
+});
+
 

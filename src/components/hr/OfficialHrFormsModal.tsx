@@ -12,6 +12,7 @@ import { MONTH_NAMES } from '../../utils/dtrEngine';
 import {
   CS_FORM6_LEAVE_OPTIONS,
   DEFAULT_SCHOOL_FOOTER,
+  formatLeaveLocationLine,
   formatPeso,
   formatShortDateRange,
   formatShortMonthDate,
@@ -19,6 +20,10 @@ import {
   hasOfficialTrackingNumber,
   isApprovedForOfficialForm,
   matchCsForm6LeaveOption,
+  resolveLeaveSignatories,
+  resolveLocatorSignatory,
+  resolveOfficialSchoolName,
+  resolveTravelSignatories,
   splitFullNameParts,
 } from '../../utils/hrRules';
 import type { ComputedEmployeeSummary } from '../../types/dtr';
@@ -84,7 +89,7 @@ function DepEdTagalogLetterhead({ header }: { header: SchoolHeaderInfo }) {
   const divisionText = (
     header.divisionHeaderLine || 'TANGGAPAN NG MGA PAARALANG PANSANGAY'
   ).toUpperCase();
-  const schoolText = (header.schoolName || 'SCHOOL NAME').toUpperCase();
+  const schoolText = resolveOfficialSchoolName(header.schoolName).toUpperCase();
   const addressText = (header.schoolAddress || '').toUpperCase();
 
   return (
@@ -187,25 +192,43 @@ function LeaveFormSheet({
 }) {
   const nameParts = splitFullNameParts(leave.employeeName);
   const matchedOption = matchCsForm6LeaveOption(leave.leaveTypeId, leave.leaveTypeLabel);
-  const detailText = `${leave.leaveDetailOption || ''} ${leave.locationDetail || ''}`.toLowerCase();
+  const explicitOpt = (leave.leaveDetailOption || '').trim().toLowerCase();
+  const detailText = `${explicitOpt} ${leave.locationDetail || ''}`.toLowerCase();
+
+  const isMonetization =
+    explicitOpt === 'monetization' ||
+    detailText.includes('monetization') ||
+    leave.leaveTypeId.toLowerCase().includes('monetization');
+  const isTerminal =
+    explicitOpt === 'terminal' ||
+    detailText.includes('terminal') ||
+    leave.leaveTypeId.toLowerCase().includes('terminal');
 
   const isWithinPh =
     (matchedOption === 'vl' || matchedOption === 'spl') &&
-    (detailText.includes('within') || !detailText.includes('abroad'));
+    !isMonetization &&
+    !isTerminal &&
+    (explicitOpt ? explicitOpt === 'within_ph' : !detailText.includes('abroad'));
   const isAbroad =
-    (matchedOption === 'vl' || matchedOption === 'spl') && detailText.includes('abroad');
+    (matchedOption === 'vl' || matchedOption === 'spl') &&
+    !isMonetization &&
+    !isTerminal &&
+    (explicitOpt === 'abroad' || (!explicitOpt && detailText.includes('abroad')));
+  const withinPhText = formatLeaveLocationLine(leave.locationDetail, isWithinPh);
+  const abroadText = formatLeaveLocationLine(leave.locationDetail, isAbroad);
 
-  const isInHospital = matchedOption === 'sl' && detailText.includes('hospital');
+  const isInHospital =
+    matchedOption === 'sl' &&
+    (explicitOpt === 'in_hospital' || (!explicitOpt && detailText.includes('hospital')));
   const isOutPatient = matchedOption === 'sl' && !isInHospital;
 
-  const isMasters = matchedOption === 'study' && detailText.includes('master');
+  const isMasters =
+    matchedOption === 'study' &&
+    (explicitOpt === 'masters' || (!explicitOpt && detailText.includes('master')));
   const isBarReview =
-    matchedOption === 'study' && (detailText.includes('bar') || detailText.includes('board'));
-
-  const isMonetization =
-    detailText.includes('monetization') || leave.leaveTypeId.toLowerCase().includes('monetization');
-  const isTerminal =
-    detailText.includes('terminal') || leave.leaveTypeId.toLowerCase().includes('terminal');
+    matchedOption === 'study' &&
+    (explicitOpt === 'bar_board' ||
+      (!explicitOpt && (detailText.includes('bar') || detailText.includes('board'))));
 
   const vlEarned = Number(
     leave.vlEarned ?? (matchedOption === 'vl' ? leave.creditBalanceAtFiling : 0)
@@ -222,25 +245,14 @@ function LeaveFormSheet({
   const approvedForApproval = isApprovedForOfficialForm(leave.status);
   const isDisapproved = leave.status === 'Disapproved';
 
-  const recommendingName = (
-    leave.endorsedBy ||
-    header.certifiedByName ||
-    header.preparedByName ||
-    ''
-  ).toUpperCase();
-  const recommendingTitle =
-    header.certifiedByTitle || header.preparedByTitle || 'Secondary School Principal II';
-
-  const hrmoName = (header.hrmoName || '').toUpperCase();
-  const hrmoTitle = header.hrmoTitle || 'Administrative Officer IV-HRMO';
-
-  const finalApproverName = (
-    header.approvedByName ||
-    leave.approverName ||
-    ''
-  ).toUpperCase();
-  const finalApproverTitle =
-    header.approvedByTitle || 'Schools Division Superintendent';
+  const {
+    hrmoName,
+    hrmoTitle,
+    recommendingName,
+    recommendingTitle,
+    finalApproverName,
+    finalApproverTitle,
+  } = resolveLeaveSignatories(leave, header);
 
   const headerSeal =
     header.schoolLogoDataUrl && header.schoolLogoDataUrl.startsWith('data:image/')
@@ -329,7 +341,7 @@ function LeaveFormSheet({
           <div className="px-2.5 pt-1 pb-1.5">
             <p className="text-[10.5px]">1. OFFICE/DEPARTMENT</p>
             <p className="mt-1.5 min-h-[15px] text-[11px] font-bold uppercase">
-              {header.schoolName || leave.department}
+              {resolveOfficialSchoolName(header.schoolName)}
             </p>
           </div>
           <div className="px-2.5 pt-1 pb-1.5">
@@ -414,14 +426,14 @@ function LeaveFormSheet({
                 <FormCheckbox checked={isWithinPh} />
                 <span className="shrink-0">Within the Philippines</span>
                 <span className="min-w-0 flex-1 truncate border-b border-black pb-[0.5px] text-center font-semibold">
-                  {isWithinPh ? leave.locationDetail || '\u00A0' : '\u00A0'}
+                  {withinPhText || '\u00A0'}
                 </span>
               </div>
               <div className="mt-2 flex min-w-0 items-baseline gap-1.5">
                 <FormCheckbox checked={isAbroad} />
                 <span className="shrink-0">Abroad (Specify)</span>
                 <span className="min-w-0 flex-1 truncate border-b border-black pb-[0.5px] text-center font-semibold">
-                  {isAbroad ? leave.locationDetail || '\u00A0' : '\u00A0'}
+                  {abroadText || '\u00A0'}
                 </span>
               </div>
             </div>
@@ -669,16 +681,11 @@ function TravelAuthoritySheet({
 }) {
   const isApproved = isApprovedForOfficialForm(travel.status);
   const isDisapproved = travel.status === 'Disapproved';
-  const approvingAuthorityName = (
-    travel.approverName ||
-    header.certifiedByName ||
-    header.approvedByName ||
-    'APPROVING AUTHORITY'
-  ).toUpperCase();
-  const stationName = (
-    travel.permanentStation ||
-    header.schoolName ||
-    travel.department
+  const { recommendingName: travelRecommendingName, approvingAuthorityName } =
+    resolveTravelSignatories(travel, header);
+  const stationName = resolveOfficialSchoolName(
+    header.schoolName,
+    travel.permanentStation
   ).toUpperCase();
 
   return (
@@ -812,7 +819,7 @@ function TravelAuthoritySheet({
                 <div className="mt-12 flex items-end justify-between gap-8 pr-[1.5%] pl-0.5 text-[11.5px]">
                   <div className="w-[47%] min-w-0">
                     <div className="min-h-[18px] break-words border-b border-black pb-[1px] text-center font-bold uppercase leading-tight">
-                      {travel.recommendingAuthority || '\u00A0'}
+                      {travelRecommendingName || '\u00A0'}
                     </div>
                     <div className="mt-1 text-left">Name and Signature of Recommending Authority</div>
                   </div>
@@ -871,19 +878,11 @@ function LocatorSlipSheet({
   locator: HrLocatorSlip;
   header: SchoolHeaderInfo;
 }) {
-  const stationName = (
-    locator.permanentStation ||
-    header.schoolName ||
-    locator.department
+  const stationName = resolveOfficialSchoolName(
+    header.schoolName,
+    locator.permanentStation
   ).toUpperCase();
-  const approvingName = (
-    locator.approverName ||
-    header.certifiedByName ||
-    header.approvedByName ||
-    'SCHOOL HEAD'
-  ).toUpperCase();
-  const approvingTitle =
-    header.certifiedByTitle || header.approvedByTitle || 'Secondary School Principal II';
+  const { approvingName, approvingTitle } = resolveLocatorSignatory(locator, header);
 
   const isOfficialBusiness = locator.locatorType === 'On Official Business';
   const isOfficialTime = locator.locatorType === 'On Official Time';

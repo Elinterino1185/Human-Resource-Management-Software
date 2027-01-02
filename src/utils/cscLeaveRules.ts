@@ -337,36 +337,20 @@ export function getEligibleLeavesForEmployee(employee: {
       continue;
     }
 
-    // 2. Gender check (if explicitly set on employee profile, filter out ineligible ones)
-    if (leave.gender === 'female' && gender === 'male') continue;
-    if (leave.gender === 'male' && gender === 'female') continue;
+    // 2. Gender check (strictly enforce CSC sex-specific leaves)
+    if (leave.gender === 'female' && gender !== 'female') continue;
+    if (leave.gender === 'male' && gender !== 'male') continue;
 
-    // 3. Civil status check (if explicitly set, filter out ineligible ones)
-    if (
-      leave.civilStatus === 'married' &&
-      civilStatus !== 'unspecified' &&
-      civilStatus !== 'married'
-    ) {
+    // 3. Civil status / Solo Parent check (strictly enforce CSC qualifiers)
+    if (leave.civilStatus === 'married' && civilStatus !== 'married') {
       continue;
     }
-    if (leave.civilStatus === 'solo_parent' && isSoloParent === false) {
+    if (leave.civilStatus === 'solo_parent' && !isSoloParent) {
       continue;
-    }
-
-    // Add helpful restriction hint only when the profile attribute is still unset
-    const tags: string[] = [];
-    if (leave.gender === 'female' && gender === 'unspecified') tags.push('Female');
-    if (leave.gender === 'male' && gender === 'unspecified') tags.push('Male');
-    if (leave.civilStatus === 'married' && civilStatus === 'unspecified') {
-      tags.push('Married');
-    }
-    if (leave.civilStatus === 'solo_parent' && isSoloParent === undefined) {
-      tags.push('Solo Parent');
     }
 
     result.push({
       leave,
-      eligibilityTag: tags.length > 0 ? tags.join(' · ') : undefined,
     });
   }
 
@@ -664,17 +648,29 @@ export function validateLeaveFilingRules(
     }
     const gender = employee.gender || 'unspecified';
     const civilStatus = employee.civilStatus || 'unspecified';
-    if (def.gender === 'female' && gender === 'male') {
-      return { ok: false, error: `${def.label} is only available to female personnel.` };
+    if (def.gender === 'female' && gender !== 'female') {
+      return {
+        ok: false,
+        error: `${def.label} is only available to female personnel. Please verify Sex in the employee HR Profile / DataSet.`,
+      };
     }
-    if (def.gender === 'male' && gender === 'female') {
-      return { ok: false, error: `${def.label} is only available to male personnel.` };
+    if (def.gender === 'male' && gender !== 'male') {
+      return {
+        ok: false,
+        error: `${def.label} is only available to male personnel. Please verify Sex in the employee HR Profile / DataSet.`,
+      };
     }
-    if (def.civilStatus === 'married' && civilStatus !== 'unspecified' && civilStatus !== 'married') {
-      return { ok: false, error: `${def.label} requires married civil status.` };
+    if (def.civilStatus === 'married' && civilStatus !== 'married') {
+      return {
+        ok: false,
+        error: `${def.label} requires married civil status in HR records (CSC Rule XVI).`,
+      };
     }
-    if (def.civilStatus === 'solo_parent' && employee.isSoloParent === false) {
-      return { ok: false, error: 'Solo Parent Leave requires Solo Parent eligibility in HR records.' };
+    if (def.civilStatus === 'solo_parent' && !employee.isSoloParent) {
+      return {
+        ok: false,
+        error: 'Solo Parent Leave requires active Solo Parent eligibility in HR records (RA 8972 / RA 11861).',
+      };
     }
   }
 

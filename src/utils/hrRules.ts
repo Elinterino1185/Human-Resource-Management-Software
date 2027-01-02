@@ -897,6 +897,7 @@ export function getStatusLabelClass(status: string): string {
 }
 
 export const DEFAULT_SCHOOL_FOOTER = {
+  schoolName: 'Tinawagan National High School',
   schoolMotto: 'TNHS: Building Character, Cultivating Success.',
   schoolAddress: 'Zone 5, Tinawagan, Tigaon, Camarines Sur',
   schoolEmail: '302029@deped.gov.ph',
@@ -924,5 +925,225 @@ export function buildSchoolHeaderFromSettings(s: SchoolSettings): SchoolHeaderIn
     preparedByTitle: s.preparedByTitle,
     approvedByName: s.approvedByName,
     approvedByTitle: s.approvedByTitle,
+    psdsName: s.psdsName || '',
+    psdsTitle: s.psdsTitle || 'Public Schools District Supervisor',
   };
 }
+
+function isRawDepartmentCodeOrPlaceholder(value?: string): boolean {
+  const clean = String(value || '').trim();
+  if (!clean) return true;
+  const upper = clean.toUpperCase();
+  return (
+    upper === 'JHS' ||
+    upper === 'SHS' ||
+    upper === 'NTP' ||
+    upper === 'SCHOOL NAME' ||
+    upper === 'DEPARTMENT' ||
+    upper === 'N/A'
+  );
+}
+
+export function resolveOfficialSchoolName(schoolName?: string, stationOverride?: string): string {
+  const overrideClean = String(stationOverride || '').trim();
+  if (!isRawDepartmentCodeOrPlaceholder(overrideClean)) {
+    return overrideClean;
+  }
+  const schoolClean = String(schoolName || '').trim();
+  if (!isRawDepartmentCodeOrPlaceholder(schoolClean)) {
+    return schoolClean;
+  }
+  return DEFAULT_SCHOOL_FOOTER.schoolName;
+}
+
+function samePersonName(a?: string, b?: string): boolean {
+  const norm = (v?: string) =>
+    String(v || '')
+      .toLowerCase()
+      .replace(/\b(phd|edd|maed|ma|dr|mr|ms|mrs|jr|sr|ii|iii|iv)\b\.?/gi, '')
+      .replace(/[^a-z0-9]/g, '');
+  const na = norm(a);
+  const nb = norm(b);
+  if (!na || !nb) return false;
+  return na === nb || na.includes(nb) || nb.includes(na);
+}
+
+export function isPrincipalOrSchoolHeadApplicant(
+  applicant: { positionTitle?: string; employeeName?: string },
+  header?: SchoolHeaderInfo
+): boolean {
+  const pos = String(applicant.positionTitle || '').trim();
+  if (/\b(principal|school\s*head|oic[\s-]*principal|tic|teacher[\s-]*in[\s-]*charge)\b/i.test(pos)) {
+    return true;
+  }
+  if (header?.certifiedByName && samePersonName(applicant.employeeName, header.certifiedByName)) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveLeaveSignatories(
+  leave: { positionTitle?: string; employeeName?: string; endorsedBy?: string; approverName?: string },
+  header: SchoolHeaderInfo
+): {
+  isPrincipalApplicant: boolean;
+  hrmoName: string;
+  hrmoTitle: string;
+  recommendingName: string;
+  recommendingTitle: string;
+  finalApproverName: string;
+  finalApproverTitle: string;
+} {
+  const isPrincipalApplicant = isPrincipalOrSchoolHeadApplicant(leave, header);
+  const hrmoName = (header.hrmoName || header.preparedByName || 'SCHOOL HRMO').toUpperCase();
+  const hrmoTitle = header.hrmoTitle || header.preparedByTitle || 'Administrative Officer II / HRMO';
+
+  let recommendingName: string;
+  let recommendingTitle: string;
+  if (isPrincipalApplicant) {
+    const customEndorser =
+      leave.endorsedBy && !samePersonName(leave.endorsedBy, leave.employeeName)
+        ? leave.endorsedBy
+        : '';
+    recommendingName = (
+      customEndorser ||
+      header.psdsName ||
+      'PUBLIC SCHOOLS DISTRICT SUPERVISOR'
+    ).toUpperCase();
+    recommendingTitle = header.psdsTitle || 'Public Schools District Supervisor';
+  } else {
+    recommendingName = (
+      leave.endorsedBy ||
+      header.certifiedByName ||
+      header.preparedByName ||
+      ''
+    ).toUpperCase();
+    recommendingTitle = header.certifiedByTitle || header.preparedByTitle || 'Secondary School Principal II';
+  }
+
+  const finalApproverName = (header.approvedByName || leave.approverName || '').toUpperCase();
+  const finalApproverTitle = header.approvedByTitle || 'Schools Division Superintendent';
+
+  return {
+    isPrincipalApplicant,
+    hrmoName,
+    hrmoTitle,
+    recommendingName,
+    recommendingTitle,
+    finalApproverName,
+    finalApproverTitle,
+  };
+}
+
+export function resolveTravelSignatories(
+  travel: {
+    positionTitle?: string;
+    employeeName?: string;
+    recommendingAuthority?: string;
+    approverName?: string;
+  },
+  header: SchoolHeaderInfo
+): {
+  isPrincipalApplicant: boolean;
+  recommendingName: string;
+  recommendingTitle: string;
+  approvingAuthorityName: string;
+  approvingAuthorityTitle: string;
+} {
+  const isPrincipalApplicant = isPrincipalOrSchoolHeadApplicant(travel, header);
+
+  if (isPrincipalApplicant) {
+    const customRec =
+      travel.recommendingAuthority && !samePersonName(travel.recommendingAuthority, travel.employeeName)
+        ? travel.recommendingAuthority
+        : '';
+    const customAppr =
+      travel.approverName && !samePersonName(travel.approverName, travel.employeeName)
+        ? travel.approverName
+        : '';
+
+    return {
+      isPrincipalApplicant: true,
+      recommendingName: (
+        customRec ||
+        header.psdsName ||
+        'PUBLIC SCHOOLS DISTRICT SUPERVISOR'
+      ).toUpperCase(),
+      recommendingTitle: header.psdsTitle || 'Public Schools District Supervisor',
+      approvingAuthorityName: (
+        customAppr ||
+        header.approvedByName ||
+        'SCHOOLS DIVISION SUPERINTENDENT'
+      ).toUpperCase(),
+      approvingAuthorityTitle: header.approvedByTitle || 'Schools Division Superintendent',
+    };
+  }
+
+  return {
+    isPrincipalApplicant: false,
+    recommendingName: (
+      travel.recommendingAuthority ||
+      header.certifiedByName ||
+      ''
+    ).toUpperCase(),
+    recommendingTitle: header.certifiedByTitle || 'Secondary School Principal II',
+    approvingAuthorityName: (
+      travel.approverName ||
+      header.certifiedByName ||
+      header.approvedByName ||
+      'APPROVING AUTHORITY'
+    ).toUpperCase(),
+    approvingAuthorityTitle: header.certifiedByName
+      ? header.certifiedByTitle || 'Secondary School Principal II'
+      : header.approvedByTitle || 'Schools Division Superintendent',
+  };
+}
+
+export function resolveLocatorSignatory(
+  locator: { positionTitle?: string; employeeName?: string; approverName?: string },
+  header: SchoolHeaderInfo
+): {
+  isPrincipalApplicant: boolean;
+  approvingName: string;
+  approvingTitle: string;
+} {
+  const isPrincipalApplicant = isPrincipalOrSchoolHeadApplicant(locator, header);
+  if (isPrincipalApplicant) {
+    const customAppr =
+      locator.approverName && !samePersonName(locator.approverName, locator.employeeName)
+        ? locator.approverName
+        : '';
+    return {
+      isPrincipalApplicant: true,
+      approvingName: (
+        customAppr ||
+        header.psdsName ||
+        'PUBLIC SCHOOLS DISTRICT SUPERVISOR'
+      ).toUpperCase(),
+      approvingTitle: header.psdsTitle || 'Public Schools District Supervisor',
+    };
+  }
+
+  return {
+    isPrincipalApplicant: false,
+    approvingName: (
+      locator.approverName ||
+      header.certifiedByName ||
+      header.approvedByName ||
+      'SCHOOL HEAD'
+    ).toUpperCase(),
+    approvingTitle: header.certifiedByTitle || header.approvedByTitle || 'Secondary School Principal II',
+  };
+}
+
+export function formatLeaveLocationLine(locationDetail?: string, isSelected?: boolean): string {
+  if (!isSelected) return '';
+  const clean = String(locationDetail || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  if (lower === 'within the philippines' || lower === 'abroad' || lower === 'abroad (specify)') {
+    return '';
+  }
+  return clean;
+}
+

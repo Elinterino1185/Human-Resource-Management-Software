@@ -19,6 +19,7 @@ import {
   findOverlappingFilings,
   getHr201DocumentFile,
   getHrDocRequestAttachment,
+  getHrPersonnelByKey,
   getHrSchoolMemoFile,
   getHrSummary,
   listAllHrMemoReads,
@@ -32,6 +33,7 @@ import {
   listHrSchoolMemos,
   listHrTravelAuthorities,
   supersedeOverlappingFilings,
+  updateHr201DocumentMetadata,
   updateHr201DocumentStatus,
   updateHrDocRequestStatus,
   updateHrLeaveStatus,
@@ -42,6 +44,7 @@ import {
   upsertHrPersonnel,
 } from '../db/hrService.ts';
 import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
+import { attachPortalSseClient, emitPortalSyncEvent } from '../utils/portalSyncBus.ts';
 import { validateLeaveFilingRules } from '../utils/cscLeaveRules.ts';
 import {
   createStagedBlobWriteStream,
@@ -52,7 +55,7 @@ import {
 } from '../../serverSqlite.ts';
 import { sendStoredFileResponse } from '../utils/blobHttp.ts';
 import { matchSchoolEmployeeFromRoster } from '../utils/employeeDtrServer.ts';
-import type { SchoolEmployee } from '../types/dtr.ts';
+import type { CivilStatus, Gender, SchoolEmployee } from '../types/dtr.ts';
 import { hashEmployeePassword } from '../utils/employeeAuthServer.ts';
 import {
   normalizeEmail,
@@ -152,6 +155,10 @@ export function createHrRouter(
   const router = express.Router();
   router.use(requireAdminAuth);
 
+  router.get('/events', (req: Request, res: Response) => {
+    attachPortalSseClient(res, req, { role: 'admin' });
+  });
+
   router.get('/summary', async (_req: Request, res: Response) => {
     try {
       const summary = await getHrSummary();
@@ -245,6 +252,15 @@ export function createHrRouter(
     emergencyContactRelation: str(b.emergencyContactRelation, 80),
     emergencyContactPhone: str(b.emergencyContactPhone, 40),
     notes: str(b.notes, 1000),
+    gender: (['male', 'female', 'unspecified'].includes(str(b.gender, 20))
+      ? str(b.gender, 20)
+      : 'unspecified') as Gender,
+    civilStatus: (['single', 'married', 'widowed', 'separated', 'unspecified'].includes(
+      str(b.civilStatus, 20)
+    )
+      ? str(b.civilStatus, 20)
+      : 'unspecified') as CivilStatus,
+    isSoloParent: Boolean(b.isSoloParent),
   });
 
   router.post('/personnel/bulk', async (req: Request, res: Response) => {
@@ -274,6 +290,7 @@ export function createHrRouter(
       }
 
       const items = await bulkUpsertHrPersonnel(sanitized);
+      emitPortalSyncEvent({ domain: 'personnel', action: 'bulk', sourcePortal: 'admin' });
       res.json({ items, count: items.length });
     } catch (err) {
       res.status(500).json({
@@ -297,6 +314,12 @@ export function createHrRouter(
       }
 
       const saved = await upsertHrPersonnel(sanitizePersonnelPayload(employeeKey, b));
+      emitPortalSyncEvent({
+        domain: 'personnel',
+        action: 'updated',
+        employeeKey,
+        sourcePortal: 'admin',
+      });
 
       res.json({ item: saved });
     } catch (err) {
@@ -365,6 +388,13 @@ export function createHrRouter(
         uploadedBy: str(b.uploadedBy, 100) || 'HR Administrator',
       });
 
+      emitPortalSyncEvent({
+        domain: 'documents',
+        action: 'created',
+        employeeKey,
+        id: created.id,
+        sourcePortal: 'admin',
+      });
       res.status(201).json({ item: created });
     } catch (err) {
       res.status(500).json({
@@ -425,10 +455,89 @@ export function createHrRouter(
         res.status(404).json({ error: '201 document not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'documents',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to update document status.',
+      });
+    }
+  });
+
+  router.patch('/documents/:id', async (req: Request, res: Response) => {
+    try {
+      const id = parsePositiveInt(String(req.params.id || ''));
+      if (!id) {
+        res.status(400).json({ error: 'Invalid document ID.' });
+        return;
+      }
+      const b = (req.body || {}) as Record<string, unknown>;
+      const patch: {
+        employeeKey?: string;
+        employeeName?: string;
+        documentTitle?: string;
+        documentNumber?: string;
+        dateIssued?: string;
+        expiryDate?: string;
+        remarks?: string;
+      } = {};
+      if (b.employeeKey !== undefined) {
+        const key = str(b.employeeKey, 160);
+        if (!key) {
+          res.status(400).json({ error: 'Employee is required.' });
+          return;
+        }
+        patch.employeeKey = key;
+      }
+      if (b.employeeName !== undefined) {
+        const name = str(b.employeeName, 180);
+        if (!name) {
+          res.status(400).json({ error: 'Employee name is required.' });
+          return;
+        }
+        patch.employeeName = name;
+      }
+      if (b.documentTitle !== undefined) {
+        const title = str(b.documentTitle, 180);
+        if (!title) {
+          res.status(400).json({ error: 'Document title is required.' });
+          return;
+        }
+        patch.documentTitle = title;
+      }
+      if (b.documentNumber !== undefined) patch.documentNumber = str(b.documentNumber, 100);
+      if (b.dateIssued !== undefined) {
+        const d = str(b.dateIssued, 20);
+        patch.dateIssued = isValidIsoDate(d) ? d : '';
+      }
+      if (b.expiryDate !== undefined) {
+        const d = str(b.expiryDate, 20);
+        patch.expiryDate = isValidIsoDate(d) ? d : '';
+      }
+      if (b.remarks !== undefined) patch.remarks = str(b.remarks, 500);
+
+      const updated = await updateHr201DocumentMetadata(id, patch);
+      if (!updated) {
+        res.status(404).json({ error: '201 document not found.' });
+        return;
+      }
+      emitPortalSyncEvent({
+        domain: 'documents',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
+      res.json({ item: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to update document details.',
       });
     }
   });
@@ -445,6 +554,12 @@ export function createHrRouter(
         res.status(404).json({ error: '201 document not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'documents',
+        action: 'deleted',
+        id,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -502,9 +617,10 @@ export function createHrRouter(
       const department = str(b.department, 40) || 'JHS';
       const positionTitle = str(b.positionTitle, 140);
 
-      const [state, allLeaves] = await Promise.all([
+      const [state, allLeaves, hrProfile] = await Promise.all([
         loadAllSqliteState(),
         listHrLeaveApplications(),
+        getHrPersonnelByKey(employeeKey),
       ]);
       const roster = Array.isArray(state.employees) ? (state.employees as SchoolEmployee[]) : [];
       const matchedEmp = matchSchoolEmployeeFromRoster(roster, {
@@ -513,6 +629,18 @@ export function createHrRouter(
         fullName: employeeName,
       });
       const existingForEmp = allLeaves.filter((l) => l.employeeKey === employeeKey);
+      const effectiveGender: Gender =
+        hrProfile?.gender && hrProfile.gender !== 'unspecified'
+          ? hrProfile.gender
+          : matchedEmp?.gender || 'unspecified';
+      const effectiveCivilStatus: CivilStatus =
+        hrProfile?.civilStatus && hrProfile.civilStatus !== 'unspecified'
+          ? hrProfile.civilStatus
+          : matchedEmp?.civilStatus || 'unspecified';
+      const effectiveSoloParent = Boolean(hrProfile?.isSoloParent || matchedEmp?.isSoloParent);
+      const effectiveDept = ((matchedEmp?.department ||
+        hrProfile?.department ||
+        (['JHS', 'SHS', 'NTP'].includes(department) ? department : 'JHS')) as 'JHS' | 'SHS' | 'NTP');
 
       const ruleCheck = validateLeaveFilingRules({
         leaveTypeId,
@@ -521,12 +649,20 @@ export function createHrRouter(
         workingDays,
         todayIso: new Date().toISOString().slice(0, 10),
         allowBackdated: true,
-        employee: matchedEmp || {
-          department: (['JHS', 'SHS', 'NTP'].includes(department)
-            ? department
-            : 'JHS') as 'JHS' | 'SHS' | 'NTP',
-          positionTitle,
-        },
+        employee: matchedEmp
+          ? {
+              ...matchedEmp,
+              gender: effectiveGender,
+              civilStatus: effectiveCivilStatus,
+              isSoloParent: effectiveSoloParent,
+            }
+          : {
+              department: effectiveDept,
+              positionTitle: positionTitle || hrProfile?.positionTitle || '',
+              gender: effectiveGender,
+              civilStatus: effectiveCivilStatus,
+              isSoloParent: effectiveSoloParent,
+            },
         existingLeaves: existingForEmp,
       });
       if (!ruleCheck.ok) {
@@ -565,6 +701,8 @@ export function createHrRouter(
         workingDays,
         commutation: b.commutation === 'Requested' ? 'Requested' : 'Not Requested',
         locationDetail: str(b.locationDetail, 240),
+        leaveDetailOption: str(b.leaveDetailOption, 60),
+        sickIllness: str(b.sickIllness, 240),
         reason: str(b.reason, 800),
         creditBalanceAtFiling: Number.isFinite(creditBalanceAtFiling) && creditBalanceAtFiling >= 0
           ? creditBalanceAtFiling
@@ -591,6 +729,13 @@ export function createHrRouter(
         controlNo: created.controlNo,
         employeeName: created.employeeName,
         status: created.status,
+      });
+      emitPortalSyncEvent({
+        domain: 'leaves',
+        action: 'created',
+        employeeKey,
+        id: created.id,
+        sourcePortal: 'admin',
       });
 
       res.status(201).json({ item: created, warning: ruleCheck.warning, superseded });
@@ -636,6 +781,13 @@ export function createHrRouter(
         employeeName: updated.employeeName,
         status: updated.status,
       });
+      emitPortalSyncEvent({
+        domain: 'leaves',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -656,6 +808,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'Leave application not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'leaves',
+        action: 'deleted',
+        id,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -758,12 +916,14 @@ export function createHrRouter(
         empNo: str(b.empNo, 80),
         department: str(b.department, 40) || 'JHS',
         positionTitle: str(b.positionTitle, 140),
+        permanentStation: str(b.permanentStation, 180),
         accompanyingPersonnel,
         dateFiled,
         travelScope,
         travelType,
         destination,
         venue: str(b.venue, 200),
+        hostOfActivity: str(b.hostOfActivity, 180),
         purpose,
         memoReference: str(b.memoReference, 180),
         startDate,
@@ -774,6 +934,7 @@ export function createHrRouter(
           ? estimatedExpense
           : 0,
         itineraryNotes: str(b.itineraryNotes, 1000),
+        recommendingAuthority: str(b.recommendingAuthority, 140),
       });
 
       let superseded: Awaited<ReturnType<typeof supersedeOverlappingFilings>> = [];
@@ -796,6 +957,13 @@ export function createHrRouter(
         controlNo: created.controlNo,
         employeeName: created.employeeName,
         status: created.status,
+      });
+      emitPortalSyncEvent({
+        domain: 'travels',
+        action: 'created',
+        employeeKey,
+        id: created.id,
+        sourcePortal: 'admin',
       });
 
       res.status(201).json({ item: created, superseded });
@@ -841,6 +1009,13 @@ export function createHrRouter(
         employeeName: updated.employeeName,
         status: updated.status,
       });
+      emitPortalSyncEvent({
+        domain: 'travels',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -861,6 +1036,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'Authority to travel not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'travels',
+        action: 'deleted',
+        id,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -955,6 +1136,13 @@ export function createHrRouter(
         employeeName: created.employeeName,
         status: created.status,
       });
+      emitPortalSyncEvent({
+        domain: 'locators',
+        action: 'created',
+        employeeKey,
+        id: created.id,
+        sourcePortal: 'admin',
+      });
 
       res.status(201).json({ item: created, superseded });
     } catch (err) {
@@ -999,6 +1187,13 @@ export function createHrRouter(
         employeeName: updated.employeeName,
         status: updated.status,
       });
+      emitPortalSyncEvent({
+        domain: 'locators',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -1019,6 +1214,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'Locator slip not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'locators',
+        action: 'deleted',
+        id,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -1094,6 +1295,12 @@ export function createHrRouter(
       if (!active || passwordHash !== undefined) {
         revokeEmployeeSessions?.(employeeKey);
       }
+      emitPortalSyncEvent({
+        domain: 'accounts',
+        action: 'updated',
+        employeeKey,
+        sourcePortal: 'admin',
+      });
       res.json({ item: saved });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save employee portal account.';
@@ -1115,6 +1322,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'Employee portal account not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'accounts',
+        action: 'deleted',
+        employeeKey,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -1188,6 +1401,13 @@ export function createHrRouter(
         res.status(404).json({ error: 'Document request not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'doc_requests',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -1208,6 +1428,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'Document request not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'doc_requests',
+        action: 'deleted',
+        id,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -1251,6 +1477,21 @@ export function createHrRouter(
         res.status(404).json({ error: 'Profile correction request not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'profile_updates',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
+      if (statusStr === 'Approved') {
+        emitPortalSyncEvent({
+          domain: 'personnel',
+          action: 'updated',
+          employeeKey: updated.employeeKey,
+          sourcePortal: 'admin',
+        });
+      }
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -1271,6 +1512,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'Profile correction request not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'profile_updates',
+        action: 'deleted',
+        id,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -1464,6 +1711,12 @@ export function createHrRouter(
             fileDataUrl: blobRef,
             uploadedBy: str(b.uploadedBy, 140) || 'HR Administrator',
           });
+          emitPortalSyncEvent({
+            domain: 'memos',
+            action: 'created',
+            id: created.id,
+            sourcePortal: 'admin',
+          });
           res.status(201).json({ item: created });
           return;
         } catch (err) {
@@ -1495,6 +1748,12 @@ export function createHrRouter(
         fileSizeBytes: check.approxBytes,
         fileDataUrl: rawFile,
         uploadedBy: str(b.uploadedBy, 140) || 'HR Administrator',
+      });
+      emitPortalSyncEvent({
+        domain: 'memos',
+        action: 'created',
+        id: created.id,
+        sourcePortal: 'admin',
       });
       res.status(201).json({ item: created });
     } catch (err) {
@@ -1530,6 +1789,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'School memorandum not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'memos',
+        action: 'updated',
+        id: updated.id,
+        sourcePortal: 'admin',
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -1588,6 +1853,12 @@ export function createHrRouter(
         res.status(404).json({ error: 'School memorandum not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'memos',
+        action: 'deleted',
+        id,
+        sourcePortal: 'admin',
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({

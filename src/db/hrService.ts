@@ -41,6 +41,7 @@ import {
   listHrTravelAuthoritiesForEmployeeSqlite,
   listHrTravelAuthoritiesSqlite,
   touchHrEmployeeLastLoginSqlite,
+  updateHr201DocumentMetadataSqlite,
   updateHr201DocumentStatusSqlite,
   updateHrEmployeePasswordSqlite,
   updateHrLeaveStatusSqlite,
@@ -142,6 +143,22 @@ function mapDocRow(row: {
   };
 }
 
+function mapPersonnelRow(row: typeof hrPersonnelRecords.$inferSelect): HrPersonnelRecord {
+  return {
+    ...row,
+    gender: (['male', 'female', 'unspecified'].includes(row.gender)
+      ? row.gender
+      : 'unspecified') as HrPersonnelRecord['gender'],
+    civilStatus: (['single', 'married', 'widowed', 'separated', 'unspecified'].includes(
+      row.civilStatus
+    )
+      ? row.civilStatus
+      : 'unspecified') as HrPersonnelRecord['civilStatus'],
+    isSoloParent: Boolean(row.isSoloParent),
+    updatedAt: row.updatedAt ? row.updatedAt.toISOString() : undefined,
+  };
+}
+
 function mapLeaveRow(row: typeof hrLeaveApplications.$inferSelect): HrLeaveApplication {
   return {
     id: row.id,
@@ -161,6 +178,8 @@ function mapLeaveRow(row: typeof hrLeaveApplications.$inferSelect): HrLeaveAppli
     workingDays: row.workingDays,
     commutation: row.commutation === 'Requested' ? 'Requested' : 'Not Requested',
     locationDetail: row.locationDetail,
+    leaveDetailOption: row.leaveDetailOption || '',
+    sickIllness: row.sickIllness || '',
     reason: row.reason,
     creditBalanceAtFiling: row.creditBalanceAtFiling,
     status: row.status as HrRequestStatus,
@@ -185,12 +204,14 @@ function mapTravelRow(row: typeof hrTravelAuthorities.$inferSelect): HrTravelAut
     empNo: row.empNo,
     department: row.department,
     positionTitle: row.positionTitle,
+    permanentStation: row.permanentStation || '',
     accompanyingPersonnel: accompanying,
     dateFiled: row.dateFiled,
     travelScope: row.travelScope as HrTravelScope,
     travelType: row.travelType as HrTravelType,
     destination: row.destination,
     venue: row.venue,
+    hostOfActivity: row.hostOfActivity || '',
     purpose: row.purpose,
     memoReference: row.memoReference,
     startDate: row.startDate,
@@ -199,6 +220,8 @@ function mapTravelRow(row: typeof hrTravelAuthorities.$inferSelect): HrTravelAut
     fundSource: row.fundSource as HrTravelFundSource,
     estimatedExpense: row.estimatedExpense,
     itineraryNotes: row.itineraryNotes,
+    recommendingAuthority: row.recommendingAuthority || '',
+    recommendedAt: row.recommendedAt || '',
     status: row.status as HrRequestStatus,
     approverName: row.approverName,
     approverRemarks: row.approverRemarks,
@@ -278,10 +301,7 @@ export async function listHrPersonnel(): Promise<HrPersonnelRecord[]> {
       .select()
       .from(hrPersonnelRecords)
       .orderBy(hrPersonnelRecords.fullName);
-    return rows.map((r) => ({
-      ...r,
-      updatedAt: r.updatedAt ? r.updatedAt.toISOString() : undefined,
-    }));
+    return rows.map((r) => mapPersonnelRow(r));
   } catch (err) {
     wrapDbError('listHrPersonnel', err);
   }
@@ -329,6 +349,9 @@ export async function upsertHrPersonnel(
         emergencyContactRelation: record.emergencyContactRelation,
         emergencyContactPhone: record.emergencyContactPhone,
         notes: record.notes,
+        gender: record.gender || 'unspecified',
+        civilStatus: record.civilStatus || 'unspecified',
+        isSoloParent: Boolean(record.isSoloParent),
         updatedAt: now,
       })
       .onConflictDoUpdate({
@@ -360,15 +383,15 @@ export async function upsertHrPersonnel(
           emergencyContactRelation: record.emergencyContactRelation,
           emergencyContactPhone: record.emergencyContactPhone,
           notes: record.notes,
+          gender: record.gender || 'unspecified',
+          civilStatus: record.civilStatus || 'unspecified',
+          isSoloParent: Boolean(record.isSoloParent),
           updatedAt: now,
         },
       })
       .returning();
 
-    return {
-      ...saved,
-      updatedAt: saved.updatedAt ? saved.updatedAt.toISOString() : undefined,
-    };
+    return mapPersonnelRow(saved);
   } catch (err) {
     wrapDbError('upsertHrPersonnel', err);
   }
@@ -542,6 +565,55 @@ export async function updateHr201DocumentStatus(
   }
 }
 
+export async function updateHr201DocumentMetadata(
+  id: number,
+  patch: {
+    employeeKey?: string;
+    employeeName?: string;
+    documentTitle?: string;
+    documentNumber?: string;
+    dateIssued?: string;
+    expiryDate?: string;
+    remarks?: string;
+  }
+): Promise<Hr201Document | null> {
+  if (!isCloudSqlConfigured()) {
+    try {
+      return await updateHr201DocumentMetadataSqlite(id, patch);
+    } catch (err) {
+      wrapDbError('updateHr201DocumentMetadata:sqlite', err);
+    }
+  }
+  try {
+    const sets: Partial<typeof hr201Documents.$inferInsert> = {};
+    if (patch.employeeKey !== undefined) sets.employeeKey = patch.employeeKey;
+    if (patch.employeeName !== undefined) sets.employeeName = patch.employeeName;
+    if (patch.documentTitle !== undefined) sets.documentTitle = patch.documentTitle;
+    if (patch.documentNumber !== undefined) sets.documentNumber = patch.documentNumber;
+    if (patch.dateIssued !== undefined) sets.dateIssued = patch.dateIssued;
+    if (patch.expiryDate !== undefined) sets.expiryDate = patch.expiryDate;
+    if (patch.remarks !== undefined) sets.remarks = patch.remarks;
+
+    if (Object.keys(sets).length === 0) {
+      const [existing] = await db
+        .select()
+        .from(hr201Documents)
+        .where(eq(hr201Documents.id, id))
+        .limit(1);
+      return existing ? mapDocRow(existing) : null;
+    }
+
+    const [updated] = await db
+      .update(hr201Documents)
+      .set(sets)
+      .where(eq(hr201Documents.id, id))
+      .returning();
+    return updated ? mapDocRow(updated) : null;
+  } catch (err) {
+    wrapDbError('updateHr201DocumentMetadata', err);
+  }
+}
+
 export async function deleteHr201Document(id: number): Promise<boolean> {
   if (!isCloudSqlConfigured()) {
     try {
@@ -596,6 +668,8 @@ export async function createHrLeaveApplication(input: {
   workingDays: number;
   commutation: 'Not Requested' | 'Requested';
   locationDetail: string;
+  leaveDetailOption?: string;
+  sickIllness?: string;
   reason: string;
   creditBalanceAtFiling: number;
 }): Promise<HrLeaveApplication> {
@@ -728,12 +802,14 @@ export async function createHrTravelAuthority(input: {
   empNo: string;
   department: string;
   positionTitle: string;
+  permanentStation?: string;
   accompanyingPersonnel: HrTravelAccompanyingPerson[];
   dateFiled: string;
   travelScope: HrTravelScope;
   travelType: HrTravelType;
   destination: string;
   venue: string;
+  hostOfActivity?: string;
   purpose: string;
   memoReference: string;
   startDate: string;
@@ -742,6 +818,7 @@ export async function createHrTravelAuthority(input: {
   fundSource: HrTravelFundSource;
   estimatedExpense: number;
   itineraryNotes: string;
+  recommendingAuthority?: string;
 }): Promise<HrTravelAuthority> {
   if (!isCloudSqlConfigured()) {
     try {
@@ -883,10 +960,7 @@ export async function getHrPersonnelByKey(employeeKey: string): Promise<HrPerson
       .where(eq(hrPersonnelRecords.employeeKey, employeeKey))
       .limit(1);
     if (!row) return null;
-    return {
-      ...row,
-      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : undefined,
-    };
+    return mapPersonnelRow(row);
   } catch (err) {
     wrapDbError('getHrPersonnelByKey', err);
   }
@@ -907,10 +981,7 @@ export async function findHrPersonnelByEmail(email: string): Promise<HrPersonnel
       .select()
       .from(hrPersonnelRecords)
       .where(sql`lower(${hrPersonnelRecords.email}) = ${clean}`);
-    return rows.map((row) => ({
-      ...row,
-      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : undefined,
-    }));
+    return rows.map((row) => mapPersonnelRow(row));
   } catch (err) {
     wrapDbError('findHrPersonnelByEmail', err);
   }
@@ -945,10 +1016,7 @@ export async function updateHrPersonnelSelfService(
         .set({ ...updates, updatedAt: now })
         .where(eq(hrPersonnelRecords.employeeKey, employeeKey))
         .returning();
-      return {
-        ...saved,
-        updatedAt: saved.updatedAt ? saved.updatedAt.toISOString() : undefined,
-      };
+      return mapPersonnelRow(saved);
     }
     const [inserted] = await db
       .insert(hrPersonnelRecords)
@@ -962,10 +1030,7 @@ export async function updateHrPersonnelSelfService(
         updatedAt: now,
       })
       .returning();
-    return {
-      ...inserted,
-      updatedAt: inserted.updatedAt ? inserted.updatedAt.toISOString() : undefined,
-    };
+    return mapPersonnelRow(inserted);
   } catch (err) {
     wrapDbError('updateHrPersonnelSelfService', err);
   }

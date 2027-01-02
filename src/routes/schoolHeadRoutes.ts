@@ -34,8 +34,14 @@ import { DEFAULT_SCHOOL_SETTINGS } from '../data/schoolData.ts';
 import { sendStoredFileResponse } from '../utils/blobHttp.ts';
 import { computeEmployeeAttendance, getMonthKey } from '../utils/dtrEngine.ts';
 import {
+  attachPortalSseClient,
+  broadcastRawToSchoolHeadClients,
+  emitPortalSyncEvent,
+} from '../utils/portalSyncBus.ts';
+import {
   formatEmployeeScheduleSummary,
   formatShortDateRange,
+  isPrincipalOrSchoolHeadApplicant,
   validate201FileDataUrl,
   validateDecisionPayload,
   validateMemoFileDataUrl,
@@ -101,20 +107,12 @@ export interface SchoolHeadFilingBroadcast {
 
 const schoolHeadSessions = new Map<string, SchoolHeadSessionRecord>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const sseClients = new Set<Response>();
 
 export function emitSchoolHeadFilingEvent(event: Omit<SchoolHeadFilingBroadcast, 'timestamp'>): void {
-  const payload = JSON.stringify({
+  broadcastRawToSchoolHeadClients({
     ...event,
     timestamp: new Date().toISOString(),
   });
-  for (const client of sseClients) {
-    try {
-      client.write(`data: ${payload}\n\n`);
-    } catch {
-      sseClients.delete(client);
-    }
-  }
 }
 
 function str(val: unknown, maxLen = 400): string {
@@ -602,26 +600,7 @@ export function createSchoolHeadRouter(
   });
 
   router.get('/events', requireSchoolHeadAuth, (req: SchoolHeadRequest, res: Response) => {
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-    sseClients.add(res);
-    res.write(`data: ${JSON.stringify({ type: 'heartbeat', timestamp: new Date().toISOString() })}\n\n`);
-
-    const keepAlive = setInterval(() => {
-      try {
-        res.write(`data: ${JSON.stringify({ type: 'heartbeat', timestamp: new Date().toISOString() })}\n\n`);
-      } catch {
-        clearInterval(keepAlive);
-        sseClients.delete(res);
-      }
-    }, 25000);
-
-    req.on('close', () => {
-      clearInterval(keepAlive);
-      sseClients.delete(res);
-    });
+    attachPortalSseClient(res, req, { role: 'school_head' });
   });
 
   router.get('/pending', requireSchoolHeadAuth, async (_req: SchoolHeadRequest, res: Response) => {
@@ -858,6 +837,13 @@ export function createSchoolHeadRouter(
         res.status(404).json({ error: '201 document not found.' });
         return;
       }
+      emitPortalSyncEvent({
+        domain: 'documents',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'school_head',
+      });
       res.json({ item: updated });
     } catch (err) {
       res.status(500).json({
@@ -896,6 +882,21 @@ export function createSchoolHeadRouter(
       if (!updated) {
         res.status(404).json({ error: 'Profile correction request not found.' });
         return;
+      }
+      emitPortalSyncEvent({
+        domain: 'profile_updates',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'school_head',
+      });
+      if (status === 'Approved') {
+        emitPortalSyncEvent({
+          domain: 'personnel',
+          action: 'updated',
+          employeeKey: updated.employeeKey,
+          sourcePortal: 'school_head',
+        });
       }
       res.json({ item: updated });
     } catch (err) {
@@ -1103,6 +1104,24 @@ export function createSchoolHeadRouter(
           ? session.displayName
           : schoolHeader?.approvedByName || session.displayName || 'School Head';
 
+      const resolveDecisionApproverName = (
+        itemKind: 'leave' | 'travel' | 'locator',
+        item: { positionTitle?: string; employeeName?: string }
+      ): string => {
+        const principalFiling = isPrincipalOrSchoolHeadApplicant(
+          item,
+          schoolHeader || undefined
+        );
+        if (!principalFiling) return approverName;
+        const actingIsPrincipal = isPrincipalOrSchoolHeadApplicant(
+          { employeeName: approverName, positionTitle: session.title },
+          schoolHeader || undefined
+        );
+        if (!actingIsPrincipal) return approverName;
+        if (itemKind === 'locator') return schoolHeader?.psdsName || '';
+        return schoolHeader?.approvedByName || '';
+      };
+
       let updated: HrLeaveApplication | HrTravelAuthority | HrLocatorSlip | null = null;
       if (kind === 'leave') {
         const existing = await getHrLeaveById(id);
@@ -1112,7 +1131,7 @@ export function createSchoolHeadRouter(
         }
         updated = await updateHrLeaveStatus(id, {
           status: decision,
-          approverName,
+          approverName: resolveDecisionApproverName('leave', existing),
           approverRemarks: remarksCheck.remarks || '',
         });
       } else if (kind === 'travel') {
@@ -1123,7 +1142,7 @@ export function createSchoolHeadRouter(
         }
         updated = await updateHrTravelStatus(id, {
           status: decision,
-          approverName,
+          approverName: resolveDecisionApproverName('travel', existing),
           approverRemarks: remarksCheck.remarks || '',
         });
       } else {
@@ -1134,7 +1153,7 @@ export function createSchoolHeadRouter(
         }
         updated = await updateHrLocatorStatus(id, {
           status: decision,
-          approverName,
+          approverName: resolveDecisionApproverName('locator', existing),
           approverRemarks: remarksCheck.remarks || '',
         });
       }
@@ -1151,6 +1170,13 @@ export function createSchoolHeadRouter(
         controlNo: updated.controlNo,
         employeeName: updated.employeeName,
         status: updated.status,
+      });
+      emitPortalSyncEvent({
+        domain: kind === 'leave' ? 'leaves' : kind === 'travel' ? 'travels' : 'locators',
+        action: 'updated',
+        employeeKey: updated.employeeKey,
+        id: updated.id,
+        sourcePortal: 'school_head',
       });
 
       const [leaves, travels, locators] = await Promise.all([

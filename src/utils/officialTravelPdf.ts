@@ -11,6 +11,9 @@ import {
   formatShortDateRange,
   formatShortMonthDate,
   isApprovedForOfficialForm,
+  resolveLocatorSignatory,
+  resolveOfficialSchoolName,
+  resolveTravelSignatories,
 } from './hrRules.ts';
 import { loadDepEdSealDataUrl } from './depedSeal';
 
@@ -263,7 +266,7 @@ function drawDepEdLetterhead(
   const divisionLine = (
     header.divisionHeaderLine || 'TANGGAPAN NG MGA PAARALANG PANSANGAY'
   ).toUpperCase();
-  const schoolLine = (header.schoolName || 'SCHOOL NAME').toUpperCase();
+  const schoolLine = resolveOfficialSchoolName(header.schoolName).toUpperCase();
   const addressLine = (header.schoolAddress || '').toUpperCase();
 
   doc.setFont('times', 'bold');
@@ -483,10 +486,9 @@ export function buildLocatorSlipPdfDoc(
     y += rowH;
   };
 
-  const stationName = (
-    locator.permanentStation ||
-    header.schoolName ||
-    locator.department
+  const stationName = resolveOfficialSchoolName(
+    header.schoolName,
+    locator.permanentStation
   ).toUpperCase();
 
   drawRow([{ text: 'NAME', bold: true }], locator.employeeName || '', 26);
@@ -558,14 +560,7 @@ export function buildLocatorSlipPdfDoc(
   doc.text('Signature of Requesting Party', left + leftSigW / 2, lLineY + 12, { align: 'center' });
 
   // Right: Approving Authority Name & Title
-  const approvingName = (
-    locator.approverName ||
-    header.certifiedByName ||
-    header.approvedByName ||
-    'SCHOOL HEAD'
-  ).toUpperCase();
-  const approvingTitle =
-    header.certifiedByTitle || header.approvedByTitle || 'Secondary School Principal II';
+  const { approvingName, approvingTitle } = resolveLocatorSignatory(locator, header);
   const rCenterX = left + leftSigW + rightSigW / 2;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
@@ -732,11 +727,11 @@ export function buildTravelAuthorityPdfDoc(
     y += rowH;
   };
 
-  const stationName = (
-    travel.permanentStation ||
-    header.schoolName ||
-    travel.department
+  const stationName = resolveOfficialSchoolName(
+    header.schoolName,
+    travel.permanentStation
   ).toUpperCase();
+  const travelSignatories = resolveTravelSignatories(travel, header);
   const nameWithCompanion =
     travel.accompanyingPersonnel?.length > 0
       ? `${travel.employeeName} (With: ${travel.accompanyingPersonnel.map((p) => p.name).join(', ')})`
@@ -841,13 +836,13 @@ export function buildTravelAuthorityPdfDoc(
     ry += 12.8;
   });
   const s2Y = y + 76;
-  if (travel.recommendingAuthority) {
+  if (travelSignatories.recommendingName) {
     doc.setFont('times', 'bold');
     doc.setFontSize(10.5);
     doc.text(
       fitTextSingleLine(
         doc,
-        travel.recommendingAuthority.toUpperCase(),
+        travelSignatories.recommendingName,
         sigLineLeftX2 - sigLineLeftX1
       ),
       (sigLineLeftX1 + sigLineLeftX2) / 2,
@@ -892,12 +887,7 @@ export function buildTravelAuthorityPdfDoc(
     );
   }
   const s3Y = y + 69;
-  const approvingAuthorityName = (
-    travel.approverName ||
-    header.certifiedByName ||
-    header.approvedByName ||
-    'APPROVING AUTHORITY'
-  ).toUpperCase();
+  const approvingAuthorityName = travelSignatories.approvingAuthorityName;
   doc.setFont('times', 'bold');
   doc.setFontSize(10.8);
   const clippedApprover = fitTextSingleLine(

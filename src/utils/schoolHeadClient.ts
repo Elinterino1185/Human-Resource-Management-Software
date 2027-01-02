@@ -12,6 +12,11 @@ import type {
   SchoolHeadSessionInfo,
 } from '../types/hr';
 import { resilientFetch } from './networkError';
+import {
+  broadcastPortalSync,
+  subscribeAuthenticatedSseStream,
+  type PortalBroadcastDomain,
+} from './portalBroadcast';
 
 // Keep School Head session tokens strictly in JS memory (never in localStorage/sessionStorage).
 let schoolHeadSessionToken = '';
@@ -177,11 +182,16 @@ export async function decideSchoolHeadRequest(input: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  return readJson<{
+  const data = await readJson<{
     item: HrLeaveApplication | HrTravelAuthority | HrLocatorSlip;
     pendingItems: SchoolHeadPendingItem[];
     pendingCount: number;
   }>(res, 'Unable to save School Head decision.');
+  broadcastPortalSync(
+    input.kind === 'leave' ? 'leaves' : input.kind === 'travel' ? 'travels' : 'locators',
+    data.item.employeeKey
+  );
+  return data;
 }
 
 export async function changeSchoolHeadPassword(input: {
@@ -210,6 +220,7 @@ export async function verifySchoolHeadDocument(
     res,
     'Unable to update document verification status.'
   );
+  broadcastPortalSync('documents', data.item.employeeKey);
   return data.item;
 }
 
@@ -226,6 +237,10 @@ export async function decideSchoolHeadProfileUpdate(
     res,
     'Unable to save profile correction decision.'
   );
+  broadcastPortalSync('profile_updates', data.item.employeeKey);
+  if (input.status === 'Approved') {
+    broadcastPortalSync('personnel', data.item.employeeKey);
+  }
   return data.item;
 }
 
@@ -331,78 +346,34 @@ export async function downloadSchoolHeadDtrFile(
   triggerBrowserDownload(blobUrl, fileName || `DTR_${monthKey}.pdf`);
 }
 
+export interface SchoolHeadSyncEvent {
+  type: 'sync_update';
+  domain: PortalBroadcastDomain;
+  action?: string;
+  employeeKey?: string;
+  id?: number | string;
+  sourcePortal?: string;
+  timestamp: string;
+}
+
 /**
- * Subscribe to real-time School Head filing notifications via Server-Sent Events (SSE).
+ * Subscribe to real-time School Head filing notifications and cross-portal updates via SSE.
  * Uses fetch streaming so the Bearer token never appears in URLs.
  */
 export function subscribeSchoolHeadStream(handlers: {
   onFilingEvent: (evt: SchoolHeadFilingEvent) => void;
+  onSyncEvent?: (evt: SchoolHeadSyncEvent) => void;
 }): () => void {
-  if (typeof window === 'undefined' || !schoolHeadSessionToken) {
-    return () => {};
-  }
-
-  let closed = false;
-  let controller: AbortController | null = null;
-  let retryTimer: number | null = null;
-
-  const connect = async () => {
-    if (closed || !schoolHeadSessionToken) return;
-    controller = new AbortController();
-    try {
-      const res = await fetch('/api/school-head/events', {
-        headers: {
-          Authorization: `Bearer ${schoolHeadSessionToken}`,
-          Accept: 'text/event-stream',
-        },
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      if (!res.ok || !res.body) {
-        throw new Error(`SSE status ${res.status}`);
+  return subscribeAuthenticatedSseStream<SchoolHeadFilingEvent | SchoolHeadSyncEvent>({
+    url: '/api/school-head/events',
+    getToken: () => schoolHeadSessionToken,
+    retryDelayMs: 5000,
+    onEvent: (parsed) => {
+      if (parsed.type === 'filing_created' || parsed.type === 'filing_updated') {
+        handlers.onFilingEvent(parsed);
+      } else if (parsed.type === 'sync_update') {
+        handlers.onSyncEvent?.(parsed);
       }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (!closed) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() || '';
-        for (const chunk of parts) {
-          const dataLine = chunk
-            .split('\n')
-            .find((line) => line.startsWith('data:'));
-          if (!dataLine) continue;
-          const rawJson = dataLine.slice(5).trim();
-          if (!rawJson) continue;
-          try {
-            const parsed = JSON.parse(rawJson) as SchoolHeadFilingEvent;
-            if (parsed.type === 'filing_created' || parsed.type === 'filing_updated') {
-              handlers.onFilingEvent(parsed);
-            }
-          } catch {
-            // ignore malformed event chunks
-          }
-        }
-      }
-    } catch {
-      // Reconnect quietly unless unmounted
-    }
-    if (!closed && schoolHeadSessionToken) {
-      retryTimer = window.setTimeout(() => void connect(), 5000);
-    }
-  };
-
-  void connect();
-
-  return () => {
-    closed = true;
-    if (retryTimer !== null) {
-      window.clearTimeout(retryTimer);
-    }
-    controller?.abort();
-  };
+    },
+  });
 }

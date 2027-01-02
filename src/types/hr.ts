@@ -1,4 +1,4 @@
-import type { ComputedEmployeeSummary } from './dtr';
+import type { CivilStatus, ComputedEmployeeSummary, Gender, PersonnelCategory } from './dtr';
 
 export interface HrPersonnelRecord {
   id?: number;
@@ -29,6 +29,9 @@ export interface HrPersonnelRecord {
   emergencyContactRelation: string;
   emergencyContactPhone: string;
   notes: string;
+  gender?: Gender;
+  civilStatus?: CivilStatus;
+  isSoloParent?: boolean;
   updatedAt?: string;
 }
 
@@ -353,6 +356,8 @@ export interface SchoolHeaderInfo {
   preparedByTitle?: string;
   approvedByName: string;
   approvedByTitle: string;
+  psdsName?: string;
+  psdsTitle?: string;
 }
 
 export type HrDocRequestType =
@@ -518,6 +523,12 @@ export interface EmployeeSelfServicePayload {
   employeeCompensation?: {
     basicMonthlySalary: number;
     peraAca: number;
+  };
+  employeeEligibility?: {
+    gender?: Gender;
+    civilStatus?: CivilStatus;
+    isSoloParent?: boolean;
+    personnelCategory?: PersonnelCategory;
   };
 }
 

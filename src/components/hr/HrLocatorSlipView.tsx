@@ -26,6 +26,7 @@ import {
   hasOfficialTrackingNumber,
   HR_LOCATOR_TYPES,
   isApprovedForOfficialForm,
+  resolveOfficialSchoolName,
   validateDecisionPayload,
 } from '../../utils/hrRules';
 import {
@@ -123,7 +124,7 @@ export function HrLocatorSlipView({
     manualName: '',
     manualPosition: '',
     manualDept: 'JHS',
-    permanentStation: settings.schoolName || '',
+    permanentStation: resolveOfficialSchoolName(settings.schoolName),
     locatorType: 'On Official Business' as HrLocatorType,
     locatorDate: todayIso,
     timeRange: '8:00 AM - 5:00 PM',
@@ -160,7 +161,7 @@ export function HrLocatorSlipView({
       manualName: '',
       manualPosition: '',
       manualDept: 'JHS',
-      permanentStation: settings.schoolName || '',
+      permanentStation: resolveOfficialSchoolName(settings.schoolName),
       locatorType: 'On Official Business',
       locatorDate: todayIso,
       timeRange: '8:00 AM - 5:00 PM',
@@ -210,7 +211,8 @@ export function HrLocatorSlipView({
         empNo: isManual ? '' : selectedStaff?.empNo || '',
         department: isManual ? form.manualDept : selectedStaff?.department || 'JHS',
         positionTitle: isManual ? form.manualPosition.trim() : selectedStaff?.positionTitle || '',
-        permanentStation: form.permanentStation.trim() || settings.schoolName || '',
+        permanentStation:
+          form.permanentStation.trim() || resolveOfficialSchoolName(settings.schoolName),
         dateFiled: todayIso,
         locatorDate: form.locatorDate,
         timeRange: form.timeRange.trim() || 'Whole Day',

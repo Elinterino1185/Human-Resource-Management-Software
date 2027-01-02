@@ -29,8 +29,10 @@ import { createHrRouter } from './src/routes/hrRoutes.ts';
 import { createHrSyncRouter } from './src/routes/hrSyncRoutes.ts';
 import { createEmployeeRouter, revokeEmployeeSessions } from './src/routes/employeeRoutes.ts';
 import { createSchoolHeadRouter } from './src/routes/schoolHeadRoutes.ts';
+import { emitPortalSyncEvent } from './src/utils/portalSyncBus.ts';
 import { sendStoredFileResponse } from './src/utils/blobHttp.ts';
 import {
+  DEFAULT_SCHOOL_FOOTER,
   detectSupportedFileMimeFromHeader,
   MAX_MEMO_FILE_BYTES,
   MAX_MEMO_FILE_MB,
@@ -1457,6 +1459,7 @@ app.put('/api/db/workspace', requireAdminAuth, largeJsonParser, async (req: Requ
       dataSetStartRow: body.dataSetStartRow as number | undefined,
       dataSetEndRow: body.dataSetEndRow as number | null | undefined,
     });
+    emitPortalSyncEvent({ domain: 'dtr_workspace', action: 'updated', sourcePortal: 'admin' });
     res.json({ ok: true, dbStats });
   } catch (err) {
     res.status(500).json({
@@ -1483,6 +1486,7 @@ app.put('/api/db/sheets', requireAdminAuth, largeJsonParser, async (req: Request
         return;
       }
       const dbStats = await saveSqliteMonthSheets(body.monthKey, body.monthSheets);
+      emitPortalSyncEvent({ domain: 'dtr_workspace', action: 'updated', sourcePortal: 'admin' });
       res.json({ ok: true, dbStats });
       return;
     }
@@ -1491,6 +1495,7 @@ app.put('/api/db/sheets', requireAdminAuth, largeJsonParser, async (req: Request
       const dbStats = await saveAllSqliteSheets(
         body.sheetsByMonth as Record<string, Record<string, unknown>>
       );
+      emitPortalSyncEvent({ domain: 'dtr_workspace', action: 'updated', sourcePortal: 'admin' });
       res.json({ ok: true, dbStats });
       return;
     }
@@ -1598,6 +1603,7 @@ app.post('/api/db/import-file', requireAdminAuth, largeJsonParser, async (req: R
       return;
     }
     const dbStats = await importSqliteDatabaseBuffer(buffer);
+    emitPortalSyncEvent({ domain: 'all', action: 'synced', sourcePortal: 'admin' });
     res.json({ ok: true, dbStats });
   } catch (err) {
     res.status(400).json({
@@ -1810,6 +1816,7 @@ app.post('/api/db/dtr-source-files/link', requireAdminAuth, async (req: Request,
         defaultFileName: staged.fileName,
         entries,
       });
+      emitPortalSyncEvent({ domain: 'dtr_workspace', action: 'updated', sourcePortal: 'admin' });
       res.json({ ok: true, updated: result.updated });
     } catch (err) {
       deleteBlobRef(blobRef);
@@ -2431,7 +2438,7 @@ const getSchoolHeaderInfo = async () => {
     const state = await loadAllSqliteState();
     const s = (state.settings || {}) as Record<string, unknown>;
     return {
-      schoolName: String(s.schoolName || ''),
+      schoolName: String(s.schoolName || '').trim() || DEFAULT_SCHOOL_FOOTER.schoolName,
       regionDivision: String(s.regionDivision || ''),
       divisionHeaderLine: String(s.divisionHeaderLine || ''),
       districtName: String(s.districtName || ''),
@@ -2449,10 +2456,12 @@ const getSchoolHeaderInfo = async () => {
       preparedByTitle: String(s.preparedByTitle || ''),
       approvedByName: String(s.approvedByName || ''),
       approvedByTitle: String(s.approvedByTitle || ''),
+      psdsName: String(s.psdsName || ''),
+      psdsTitle: String(s.psdsTitle || 'Public Schools District Supervisor'),
     };
   } catch {
     return {
-      schoolName: '',
+      schoolName: DEFAULT_SCHOOL_FOOTER.schoolName,
       regionDivision: '',
       divisionHeaderLine: '',
       districtName: '',
@@ -2470,6 +2479,8 @@ const getSchoolHeaderInfo = async () => {
       preparedByTitle: '',
       approvedByName: '',
       approvedByTitle: '',
+      psdsName: '',
+      psdsTitle: 'Public Schools District Supervisor',
     };
   }
 };

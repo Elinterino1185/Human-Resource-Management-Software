@@ -95,6 +95,11 @@ export function HrLeaveApplicationsView({
   const todayIso = new Date().toISOString().slice(0, 10);
 
   const staffOptions = useMemo(() => {
+    const hrMap = new Map<string, HrPersonnelRecord>();
+    for (const p of personnelRecords) {
+      hrMap.set(p.employeeKey, p);
+    }
+
     const map = new Map<
       string,
       {
@@ -108,27 +113,72 @@ export function HrLeaveApplicationsView({
       }
     >();
     for (const e of employees) {
+      const hr = hrMap.get(e.id);
+      const mergedGender =
+        hr?.gender && hr.gender !== 'unspecified'
+          ? hr.gender
+          : e.gender || 'unspecified';
+      const mergedCivilStatus =
+        hr?.civilStatus && hr.civilStatus !== 'unspecified'
+          ? hr.civilStatus
+          : e.civilStatus || 'unspecified';
+      const mergedSoloParent = Boolean(hr?.isSoloParent || e.isSoloParent);
       map.set(e.id, {
         key: e.id,
-        name: e.name,
-        empNo: e.empNo || '',
-        department: e.department,
-        positionTitle: e.positionTitle || '',
+        name: hr?.fullName || e.name,
+        empNo: hr?.empNo || e.empNo || '',
+        department: (['JHS', 'SHS', 'NTP'].includes(hr?.department || '')
+          ? hr!.department
+          : e.department) as 'JHS' | 'SHS' | 'NTP',
+        positionTitle: hr?.positionTitle || e.positionTitle || '',
         salary: e.basicMonthlySalary || 0,
-        employee: e,
+        employee: {
+          ...e,
+          department: (['JHS', 'SHS', 'NTP'].includes(hr?.department || '')
+            ? hr!.department
+            : e.department) as 'JHS' | 'SHS' | 'NTP',
+          positionTitle: hr?.positionTitle || e.positionTitle || '',
+          gender: mergedGender,
+          civilStatus: mergedCivilStatus,
+          isSoloParent: mergedSoloParent,
+        },
       });
     }
     for (const p of personnelRecords) {
       if (!map.has(p.employeeKey)) {
+        const dept = (['JHS', 'SHS', 'NTP'].includes(p.department)
+          ? p.department
+          : 'JHS') as 'JHS' | 'SHS' | 'NTP';
         map.set(p.employeeKey, {
           key: p.employeeKey,
           name: p.fullName,
           empNo: p.empNo || '',
-          department: (['JHS', 'SHS', 'NTP'].includes(p.department)
-            ? p.department
-            : 'JHS') as 'JHS' | 'SHS' | 'NTP',
+          department: dept,
           positionTitle: p.positionTitle || '',
           salary: 0,
+          employee: {
+            id: p.employeeKey,
+            sheetTabName: p.fullName.split(',')[0]?.trim() || p.fullName,
+            name: p.fullName,
+            empNo: p.empNo || '',
+            positionTitle: p.positionTitle || '',
+            department: dept,
+            gender: p.gender || 'unspecified',
+            civilStatus: p.civilStatus || 'unspecified',
+            isSoloParent: Boolean(p.isSoloParent),
+            status: p.employmentStatus || 'Permanent',
+            basicMonthlySalary: 0,
+            peraAca: 0,
+            dob: '',
+            email: p.email || '',
+            schedule: {
+              mon: { amIn: '08:00', amOut: '12:00', pmIn: '13:00', pmOut: '17:00' },
+              tue: { amIn: '08:00', amOut: '12:00', pmIn: '13:00', pmOut: '17:00' },
+              wed: { amIn: '08:00', amOut: '12:00', pmIn: '13:00', pmOut: '17:00' },
+              thu: { amIn: '08:00', amOut: '12:00', pmIn: '13:00', pmOut: '17:00' },
+              fri: { amIn: '08:00', amOut: '12:00', pmIn: '13:00', pmOut: '17:00' },
+            },
+          },
         });
       }
     }
@@ -154,7 +204,9 @@ export function HrLeaveApplicationsView({
     startDate: todayIso,
     endDate: todayIso,
     commutation: 'Not Requested' as 'Not Requested' | 'Requested',
-    locationDetail: 'Within the Philippines',
+    leaveDetailOption: '',
+    locationDetail: '',
+    sickIllness: '',
     reason: '',
   });
 
@@ -262,7 +314,9 @@ export function HrLeaveApplicationsView({
       startDate: todayIso,
       endDate: todayIso,
       commutation: 'Not Requested',
-      locationDetail: 'Within the Philippines',
+      leaveDetailOption: '',
+      locationDetail: '',
+      sickIllness: '',
       reason: '',
     });
     setModalOpen(true);
@@ -322,6 +376,8 @@ export function HrLeaveApplicationsView({
         workingDays,
         commutation: form.commutation,
         locationDetail: form.locationDetail.trim(),
+        leaveDetailOption: form.leaveDetailOption.trim(),
+        sickIllness: form.sickIllness.trim(),
         reason: form.reason.trim(),
         creditBalanceAtFiling: availableCredit,
         confirmSupersede,
@@ -786,16 +842,46 @@ export function HrLeaveApplicationsView({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block space-y-1">
-                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Details of Leave (Location / Illness)</span>
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">CS Form 6 Option (6.B)</span>
+                  <select
+                    value={form.leaveDetailOption}
+                    onChange={(e) => setForm({ ...form, leaveDetailOption: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="">Auto-detect from Leave Type</option>
+                    <option value="within_ph">Within the Philippines</option>
+                    <option value="abroad">Abroad (Specify)</option>
+                    <option value="in_hospital">Sick: In Hospital</option>
+                    <option value="out_patient">Sick: Out Patient</option>
+                    <option value="women_special">Special Leave Benefits for Women</option>
+                    <option value="masters">Study: Completion of Master&apos;s Degree</option>
+                    <option value="bar_board">Study: BAR/Board Examination Review</option>
+                    <option value="monetization">Monetization of Leave Credits</option>
+                    <option value="terminal">Terminal Leave</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Specify Location (6.B)</span>
                   <input
                     value={form.locationDetail}
                     onChange={(e) => setForm({ ...form, locationDetail: e.target.value })}
                     className={inputCls}
-                    placeholder="Within the Philippines / Outpatient"
+                    placeholder="Optional: e.g. Manila, Philippines or Abroad"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Illness (if Sick / Women&apos;s Leave)</span>
+                  <input
+                    value={form.sickIllness}
+                    onChange={(e) => setForm({ ...form, sickIllness: e.target.value })}
+                    className={inputCls}
+                    placeholder="Specify illness if applicable"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Commutation</span>
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Commutation (6.D)</span>
                   <select
                     value={form.commutation}
                     onChange={(e) =>
@@ -833,7 +919,7 @@ export function HrLeaveApplicationsView({
               </button>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || Boolean(liveValidation && !liveValidation.ok)}
                 className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
               >
                 {submitting ? 'Filing...' : 'Submit Application'}

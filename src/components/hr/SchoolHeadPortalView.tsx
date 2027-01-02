@@ -62,6 +62,7 @@ import {
   subscribeSchoolHeadStream,
   verifySchoolHeadDocument,
 } from '../../utils/schoolHeadClient';
+import { subscribePortalBroadcast } from '../../utils/portalBroadcast';
 import {
   formatShortDateRange,
   formatShortMonthDate,
@@ -240,18 +241,33 @@ export function SchoolHeadPortalView({
     [onSignedOut]
   );
 
-  const loadDtrOverview = useCallback(async (m: number, y: number) => {
-    setDtrLoading(true);
-    setDtrError(null);
-    try {
-      const payload = await fetchSchoolHeadDtrOverview(m, y);
-      setDtrOverview(payload);
-    } catch (err) {
-      setDtrError(err instanceof Error ? err.message : 'Unable to load monthly DTR overview.');
-    } finally {
-      setDtrLoading(false);
-    }
-  }, []);
+  const loadDtrOverview = useCallback(
+    async (m: number, y: number, options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setDtrLoading(true);
+        setDtrError(null);
+      }
+      try {
+        const payload = await fetchSchoolHeadDtrOverview(m, y);
+        setDtrOverview(payload);
+        setDtrError(null);
+      } catch (err) {
+        if (!options?.silent) {
+          setDtrError(err instanceof Error ? err.message : 'Unable to load monthly DTR overview.');
+        }
+      } finally {
+        if (!options?.silent) {
+          setDtrLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  const liveTabRef = useRef(tab);
+  const liveDtrPeriodRef = useRef({ month: dtrMonth, year: dtrYear });
+  liveTabRef.current = tab;
+  liveDtrPeriodRef.current = { month: dtrMonth, year: dtrYear };
 
   useEffect(() => {
     void loadDashboard();
@@ -272,8 +288,35 @@ export function SchoolHeadPortalView({
     };
   }, [activeDocBlob?.url, activeMemoBlob?.url]);
 
-  // Real-time SSE notifications + periodic fallback polling
+  // Real-time SSE notifications + BroadcastChannel + focus + periodic fallback polling
   useEffect(() => {
+    let syncTimer: number | null = null;
+    let lastFocusSyncAt = Date.now();
+
+    const triggerDomainSync = (domain?: string) => {
+      if (syncTimer !== null) {
+        window.clearTimeout(syncTimer);
+      }
+      syncTimer = window.setTimeout(() => {
+        syncTimer = null;
+        if (domain !== 'dtr_workspace') {
+          void loadDashboard({ silent: true });
+        }
+        if (
+          liveTabRef.current === 'dtr' &&
+          (!domain ||
+            domain === 'dtr_workspace' ||
+            domain === 'leaves' ||
+            domain === 'travels' ||
+            domain === 'locators' ||
+            domain === 'all')
+        ) {
+          const { month: m, year: y } = liveDtrPeriodRef.current;
+          void loadDtrOverview(m, y, { silent: true });
+        }
+      }, 220);
+    };
+
     const unsubscribe = subscribeSchoolHeadStream({
       onFilingEvent: (evt) => {
         if (evt.type === 'filing_created') {
@@ -305,7 +348,25 @@ export function SchoolHeadPortalView({
           void loadDashboard({ silent: true });
         }
       },
+      onSyncEvent: (evt) => {
+        triggerDomainSync(evt.domain);
+      },
     });
+
+    const unsubBroadcast = subscribePortalBroadcast((msg) => {
+      triggerDomainSync(msg.domain);
+    });
+
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const nowMs = Date.now();
+      if (nowMs - lastFocusSyncAt < 4000) return;
+      lastFocusSyncAt = nowMs;
+      triggerDomainSync();
+    };
+
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
 
     const timer = window.setInterval(() => {
       void fetchSchoolHeadPending()
@@ -318,13 +379,17 @@ export function SchoolHeadPortalView({
           }
         })
         .catch(() => {});
-    }, 6000);
+    }, 10000);
 
     return () => {
+      if (syncTimer !== null) window.clearTimeout(syncTimer);
       unsubscribe();
+      unsubBroadcast();
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
       window.clearInterval(timer);
     };
-  }, [loadDashboard, onToast, data?.pendingCount]);
+  }, [loadDashboard, loadDtrOverview, onToast, data?.pendingCount]);
 
   const isDark = isDarkTheme(theme);
   const toggleTheme = () => {

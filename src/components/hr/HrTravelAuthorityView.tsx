@@ -29,6 +29,7 @@ import {
   HR_TRAVEL_FUND_SOURCES,
   HR_TRAVEL_SCOPES,
   HR_TRAVEL_TYPES,
+  resolveOfficialSchoolName,
 } from '../../utils/hrRules';
 import {
   checkHrFilingOverlap,
@@ -127,8 +128,10 @@ export function HrTravelAuthorityView({
     accompanyingKeys: [] as string[],
     travelScope: 'Within Division' as HrTravelScope,
     travelType: 'Official Business' as HrTravelType,
+    permanentStation: resolveOfficialSchoolName(settings.schoolName),
     destination: '',
     venue: '',
+    hostOfActivity: '',
     purpose: '',
     memoReference: '',
     startDate: todayIso,
@@ -173,8 +176,10 @@ export function HrTravelAuthorityView({
       accompanyingKeys: [],
       travelScope: 'Within Division',
       travelType: 'Official Business',
+      permanentStation: resolveOfficialSchoolName(settings.schoolName),
       destination: '',
       venue: '',
+      hostOfActivity: '',
       purpose: '',
       memoReference: '',
       startDate: todayIso,
@@ -249,12 +254,15 @@ export function HrTravelAuthorityView({
         empNo: isManual ? '' : selectedStaff?.empNo || '',
         department: isManual ? form.manualDept : selectedStaff?.department || 'JHS',
         positionTitle: isManual ? form.manualPosition.trim() : selectedStaff?.positionTitle || '',
+        permanentStation:
+          form.permanentStation.trim() || resolveOfficialSchoolName(settings.schoolName),
         accompanyingPersonnel,
         dateFiled: todayIso,
         travelScope: form.travelScope,
         travelType: form.travelType,
         destination: form.destination.trim(),
         venue: form.venue.trim(),
+        hostOfActivity: form.hostOfActivity.trim(),
         purpose: form.purpose.trim(),
         memoReference: form.memoReference.trim(),
         startDate: form.startDate,
@@ -668,6 +676,24 @@ export function HrTravelAuthorityView({
                     onChange={(e) => setForm({ ...form, venue: e.target.value })}
                     className={inputCls}
                     placeholder="e.g. Division Conference Hall"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Permanent Station</span>
+                  <input
+                    value={form.permanentStation}
+                    onChange={(e) => setForm({ ...form, permanentStation: e.target.value })}
+                    className={inputCls}
+                    placeholder={resolveOfficialSchoolName(settings.schoolName)}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">Host of Activity</span>
+                  <input
+                    value={form.hostOfActivity}
+                    onChange={(e) => setForm({ ...form, hostOfActivity: e.target.value })}
+                    className={inputCls}
+                    placeholder="e.g. DepEd Division Office"
                   />
                 </label>
               </div>

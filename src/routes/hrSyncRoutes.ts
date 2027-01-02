@@ -14,6 +14,7 @@ import {
   validateSyncSnapshotPayload,
 } from '../utils/hrSyncRules.ts';
 import { MAX_201_FILE_BYTES } from '../utils/hrRules.ts';
+import { emitPortalSyncEvent } from '../utils/portalSyncBus.ts';
 import type {
   Hr201Document,
   HrEmployeeAccount,
@@ -268,6 +269,7 @@ export function createHrSyncRouter(
       try {
         await applySyncSnapshotToDb(snapshot);
         persistedToDatabase = true;
+        emitPortalSyncEvent({ domain: 'all', action: 'synced', sourcePortal: 'admin' });
       } catch (dbErr) {
         console.warn('HR sync could not persist to local database (returning snapshot for offline view):', dbErr);
       }
@@ -333,6 +335,7 @@ export function createHrSyncRouter(
         return;
       }
       const counts = await applySyncSnapshotToDb(check.snapshot);
+      emitPortalSyncEvent({ domain: 'all', action: 'synced', sourcePortal: 'admin' });
       res.json({
         ok: true,
         counts: {

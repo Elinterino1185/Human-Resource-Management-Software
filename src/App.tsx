@@ -124,10 +124,12 @@ import {
   fetchHrSchoolMemos,
   fetchHrTravelAuthorities,
   saveHrPersonnelBulk,
+  subscribeHrPortalStream,
   updateHrLeaveStatus,
   updateHrLocatorStatus,
   updateHrTravelStatus,
 } from './utils/hrClient';
+import { subscribePortalBroadcast } from './utils/portalBroadcast';
 import {
   buildStableHrEmployeeKey,
   mergeHrPersonnelFromDataSetRow,
@@ -443,9 +445,15 @@ export default function App() {
   const [hrError, setHrError] = useState<string | null>(null);
   const [hrSyncOpen, setHrSyncOpen] = useState(false);
 
-  const loadHrPortalData = useCallback(async () => {
-    setHrLoading(true);
-    setHrError(null);
+  const hrRefreshInFlightRef = useRef(false);
+
+  const loadHrPortalData = useCallback(async (options?: { silent?: boolean }) => {
+    if (options?.silent && hrRefreshInFlightRef.current) return;
+    hrRefreshInFlightRef.current = true;
+    if (!options?.silent) {
+      setHrLoading(true);
+      setHrError(null);
+    }
     try {
       const [
         personnel,
@@ -477,12 +485,18 @@ export default function App() {
       setHrProfileUpdates(profileUpdates);
       setHrSchoolMemos(schoolMemos);
       setHrAccounts(accounts);
+      setHrError(null);
     } catch (err) {
-      setHrError(
-        err instanceof Error ? err.message : 'Unable to load HR Portal data from database.'
-      );
+      if (!options?.silent) {
+        setHrError(
+          err instanceof Error ? err.message : 'Unable to load HR Portal data from database.'
+        );
+      }
     } finally {
-      setHrLoading(false);
+      hrRefreshInFlightRef.current = false;
+      if (!options?.silent) {
+        setHrLoading(false);
+      }
     }
   }, []);
 
@@ -501,6 +515,74 @@ export default function App() {
       return;
     }
     void loadHrPortalData();
+  }, [authAuthenticated, loadHrPortalData]);
+
+  // Seamless cross-portal live sync for Admin Portal (SSE + BroadcastChannel + focus + fallback poll)
+  useEffect(() => {
+    if (!authAuthenticated) return;
+    let hrTimer: number | null = null;
+    let lastFocusSyncAt = Date.now();
+
+    const scheduleSilentHrRefresh = () => {
+      if (hrTimer !== null) {
+        window.clearTimeout(hrTimer);
+      }
+      hrTimer = window.setTimeout(() => {
+        hrTimer = null;
+        void loadHrPortalData({ silent: true });
+      }, 220);
+    };
+
+    const unsubSse = subscribeHrPortalStream({
+      onSyncEvent: (evt) => {
+        if (evt.domain !== 'dtr_workspace') {
+          scheduleSilentHrRefresh();
+        }
+        if (
+          (evt.domain === 'dtr_workspace' || evt.domain === 'all') &&
+          evt.sourcePortal !== 'admin' &&
+          pendingSqliteSyncTimersRef.current.size === 0 &&
+          sqliteSyncInFlightRef.current.size === 0
+        ) {
+          void fetchSqliteState()
+            .then((state) => {
+              if (state.hasData) applySqliteState(state);
+            })
+            .catch(() => {});
+        }
+      },
+    });
+
+    const unsubBroadcast = subscribePortalBroadcast((msg) => {
+      if (msg.domain !== 'dtr_workspace') {
+        scheduleSilentHrRefresh();
+      }
+    });
+
+    const triggerFocusSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const nowMs = Date.now();
+      if (nowMs - lastFocusSyncAt < 4000) return;
+      lastFocusSyncAt = nowMs;
+      void loadHrPortalData({ silent: true });
+    };
+
+    window.addEventListener('focus', triggerFocusSync);
+    document.addEventListener('visibilitychange', triggerFocusSync);
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        void loadHrPortalData({ silent: true });
+      }
+    }, 25_000);
+
+    return () => {
+      if (hrTimer !== null) window.clearTimeout(hrTimer);
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', triggerFocusSync);
+      document.removeEventListener('visibilitychange', triggerFocusSync);
+      unsubSse();
+      unsubBroadcast();
+    };
   }, [authAuthenticated, loadHrPortalData]);
 
   const bgUpload = useBackgroundUpload();
@@ -1494,7 +1576,11 @@ export default function App() {
           fields: {},
         };
         const existing = hrByKey.get(emp.id);
-        return mergeHrPersonnelFromDataSetRow(hrRow, emp.id, existing);
+        return mergeHrPersonnelFromDataSetRow(hrRow, emp.id, existing, {
+          gender: emp.gender,
+          civilStatus: emp.civilStatus,
+          isSoloParent: emp.isSoloParent,
+        });
       });
 
       setEmployees(alignedEmployees);

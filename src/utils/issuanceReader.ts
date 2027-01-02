@@ -35,7 +35,7 @@ async function readFileHeaderBytes(file: File, maxBytes = 16): Promise<Uint8Arra
   return new Uint8Array(buffer);
 }
 
-async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<{
+export async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<{
   text: string;
   pageCount: number;
 }> {

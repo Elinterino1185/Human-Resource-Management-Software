@@ -31,6 +31,7 @@ import {
   listHrTravelAuthoritiesForEmployee,
   supersedeOverlappingFilings,
   touchHrEmployeeLastLogin,
+  updateHr201DocumentMetadata,
   updateHrDocRequestStatus,
   updateHrEmployeePassword,
   updateHrLeaveStatus,
@@ -40,6 +41,7 @@ import {
 } from '../db/hrService.ts';
 import { getDtrSourceFileRecord } from '../../serverSqlite.ts';
 import { emitSchoolHeadFilingEvent } from './schoolHeadRoutes.ts';
+import { attachPortalSseClient, emitPortalSyncEvent } from '../utils/portalSyncBus.ts';
 import { sendStoredFileResponse } from '../utils/blobHttp.ts';
 import { getMonthKey } from '../utils/dtrEngine.ts';
 import {
@@ -182,6 +184,13 @@ export function createEmployeeRouter(
   getSchoolHeader: SchoolHeaderProvider
 ): express.Router {
   const router = express.Router();
+
+  router.get('/events', requireEmployeeAuth, (req: EmployeeRequest, res: Response) => {
+    attachPortalSseClient(res, req, {
+      role: 'employee',
+      employeeKey: req.employeeSession!.employeeKey,
+    });
+  });
 
   // ---- Password Sign-In ----
   router.post('/auth/login', async (req: Request, res: Response) => {
@@ -409,14 +418,16 @@ export function createEmployeeRouter(
         getSchoolHeader(),
       ]);
 
-      const { balances, employeeCompensation } = await computeEmployeePortalBalancesAndMeta({
-        employeeKey: s.employeeKey,
-        empNo: profile?.empNo || s.empNo,
-        fullName: profile?.fullName || s.employeeName,
-        department: profile?.department || s.department,
-        positionTitle: profile?.positionTitle || s.positionTitle,
-        leaveApplications,
-      });
+      const { balances, employeeCompensation, employeeEligibility } =
+        await computeEmployeePortalBalancesAndMeta({
+          employeeKey: s.employeeKey,
+          empNo: profile?.empNo || s.empNo,
+          fullName: profile?.fullName || s.employeeName,
+          department: profile?.department || s.department,
+          positionTitle: profile?.positionTitle || s.positionTitle,
+          leaveApplications,
+          profile,
+        });
 
       const hasAppointment201 = documents.some(
         (d) => d.category === 'appointment' && d.hasFile
@@ -443,6 +454,7 @@ export function createEmployeeRouter(
         balances,
         hasAppointment201,
         employeeCompensation,
+        employeeEligibility,
         schoolHeader,
       });
     } catch (err) {
@@ -582,6 +594,12 @@ export function createEmployeeRouter(
         },
         updates
       );
+      emitPortalSyncEvent({
+        domain: 'personnel',
+        action: 'updated',
+        employeeKey: s.employeeKey,
+        sourcePortal: 'employee',
+      });
       res.json({ profile: saved });
     } catch (err) {
       res.status(500).json({
@@ -639,6 +657,13 @@ export function createEmployeeRouter(
             uploadedBy: `${profile?.fullName || s.employeeName} (Self-Service)`,
           });
 
+          emitPortalSyncEvent({
+            domain: 'documents',
+            action: 'created',
+            employeeKey: s.employeeKey,
+            id: created.id,
+            sourcePortal: 'employee',
+          });
           res.status(201).json({ item: created });
         } finally {
           b.fileDataUrl = undefined;
@@ -707,10 +732,82 @@ export function createEmployeeRouter(
           return;
         }
         await deleteHr201Document(id);
+        emitPortalSyncEvent({
+          domain: 'documents',
+          action: 'deleted',
+          employeeKey: s.employeeKey,
+          id,
+          sourcePortal: 'employee',
+        });
         res.json({ ok: true });
       } catch (err) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Unable to delete document.',
+        });
+      }
+    }
+  );
+
+  router.patch(
+    '/documents/:id',
+    requireEmployeeAuth,
+    async (req: EmployeeRequest, res: Response) => {
+      try {
+        const s = req.employeeSession!;
+        const id = parsePositiveInt(String(req.params.id || ''));
+        if (!id) {
+          res.status(400).json({ error: 'Invalid document ID.' });
+          return;
+        }
+        const doc = await getHr201DocumentById(id);
+        if (!doc || doc.employeeKey !== s.employeeKey) {
+          res.status(404).json({ error: 'Document not found.' });
+          return;
+        }
+        if (doc.verificationStatus !== 'Pending') {
+          res.status(403).json({
+            error: 'Verified or reviewed documents can only be edited by your HR office.',
+          });
+          return;
+        }
+        const b = (req.body || {}) as Record<string, unknown>;
+        const patch: {
+          documentTitle?: string;
+          documentNumber?: string;
+          dateIssued?: string;
+          remarks?: string;
+        } = {};
+        if (b.documentTitle !== undefined) {
+          const title = str(b.documentTitle, 180);
+          if (!title) {
+            res.status(400).json({ error: 'Document title is required.' });
+            return;
+          }
+          patch.documentTitle = title;
+        }
+        if (b.documentNumber !== undefined) patch.documentNumber = str(b.documentNumber, 100);
+        if (b.dateIssued !== undefined) {
+          const d = str(b.dateIssued, 20);
+          patch.dateIssued = isValidIsoDate(d) ? d : '';
+        }
+        if (b.remarks !== undefined) patch.remarks = str(b.remarks, 500);
+
+        const updated = await updateHr201DocumentMetadata(id, patch);
+        if (!updated) {
+          res.status(404).json({ error: 'Document not found.' });
+          return;
+        }
+        emitPortalSyncEvent({
+          domain: 'documents',
+          action: 'updated',
+          employeeKey: s.employeeKey,
+          id: updated.id,
+          sourcePortal: 'employee',
+        });
+        res.json({ item: updated });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to update document details.',
         });
       }
     }
@@ -741,7 +838,7 @@ export function createEmployeeRouter(
         getHrPersonnelByKey(s.employeeKey),
         listHrLeaveApplicationsForEmployee(s.employeeKey),
       ]);
-      const { balances, matchedEmployee, employeeCompensation } =
+      const { balances, matchedEmployee, employeeCompensation, employeeEligibility } =
         await computeEmployeePortalBalancesAndMeta({
           employeeKey: s.employeeKey,
           empNo: profile?.empNo || s.empNo,
@@ -749,6 +846,7 @@ export function createEmployeeRouter(
           department: profile?.department || s.department,
           positionTitle: profile?.positionTitle || s.positionTitle,
           leaveApplications: existingLeaves,
+          profile,
           year: Number(startDate.slice(0, 4)) || undefined,
         });
 
@@ -762,6 +860,9 @@ export function createEmployeeRouter(
         employee: matchedEmployee || {
           department: ((profile?.department || s.department || 'JHS') as 'JHS' | 'SHS' | 'NTP'),
           positionTitle: profile?.positionTitle || s.positionTitle,
+          gender: employeeEligibility.gender,
+          civilStatus: employeeEligibility.civilStatus,
+          isSoloParent: employeeEligibility.isSoloParent,
         },
         existingLeaves,
         availableCredits: {
@@ -821,6 +922,8 @@ export function createEmployeeRouter(
         workingDays,
         commutation: b.commutation === 'Requested' ? 'Requested' : 'Not Requested',
         locationDetail: str(b.locationDetail, 240),
+        leaveDetailOption: str(b.leaveDetailOption, 60),
+        sickIllness: str(b.sickIllness, 240),
         reason: str(b.reason, 800),
         creditBalanceAtFiling: balanceAtFiling,
       });
@@ -845,6 +948,13 @@ export function createEmployeeRouter(
         controlNo: created.controlNo,
         employeeName: created.employeeName,
         status: created.status,
+      });
+      emitPortalSyncEvent({
+        domain: 'leaves',
+        action: 'created',
+        employeeKey: s.employeeKey,
+        id: created.id,
+        sourcePortal: 'employee',
       });
 
       res.status(201).json({
@@ -882,6 +992,13 @@ export function createEmployeeRouter(
           return;
         }
         const updated = await updateHrLeaveStatus(id, { status: 'Cancelled' });
+        emitPortalSyncEvent({
+          domain: 'leaves',
+          action: 'updated',
+          employeeKey: s.employeeKey,
+          id,
+          sourcePortal: 'employee',
+        });
         res.json({ item: updated });
       } catch (err) {
         res.status(500).json({
@@ -961,12 +1078,14 @@ export function createEmployeeRouter(
         empNo: profile?.empNo || s.empNo,
         department: profile?.department || s.department || 'JHS',
         positionTitle: profile?.positionTitle || s.positionTitle,
+        permanentStation: str(b.permanentStation, 180),
         accompanyingPersonnel: [],
         dateFiled: todayIso,
         travelScope,
         travelType,
         destination,
         venue: str(b.venue, 200),
+        hostOfActivity: str(b.hostOfActivity, 180),
         purpose,
         memoReference: str(b.memoReference, 180),
         startDate,
@@ -997,6 +1116,13 @@ export function createEmployeeRouter(
         controlNo: created.controlNo,
         employeeName: created.employeeName,
         status: created.status,
+      });
+      emitPortalSyncEvent({
+        domain: 'travels',
+        action: 'created',
+        employeeKey: s.employeeKey,
+        id: created.id,
+        sourcePortal: 'employee',
       });
 
       res.status(201).json({ item: created, superseded });
@@ -1030,6 +1156,13 @@ export function createEmployeeRouter(
           return;
         }
         const updated = await updateHrTravelStatus(id, { status: 'Cancelled' });
+        emitPortalSyncEvent({
+          domain: 'travels',
+          action: 'updated',
+          employeeKey: s.employeeKey,
+          id,
+          sourcePortal: 'employee',
+        });
         res.json({ item: updated });
       } catch (err) {
         res.status(500).json({
@@ -1116,6 +1249,13 @@ export function createEmployeeRouter(
         employeeName: created.employeeName,
         status: created.status,
       });
+      emitPortalSyncEvent({
+        domain: 'locators',
+        action: 'created',
+        employeeKey: s.employeeKey,
+        id: created.id,
+        sourcePortal: 'employee',
+      });
 
       res.status(201).json({ item: created, superseded });
     } catch (err) {
@@ -1148,6 +1288,13 @@ export function createEmployeeRouter(
           return;
         }
         const updated = await updateHrLocatorStatus(id, { status: 'Cancelled' });
+        emitPortalSyncEvent({
+          domain: 'locators',
+          action: 'updated',
+          employeeKey: s.employeeKey,
+          id,
+          sourcePortal: 'employee',
+        });
         res.json({ item: updated });
       } catch (err) {
         res.status(500).json({
@@ -1208,6 +1355,13 @@ export function createEmployeeRouter(
             attachmentMimeType: attCheck.mimeType,
             attachmentSizeBytes: attCheck.approxBytes,
             attachmentDataUrl: rawAtt,
+          });
+          emitPortalSyncEvent({
+            domain: 'doc_requests',
+            action: 'created',
+            employeeKey: s.employeeKey,
+            id: created.id,
+            sourcePortal: 'employee',
           });
           res.status(201).json({ item: created });
         } finally {
@@ -1276,6 +1430,13 @@ export function createEmployeeRouter(
           return;
         }
         const updated = await updateHrDocRequestStatus(id, { status: 'Cancelled' });
+        emitPortalSyncEvent({
+          domain: 'doc_requests',
+          action: 'updated',
+          employeeKey: s.employeeKey,
+          id,
+          sourcePortal: 'employee',
+        });
         res.json({ item: updated });
       } catch (err) {
         res.status(500).json({
@@ -1321,6 +1482,13 @@ export function createEmployeeRouter(
           currentValue: currentFromProfile || str(b.currentValue, 300),
           newValue,
           remarks: str(b.remarks, 600),
+        });
+        emitPortalSyncEvent({
+          domain: 'profile_updates',
+          action: 'created',
+          employeeKey: s.employeeKey,
+          id: created.id,
+          sourcePortal: 'employee',
         });
         res.status(201).json({ item: created });
       } catch (err) {
@@ -1375,6 +1543,13 @@ export function createEmployeeRouter(
           employeeKey: s.employeeKey,
           employeeName: s.employeeName,
           department: s.department,
+        });
+        emitPortalSyncEvent({
+          domain: 'memos',
+          action: 'updated',
+          employeeKey: s.employeeKey,
+          id,
+          sourcePortal: 'employee',
         });
         res.json({ ok: true, ...receipt });
       } catch (err) {

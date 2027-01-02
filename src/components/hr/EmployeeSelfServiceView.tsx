@@ -22,9 +22,11 @@ import {
   Megaphone,
   Menu,
   Moon,
+  Pencil,
   Plane,
   Plus,
   Printer,
+  RefreshCw,
   Save,
   Search,
   Sun,
@@ -83,6 +85,7 @@ import {
   isApprovedForOfficialForm,
   MAX_201_FILE_BYTES,
   MAX_201_FILE_MB,
+  resolveOfficialSchoolName,
   validate201FileDataUrl,
 } from '../../utils/hrRules';
 import {
@@ -98,6 +101,7 @@ import {
   downloadEmployeeDocument,
   downloadEmployeeDtrFile,
   downloadEmployeeMemoFile,
+  fetchEmployeeDocumentArrayBuffer,
   fetchEmployeeDocumentBlobUrl,
   fetchEmployeeDtrFileBlobUrl,
   fetchEmployeeMe,
@@ -109,13 +113,18 @@ import {
   submitEmployeeLocator,
   submitEmployeeProfileUpdate,
   submitEmployeeTravel,
+  subscribeEmployeePortalStream,
   SupersedeConflictError,
+  updateEmployeeDocument,
   updateEmployeeProfile,
   uploadEmployeeDocument,
 } from '../../utils/employeeClient';
+import { subscribePortalBroadcast } from '../../utils/portalBroadcast';
 import { OfficialHrFormsModal, type OfficialHrFormRecord } from './OfficialHrFormsModal';
 import { IssuanceReaderModal } from './IssuanceReaderModal';
 import { DocumentPdfReaderModal } from './DocumentPdfReaderModal';
+import { extractIpcrfPeriodKey } from '../../utils/ipcrfMeta';
+import { readIpcrfBuffer, readIpcrfFile } from '../../utils/ipcrfReader';
 
 interface EmployeeSelfServiceViewProps {
   theme: AppThemeId;
@@ -209,7 +218,7 @@ export function EmployeeSelfServiceView({
     startDate: todayIso,
     endDate: todayIso,
     commutation: 'Not Requested' as 'Not Requested' | 'Requested',
-    locationDetail: 'Within the Philippines',
+    locationDetail: '',
     leaveDetailOption: '',
     sickIllness: '',
     reason: '',
@@ -303,8 +312,16 @@ export function EmployeeSelfServiceView({
   const [ipcrfDateIssued, setIpcrfDateIssued] = useState('');
   const [ipcrfFileName, setIpcrfFileName] = useState('');
   const [ipcrfFileDataUrl, setIpcrfFileDataUrl] = useState('');
+  const [ipcrfReading, setIpcrfReading] = useState(false);
   const [ipcrfBusy, setIpcrfBusy] = useState(false);
   const [ipcrfError, setIpcrfError] = useState<string | null>(null);
+  const [ipcrfRereadingId, setIpcrfRereadingId] = useState<number | null>(null);
+  const [ipcrfEditDoc, setIpcrfEditDoc] = useState<Hr201Document | null>(null);
+  const [ipcrfEditTitle, setIpcrfEditTitle] = useState('');
+  const [ipcrfEditDocNo, setIpcrfEditDocNo] = useState('');
+  const [ipcrfEditDate, setIpcrfEditDate] = useState('');
+  const [ipcrfEditBusy, setIpcrfEditBusy] = useState(false);
+  const [ipcrfEditError, setIpcrfEditError] = useState<string | null>(null);
 
   // Profile self-service form
   const [profileForm, setProfileForm] = useState({
@@ -317,6 +334,12 @@ export function EmployeeSelfServiceView({
     emergencyContactPhone: '',
   });
   const [savingProfile, setSavingProfile] = useState(false);
+  const profileDirtyRef = useRef(false);
+  const portalRefreshInFlightRef = useRef(false);
+  const liveTabRef = useRef(tab);
+  const liveDtrPeriodRef = useRef({ month: dtrMonth, year: dtrYear });
+  liveTabRef.current = tab;
+  liveDtrPeriodRef.current = { month: dtrMonth, year: dtrYear };
 
   // Password change modal
   const [pwdOpen, setPwdOpen] = useState(false);
@@ -326,24 +349,31 @@ export function EmployeeSelfServiceView({
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  const loadPortal = useCallback(async () => {
-    if (!hasLoadedRef.current) {
+  const loadPortal = useCallback(async (options?: { silent?: boolean }) => {
+    if (options?.silent && portalRefreshInFlightRef.current) return;
+    portalRefreshInFlightRef.current = true;
+    if (!hasLoadedRef.current && !options?.silent) {
       setLoading(true);
     }
-    setLoadError(null);
+    if (!options?.silent) {
+      setLoadError(null);
+    }
     try {
       const payload = await fetchEmployeeMe();
       hasLoadedRef.current = true;
       setData(payload);
-      setProfileForm({
-        bloodType: payload.profile?.bloodType || '',
-        mobileNumber: payload.profile?.mobileNumber || '',
-        email: payload.profile?.email || payload.session.googleEmail || '',
-        residentialAddress: payload.profile?.residentialAddress || '',
-        emergencyContactName: payload.profile?.emergencyContactName || '',
-        emergencyContactRelation: payload.profile?.emergencyContactRelation || '',
-        emergencyContactPhone: payload.profile?.emergencyContactPhone || '',
-      });
+      setLoadError(null);
+      if (!profileDirtyRef.current) {
+        setProfileForm({
+          bloodType: payload.profile?.bloodType || '',
+          mobileNumber: payload.profile?.mobileNumber || '',
+          email: payload.profile?.email || payload.session.googleEmail || '',
+          residentialAddress: payload.profile?.residentialAddress || '',
+          emergencyContactName: payload.profile?.emergencyContactName || '',
+          emergencyContactRelation: payload.profile?.emergencyContactRelation || '',
+          emergencyContactPhone: payload.profile?.emergencyContactPhone || '',
+        });
+      }
       if (payload.profile?.dateOfOriginalAppointment && !docReqFirstDay) {
         setDocReqFirstDay(payload.profile.dateOfOriginalAppointment);
       }
@@ -352,12 +382,15 @@ export function EmployeeSelfServiceView({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load your portal.';
-      setLoadError(msg);
+      if (!options?.silent) {
+        setLoadError(msg);
+      }
       if (/session has expired|sign-in required/i.test(msg)) {
         await logoutEmployee();
         onSignedOut();
       }
     } finally {
+      portalRefreshInFlightRef.current = false;
       setLoading(false);
     }
   }, [onSignedOut, docReqFirstDay]);
@@ -392,24 +425,97 @@ export function EmployeeSelfServiceView({
     };
   }, []);
 
-  const loadMonthlyDtr = useCallback(async (m: number, y: number) => {
-    setDtrLoading(true);
-    setDtrError(null);
-    try {
-      const result = await fetchEmployeeMonthlyDtr(m, y);
-      setDtrPayload(result);
-    } catch (err) {
-      setDtrError(err instanceof Error ? err.message : 'Unable to load monthly DTR.');
-    } finally {
-      setDtrLoading(false);
-    }
-  }, []);
+  const loadMonthlyDtr = useCallback(
+    async (m: number, y: number, options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setDtrLoading(true);
+        setDtrError(null);
+      }
+      try {
+        const result = await fetchEmployeeMonthlyDtr(m, y);
+        setDtrPayload(result);
+        setDtrError(null);
+      } catch (err) {
+        if (!options?.silent) {
+          setDtrError(err instanceof Error ? err.message : 'Unable to load monthly DTR.');
+        }
+      } finally {
+        if (!options?.silent) {
+          setDtrLoading(false);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (tab === 'dtr' && data) {
       void loadMonthlyDtr(dtrMonth, dtrYear);
     }
-  }, [tab, dtrMonth, dtrYear, data, loadMonthlyDtr]);
+  }, [tab, dtrMonth, dtrYear, data?.session.employeeKey, loadMonthlyDtr]);
+
+  // Seamless cross-portal synchronization for Employee Portal (SSE + BroadcastChannel + focus + poll)
+  useEffect(() => {
+    let timer: number | null = null;
+    let lastFocusSyncAt = Date.now();
+
+    const triggerSilentSync = (domain?: string) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(() => {
+        timer = null;
+        void loadPortal({ silent: true });
+        if (
+          liveTabRef.current === 'dtr' &&
+          (!domain ||
+            domain === 'dtr_workspace' ||
+            domain === 'leaves' ||
+            domain === 'travels' ||
+            domain === 'locators' ||
+            domain === 'all')
+        ) {
+          const { month: m, year: y } = liveDtrPeriodRef.current;
+          void loadMonthlyDtr(m, y, { silent: true });
+        }
+      }, 220);
+    };
+
+    const unsubSse = subscribeEmployeePortalStream({
+      onSyncEvent: (evt) => triggerSilentSync(evt.domain),
+    });
+
+    const unsubBroadcast = subscribePortalBroadcast((msg) => {
+      const currentKey = data?.session.employeeKey;
+      if (msg.employeeKey && currentKey && msg.employeeKey !== currentKey) return;
+      triggerSilentSync(msg.domain);
+    });
+
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const nowMs = Date.now();
+      if (nowMs - lastFocusSyncAt < 4000) return;
+      lastFocusSyncAt = nowMs;
+      triggerSilentSync();
+    };
+
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        void loadPortal({ silent: true });
+      }
+    }, 25_000);
+
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
+      unsubSse();
+      unsubBroadcast();
+    };
+  }, [loadPortal, loadMonthlyDtr, data?.session.employeeKey]);
 
   const isDark = isDarkTheme(theme);
   const toggleTheme = () => {
@@ -423,11 +529,25 @@ export function EmployeeSelfServiceView({
 
   const employeeDescriptor = useMemo(() => {
     const dept = (data?.session.department || 'JHS') as Department;
-    const category = data?.balances?.category;
+    const category = data?.balances?.category || data?.employeeEligibility?.personnelCategory;
+    const profileGender =
+      data?.profile?.gender && data.profile.gender !== 'unspecified'
+        ? data.profile.gender
+        : data?.employeeEligibility?.gender || 'unspecified';
+    const profileCivilStatus =
+      data?.profile?.civilStatus && data.profile.civilStatus !== 'unspecified'
+        ? data.profile.civilStatus
+        : data?.employeeEligibility?.civilStatus || 'unspecified';
+    const profileSoloParent = Boolean(
+      data?.profile?.isSoloParent || data?.employeeEligibility?.isSoloParent
+    );
     return {
       department: dept === 'NTP' || category === 'non_teaching' ? ('NTP' as Department) : dept,
       positionTitle: data?.profile?.positionTitle || data?.session.positionTitle || '',
       personnelCategory: category,
+      gender: profileGender,
+      civilStatus: profileCivilStatus,
+      isSoloParent: profileSoloParent,
     };
   }, [data]);
 
@@ -569,17 +689,7 @@ export function EmployeeSelfServiceView({
     [data?.documents]
   );
 
-  const getIpcrfPeriodKey = (doc: Hr201Document): string => {
-    const title = doc.documentTitle || '';
-    const syMatch = title.match(/\b(?:SY\s*)?(20\d{2})\s*[-–/]\s*(20\d{2})\b/i);
-    if (syMatch) return `SY ${syMatch[1]}-${syMatch[2]}`;
-    const refMatch = (doc.documentNumber || '').match(/\b(?:SY\s*)?(20\d{2})\s*[-–/]\s*(20\d{2})\b/i);
-    if (refMatch) return `SY ${refMatch[1]}-${refMatch[2]}`;
-    const yearMatch = title.match(/\b(20\d{2})\b/);
-    if (yearMatch) return yearMatch[1];
-    if (doc.dateIssued && /^\d{4}/.test(doc.dateIssued)) return doc.dateIssued.slice(0, 4);
-    return '';
-  };
+  const getIpcrfPeriodKey = (doc: Hr201Document): string => extractIpcrfPeriodKey(doc);
 
   const ipcrfPeriodOptions = useMemo(() => {
     const set = new Set<string>();
@@ -741,25 +851,28 @@ export function EmployeeSelfServiceView({
     }
   };
 
-  const handleIpcrfFileSelected = (file: File | undefined) => {
+  const handleIpcrfFileSelected = async (file: File | undefined) => {
     setIpcrfError(null);
     if (!file) return;
     if (file.size > MAX_201_FILE_BYTES) {
       setIpcrfError(`File exceeds the ${MAX_201_FILE_MB} MB upload limit.`);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      const check = validate201FileDataUrl(result);
-      if (!check.ok) {
-        setIpcrfError(check.error || 'Unsupported file format.');
-        return;
-      }
-      setIpcrfFileName(file.name);
-      setIpcrfFileDataUrl(result);
-    };
-    reader.readAsDataURL(file);
+    setIpcrfReading(true);
+    try {
+      const parsed = await readIpcrfFile(file, [], {
+        fallbackTitle: 'IPCRF / Performance Rating',
+      });
+      setIpcrfFileName(parsed.fileName);
+      setIpcrfFileDataUrl(parsed.fileDataUrl);
+      if (parsed.documentTitle) setIpcrfTitle(parsed.documentTitle);
+      setIpcrfDocNo(parsed.documentNumber || '');
+      setIpcrfDateIssued(parsed.dateReviewed || '');
+    } catch (err) {
+      setIpcrfError(err instanceof Error ? err.message : 'Unsupported file format.');
+    } finally {
+      setIpcrfReading(false);
+    }
   };
 
   const handleIpcrfSubmit = async (e: React.FormEvent) => {
@@ -796,6 +909,73 @@ export function EmployeeSelfServiceView({
       setIpcrfError(err instanceof Error ? err.message : 'Unable to upload IPCRF.');
     } finally {
       setIpcrfBusy(false);
+    }
+  };
+
+  const handleRereadPendingIpcrf = async (doc: Hr201Document) => {
+    if (!doc.hasFile || doc.verificationStatus !== 'Pending') return;
+    setIpcrfRereadingId(doc.id);
+    try {
+      const buffer = await fetchEmployeeDocumentArrayBuffer(doc);
+      const { meta, readMethod } = await readIpcrfBuffer(buffer, doc.fileName, [], doc.documentTitle);
+      if (readMethod !== 'pdf-text') {
+        onToast(`No readable PDF text layer found in ${doc.fileName}. Use Edit to update manually.`);
+        return;
+      }
+      const updated = await updateEmployeeDocument(doc.id, {
+        documentTitle: meta.documentTitle || doc.documentTitle,
+        documentNumber: meta.documentNumber,
+        dateIssued: meta.dateReviewed,
+      });
+      setData((prev) =>
+        prev
+          ? { ...prev, documents: prev.documents.map((d) => (d.id === updated.id ? updated : d)) }
+          : prev
+      );
+      onToast(
+        `Corrected from PDF: ${updated.documentTitle}${updated.dateIssued ? ` · Rated ${updated.dateIssued}` : ' · Date of Review blank'}`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to re-read IPCRF PDF.');
+    } finally {
+      setIpcrfRereadingId(null);
+    }
+  };
+
+  const openIpcrfEdit = (doc: Hr201Document) => {
+    setIpcrfEditError(null);
+    setIpcrfEditDoc(doc);
+    setIpcrfEditTitle(doc.documentTitle);
+    setIpcrfEditDocNo(doc.documentNumber);
+    setIpcrfEditDate(doc.dateIssued);
+  };
+
+  const handleSaveIpcrfEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ipcrfEditDoc) return;
+    setIpcrfEditError(null);
+    if (!ipcrfEditTitle.trim()) {
+      setIpcrfEditError('Rating period / title is required.');
+      return;
+    }
+    setIpcrfEditBusy(true);
+    try {
+      const updated = await updateEmployeeDocument(ipcrfEditDoc.id, {
+        documentTitle: ipcrfEditTitle.trim(),
+        documentNumber: ipcrfEditDocNo.trim(),
+        dateIssued: ipcrfEditDate.trim(),
+      });
+      setData((prev) =>
+        prev
+          ? { ...prev, documents: prev.documents.map((d) => (d.id === updated.id ? updated : d)) }
+          : prev
+      );
+      setIpcrfEditDoc(null);
+      onToast('Updated IPCRF details.');
+    } catch (err) {
+      setIpcrfEditError(err instanceof Error ? err.message : 'Unable to update IPCRF details.');
+    } finally {
+      setIpcrfEditBusy(false);
     }
   };
 
@@ -953,7 +1133,8 @@ export function EmployeeSelfServiceView({
       destination: travelForm.destination.trim(),
       venue: travelForm.venue.trim(),
       permanentStation:
-        travelForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
+        travelForm.permanentStation.trim() ||
+        resolveOfficialSchoolName(data?.schoolHeader.schoolName),
       hostOfActivity: travelForm.hostOfActivity.trim(),
       purpose: travelForm.purpose.trim(),
       memoReference: travelForm.memoReference.trim(),
@@ -1042,7 +1223,8 @@ export function EmployeeSelfServiceView({
       timeRange: locatorFormattedTimeRange || 'Whole Day',
       destination: locatorForm.destination.trim(),
       permanentStation:
-        locatorForm.permanentStation.trim() || data?.schoolHeader.schoolName || '',
+        locatorForm.permanentStation.trim() ||
+        resolveOfficialSchoolName(data?.schoolHeader.schoolName),
       purpose: locatorForm.purpose.trim(),
       confirmSupersede,
     });
@@ -1279,6 +1461,7 @@ export function EmployeeSelfServiceView({
     setSavingProfile(true);
     try {
       const updated = await updateEmployeeProfile(profileForm);
+      profileDirtyRef.current = false;
       setData((prev) => (prev ? { ...prev, profile: updated } : prev));
       onToast('Contact details updated.');
     } catch (err) {
@@ -2981,9 +3164,7 @@ export function EmployeeSelfServiceView({
                               )}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                              {doc.dateIssued
-                                ? formatShortMonthDate(doc.dateIssued)
-                                : formatShortMonthDate(doc.createdAt)}
+                              {doc.dateIssued ? formatShortMonthDate(doc.dateIssued) : '—'}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap">
                               <span
@@ -3002,6 +3183,33 @@ export function EmployeeSelfServiceView({
                                   >
                                     <Eye className="h-3 w-3" />
                                     Read
+                                  </button>
+                                )}
+                                {doc.verificationStatus === 'Pending' &&
+                                  doc.hasFile &&
+                                  (doc.mimeType.toLowerCase().includes('pdf') ||
+                                    doc.fileName.toLowerCase().endsWith('.pdf')) && (
+                                    <button
+                                      type="button"
+                                      disabled={ipcrfRereadingId === doc.id}
+                                      onClick={() => void handleRereadPendingIpcrf(doc)}
+                                      title="Re-read Review Period and Date of Review from PDF"
+                                      className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2 py-1 text-[11px] font-medium hover:border-teal-600/50 disabled:opacity-50"
+                                    >
+                                      <RefreshCw
+                                        className={`h-3 w-3 ${ipcrfRereadingId === doc.id ? 'animate-spin' : ''}`}
+                                      />
+                                      Re-read
+                                    </button>
+                                  )}
+                                {doc.verificationStatus === 'Pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openIpcrfEdit(doc)}
+                                    aria-label={`Edit ${doc.documentTitle}`}
+                                    className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
                                   </button>
                                 )}
                                 {doc.hasFile && (
@@ -3363,9 +3571,10 @@ export function EmployeeSelfServiceView({
                     <Field label="Mobile Number">
                       <input
                         value={profileForm.mobileNumber}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, mobileNumber: e.target.value })
-                        }
+                        onChange={(e) => {
+                          profileDirtyRef.current = true;
+                          setProfileForm({ ...profileForm, mobileNumber: e.target.value });
+                        }}
                         className={inputCls}
                         placeholder="09XX-XXX-XXXX"
                       />
@@ -3374,16 +3583,20 @@ export function EmployeeSelfServiceView({
                       <input
                         type="email"
                         value={profileForm.email}
-                        onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                        onChange={(e) => {
+                          profileDirtyRef.current = true;
+                          setProfileForm({ ...profileForm, email: e.target.value });
+                        }}
                         className={inputCls}
                       />
                     </Field>
                     <Field label="Blood Type">
                       <input
                         value={profileForm.bloodType}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, bloodType: e.target.value })
-                        }
+                        onChange={(e) => {
+                          profileDirtyRef.current = true;
+                          setProfileForm({ ...profileForm, bloodType: e.target.value });
+                        }}
                         className={inputCls}
                         placeholder="e.g. O+"
                       />
@@ -3392,9 +3605,10 @@ export function EmployeeSelfServiceView({
                       <Field label="Residential Address">
                         <input
                           value={profileForm.residentialAddress}
-                          onChange={(e) =>
-                            setProfileForm({ ...profileForm, residentialAddress: e.target.value })
-                          }
+                          onChange={(e) => {
+                            profileDirtyRef.current = true;
+                            setProfileForm({ ...profileForm, residentialAddress: e.target.value });
+                          }}
                           className={inputCls}
                         />
                       </Field>
@@ -3402,30 +3616,33 @@ export function EmployeeSelfServiceView({
                     <Field label="Emergency Contact Name">
                       <input
                         value={profileForm.emergencyContactName}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, emergencyContactName: e.target.value })
-                        }
+                        onChange={(e) => {
+                          profileDirtyRef.current = true;
+                          setProfileForm({ ...profileForm, emergencyContactName: e.target.value });
+                        }}
                         className={inputCls}
                       />
                     </Field>
                     <Field label="Relationship">
                       <input
                         value={profileForm.emergencyContactRelation}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          profileDirtyRef.current = true;
                           setProfileForm({
                             ...profileForm,
                             emergencyContactRelation: e.target.value,
-                          })
-                        }
+                          });
+                        }}
                         className={inputCls}
                       />
                     </Field>
                     <Field label="Emergency Phone">
                       <input
                         value={profileForm.emergencyContactPhone}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, emergencyContactPhone: e.target.value })
-                        }
+                        onChange={(e) => {
+                          profileDirtyRef.current = true;
+                          setProfileForm({ ...profileForm, emergencyContactPhone: e.target.value });
+                        }}
                         className={inputCls}
                       />
                     </Field>
@@ -3802,12 +4019,12 @@ export function EmployeeSelfServiceView({
                     <option value="terminal">Terminal Leave</option>
                   </select>
                 </Field>
-                <Field label="Location / Destination">
+                <Field label="Specify Location (6.B)">
                   <input
                     value={leaveForm.locationDetail}
                     onChange={(e) => setLeaveForm({ ...leaveForm, locationDetail: e.target.value })}
                     className={inputCls}
-                    placeholder="Within Philippines / Abroad..."
+                    placeholder="Optional: e.g. Manila, Philippines or Tokyo, Japan"
                   />
                 </Field>
               </div>
@@ -3946,7 +4163,7 @@ export function EmployeeSelfServiceView({
                       setTravelForm({ ...travelForm, permanentStation: e.target.value })
                     }
                     className={inputCls}
-                    placeholder={data?.schoolHeader.schoolName || 'Official Station'}
+                    placeholder={resolveOfficialSchoolName(data?.schoolHeader.schoolName)}
                   />
                 </Field>
                 <Field label="Host of Activity">
@@ -4390,10 +4607,12 @@ export function EmployeeSelfServiceView({
               )}
               <FileDropzone
                 accept="application/pdf,image/jpeg,image/png,image/webp"
+                busy={ipcrfReading}
+                busyText="Reading IPCRF PDF fields..."
                 title="Drop signed IPCRF PDF or image scan here, or click to browse"
-                subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
+                subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB · Reads Review Period & Date from PDF`}
                 fileName={ipcrfFileName}
-                onFilesSelected={(files) => handleIpcrfFileSelected(files[0])}
+                onFilesSelected={(files) => void handleIpcrfFileSelected(files[0])}
                 onClear={() => {
                   setIpcrfFileName('');
                   setIpcrfFileDataUrl('');
@@ -4404,7 +4623,7 @@ export function EmployeeSelfServiceView({
                   required
                   value={ipcrfTitle}
                   onChange={(e) => setIpcrfTitle(e.target.value)}
-                  placeholder="e.g. IPCRF SY 2025-2026"
+                  placeholder="e.g. IPCRF August 2022 – July 2023"
                   className={inputCls}
                 />
               </Field>
@@ -4413,11 +4632,11 @@ export function EmployeeSelfServiceView({
                   <input
                     value={ipcrfDocNo}
                     onChange={(e) => setIpcrfDocNo(e.target.value)}
-                    placeholder="SY 2025-2026"
+                    placeholder="SY 2022-2023"
                     className={inputCls}
                   />
                 </Field>
-                <Field label="Date Rated">
+                <Field label="Date of Review (Optional)">
                   <input
                     type="date"
                     value={ipcrfDateIssued}
@@ -4438,11 +4657,84 @@ export function EmployeeSelfServiceView({
               </button>
               <button
                 type="submit"
-                disabled={ipcrfBusy || !ipcrfFileDataUrl}
+                disabled={ipcrfBusy || ipcrfReading || !ipcrfFileDataUrl}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 dark:bg-teal-600"
               >
                 <Upload className="h-3.5 w-3.5" />
                 {ipcrfBusy ? 'Uploading...' : 'Upload IPCRF'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Pending IPCRF Details Modal */}
+      {ipcrfEditDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-[2px]">
+          <form
+            onSubmit={handleSaveIpcrfEdit}
+            className="w-full max-w-md rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="text-sm font-bold text-[var(--app-ink)]">Edit IPCRF Details</h3>
+              <button
+                type="button"
+                disabled={ipcrfEditBusy}
+                onClick={() => setIpcrfEditDoc(null)}
+                aria-label="Close"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5">
+              {ipcrfEditError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  {ipcrfEditError}
+                </div>
+              )}
+              <Field label="Rating Period / Title *">
+                <input
+                  required
+                  value={ipcrfEditTitle}
+                  onChange={(e) => setIpcrfEditTitle(e.target.value)}
+                  className={inputCls}
+                />
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="School Year / Ref">
+                  <input
+                    value={ipcrfEditDocNo}
+                    onChange={(e) => setIpcrfEditDocNo(e.target.value)}
+                    placeholder="SY 2022-2023"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Date of Review">
+                  <input
+                    type="date"
+                    value={ipcrfEditDate}
+                    onChange={(e) => setIpcrfEditDate(e.target.value)}
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                disabled={ipcrfEditBusy}
+                onClick={() => setIpcrfEditDoc(null)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={ipcrfEditBusy}
+                className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600"
+              >
+                {ipcrfEditBusy ? 'Saving...' : 'Save Changes'}
               </button>
             </div>
           </form>

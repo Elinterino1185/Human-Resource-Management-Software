@@ -126,6 +126,7 @@ interface EmployeeSelfServiceViewProps {
 
 type PortalTab =
   | 'vault'
+  | 'ipcrf'
   | 'dtr'
   | 'credits'
   | 'leaves'
@@ -294,6 +295,9 @@ export function EmployeeSelfServiceView({
   const [docPreviewLoading, setDocPreviewLoading] = useState(false);
   const docPreviewReqRef = useRef(0);
 
+  const [ipcrfPeriodFilter, setIpcrfPeriodFilter] = useState('All');
+  const [ipcrfSearch, setIpcrfSearch] = useState('');
+  const [ipcrfUploadOpen, setIpcrfUploadOpen] = useState(false);
   const [ipcrfTitle, setIpcrfTitle] = useState('IPCRF / Performance Rating');
   const [ipcrfDocNo, setIpcrfDocNo] = useState('');
   const [ipcrfDateIssued, setIpcrfDateIssued] = useState('');
@@ -557,6 +561,49 @@ export function EmployeeSelfServiceView({
     });
   }, [schoolCalendarItems, calendarSeriesFilter, calendarSearch]);
 
+  const ipcrfDocs = useMemo(
+    () =>
+      (data?.documents || [])
+        .filter((d) => d.category === 'ipcrf')
+        .sort((a, b) => (b.dateIssued || b.createdAt || '').localeCompare(a.dateIssued || a.createdAt || '')),
+    [data?.documents]
+  );
+
+  const getIpcrfPeriodKey = (doc: Hr201Document): string => {
+    const title = doc.documentTitle || '';
+    const syMatch = title.match(/\b(?:SY\s*)?(20\d{2})\s*[-–/]\s*(20\d{2})\b/i);
+    if (syMatch) return `SY ${syMatch[1]}-${syMatch[2]}`;
+    const refMatch = (doc.documentNumber || '').match(/\b(?:SY\s*)?(20\d{2})\s*[-–/]\s*(20\d{2})\b/i);
+    if (refMatch) return `SY ${refMatch[1]}-${refMatch[2]}`;
+    const yearMatch = title.match(/\b(20\d{2})\b/);
+    if (yearMatch) return yearMatch[1];
+    if (doc.dateIssued && /^\d{4}/.test(doc.dateIssued)) return doc.dateIssued.slice(0, 4);
+    return '';
+  };
+
+  const ipcrfPeriodOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of ipcrfDocs) {
+      const p = getIpcrfPeriodKey(d);
+      if (p) set.add(p);
+    }
+    return ['All', ...Array.from(set).sort((a, b) => b.localeCompare(a))];
+  }, [ipcrfDocs]);
+
+  const filteredIpcrfDocs = useMemo(() => {
+    const q = ipcrfSearch.trim().toLowerCase();
+    return ipcrfDocs.filter((d) => {
+      if (ipcrfPeriodFilter !== 'All' && getIpcrfPeriodKey(d) !== ipcrfPeriodFilter) return false;
+      if (!q) return true;
+      return (
+        d.documentTitle.toLowerCase().includes(q) ||
+        d.documentNumber.toLowerCase().includes(q) ||
+        (d.fileName || '').toLowerCase().includes(q) ||
+        d.verificationStatus.toLowerCase().includes(q)
+      );
+    });
+  }, [ipcrfDocs, ipcrfPeriodFilter, ipcrfSearch]);
+
   const corrCurrentValue = useMemo(() => {
     const reader = PROFILE_FIELD_READERS[corrFieldKey];
     return reader(
@@ -742,6 +789,7 @@ export function EmployeeSelfServiceView({
       setIpcrfDateIssued('');
       setIpcrfFileName('');
       setIpcrfFileDataUrl('');
+      setIpcrfUploadOpen(false);
       onToast('IPCRF uploaded and sent to HR for verification.');
       void loadPortal();
     } catch (err) {
@@ -1306,6 +1354,7 @@ export function EmployeeSelfServiceView({
       title: 'Records & Time',
       items: [
         { id: 'vault', label: '201 Files', icon: FolderOpen, count: data?.documents.length || 0 },
+        { id: 'ipcrf', label: 'IPCRF', icon: ClipboardCheck, count: ipcrfDocs.length },
         { id: 'dtr', label: 'My DTR', icon: Clock },
         { id: 'credits', label: 'Credits & Wellness', icon: Award },
       ],
@@ -1817,161 +1866,27 @@ export function EmployeeSelfServiceView({
                 </button>
               </div>
 
-              {/* Dedicated IPCRF Dropzone Card */}
-              {(() => {
-                const ipcrfDocs = (data?.documents || []).filter((d) => d.category === 'ipcrf');
-                return (
-                  <form
-                    onSubmit={handleIpcrfSubmit}
-                    className="space-y-3 rounded-xl border border-teal-600/30 bg-teal-50/40 p-4 dark:border-teal-500/30 dark:bg-teal-950/20"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-700/15 text-teal-800 dark:bg-teal-500/20 dark:text-[#7fd4b8]">
-                          <Award className="h-4 w-4" />
-                        </div>
-                        <div>
-                          <h3 className="text-xs font-bold text-[var(--app-ink)]">
-                            IPCRF / Performance Rating
-                          </h3>
-                          <p className="text-[11px] text-[var(--app-ink-muted)]">
-                            Drop your signed IPCRF PDF or image scan here · click View PDF to open it like School Memos
-                          </p>
-                        </div>
-                      </div>
-                      <span className="rounded-md bg-[var(--app-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold text-teal-700 dark:text-[#7fd4b8] tabular-nums">
-                        {ipcrfDocs.length} uploaded
-                      </span>
-                    </div>
-
-                    {ipcrfError && (
-                      <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-                        {ipcrfError}
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-                      <div className="sm:col-span-2">
-                        <label className="block space-y-1">
-                          <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                            Rating Period / Title
-                          </span>
-                          <input
-                            value={ipcrfTitle}
-                            onChange={(e) => setIpcrfTitle(e.target.value)}
-                            placeholder="e.g. IPCRF SY 2025-2026"
-                            className={inputCls}
-                          />
-                        </label>
-                      </div>
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                          School Year / Ref
-                        </span>
-                        <input
-                          value={ipcrfDocNo}
-                          onChange={(e) => setIpcrfDocNo(e.target.value)}
-                          placeholder="SY 2025-2026"
-                          className={inputCls}
-                        />
-                      </label>
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-[var(--app-ink-secondary)]">
-                          Date Rated
-                        </span>
-                        <input
-                          type="date"
-                          value={ipcrfDateIssued}
-                          onChange={(e) => setIpcrfDateIssued(e.target.value)}
-                          className={inputCls}
-                        />
-                      </label>
-                    </div>
-
-                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                      <div className="min-w-0 flex-1">
-                        <FileDropzone
-                          compact
-                          accept="application/pdf,image/jpeg,image/png,image/webp"
-                          title="Drop IPCRF PDF or image scan here, or click to browse"
-                          subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
-                          fileName={ipcrfFileName}
-                          onFilesSelected={(files) => handleIpcrfFileSelected(files[0])}
-                          onClear={() => {
-                            setIpcrfFileName('');
-                            setIpcrfFileDataUrl('');
-                          }}
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={ipcrfBusy || !ipcrfFileDataUrl}
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 dark:bg-teal-600 whitespace-nowrap"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        {ipcrfBusy ? 'Uploading...' : 'Upload IPCRF'}
-                      </button>
-                    </div>
-
-                    {ipcrfDocs.length > 0 && (
-                      <div className="divide-y divide-[var(--app-border)] rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)]">
-                        {ipcrfDocs.map((doc) => (
-                          <div
-                            key={doc.id}
-                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-[var(--app-ink)]">
-                                {doc.documentTitle}
-                              </div>
-                              <div className="text-[11px] text-[var(--app-ink-muted)]">
-                                {doc.documentNumber ? `${doc.documentNumber} · ` : ''}
-                                {doc.dateIssued ? `Rated ${doc.dateIssued} · ` : ''}
-                                {doc.fileName || 'No file attached'} ·{' '}
-                                <span className={`font-semibold ${getStatusLabelClass(doc.verificationStatus)}`}>
-                                  {doc.verificationStatus}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {doc.hasFile && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleOpenDocPreview(doc)}
-                                    className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
-                                  >
-                                    <Eye className="h-3 w-3" />
-                                    View PDF
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDownloadDoc(doc)}
-                                    aria-label={`Download ${doc.documentTitle}`}
-                                    className="rounded-md border border-[var(--app-border)] p-1 hover:border-teal-600/50"
-                                  >
-                                    <Download className="h-3.5 w-3.5" />
-                                  </button>
-                                </>
-                              )}
-                              {doc.verificationStatus === 'Pending' && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteDoc(doc)}
-                                  aria-label={`Delete ${doc.documentTitle}`}
-                                  className="rounded-md border border-[var(--app-border)] p-1 text-rose-700 hover:border-rose-400 dark:text-rose-300"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </form>
-                );
-              })()}
+              {/* Quick link to dedicated IPCRF view */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-600/25 bg-teal-50/40 px-4 py-3 dark:border-teal-500/30 dark:bg-teal-950/20">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <ClipboardCheck className="h-4 w-4 shrink-0 text-teal-700 dark:text-[#7fd4b8]" />
+                  <div>
+                    <span className="font-semibold text-[var(--app-ink)]">
+                      IPCRF / Performance Ratings
+                    </span>
+                    <span className="ml-2 text-[var(--app-ink-muted)] tabular-nums">
+                      ({ipcrfDocs.length} uploaded)
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('ipcrf')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs font-semibold text-teal-700 hover:border-teal-600/50 dark:text-[#7fd4b8]"
+                >
+                  Open IPCRF View
+                </button>
+              </div>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {HR_201_CHECKLIST.map((item) => {
@@ -2957,6 +2872,167 @@ export function EmployeeSelfServiceView({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* TAB: IPCRF (matches School Memos layout) */}
+          {tab === 'ipcrf' && (
+            <div className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+              <div className="flex flex-col justify-between gap-3 border-b border-[var(--app-border)] px-5 py-3.5 sm:flex-row sm:items-center">
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--app-ink)]">
+                    IPCRF / Performance Ratings
+                  </h3>
+                  <p className="text-[11px] text-[var(--app-ink-muted)]">
+                    Signed Individual Performance Commitment and Review Forms uploaded by you or HR.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter IPCRF by rating period"
+                    value={ipcrfPeriodFilter}
+                    onChange={(e) => setIpcrfPeriodFilter(e.target.value)}
+                    className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs"
+                  >
+                    {ipcrfPeriodOptions.map((p) => (
+                      <option key={p} value={p}>
+                        {p === 'All' ? 'All Periods' : p}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative w-52">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--app-ink-muted)]" />
+                    <input
+                      type="search"
+                      value={ipcrfSearch}
+                      onChange={(e) => setIpcrfSearch(e.target.value)}
+                      placeholder="Search IPCRF or file..."
+                      className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] py-1.5 pr-3 pl-8 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIpcrfError(null);
+                      setIpcrfUploadOpen(true);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Upload IPCRF
+                  </button>
+                </div>
+              </div>
+
+              {!filteredIpcrfDocs.length ? (
+                <div className="px-6 py-12 text-center">
+                  <p className="text-xs font-medium text-[var(--app-ink-muted)]">
+                    {ipcrfDocs.length === 0
+                      ? 'No IPCRF files uploaded yet.'
+                      : 'No IPCRF records match your filter.'}
+                  </p>
+                  {ipcrfDocs.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIpcrfError(null);
+                        setIpcrfUploadOpen(true);
+                      }}
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Upload IPCRF
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[620px] text-left text-xs">
+                    <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)]/60 text-[var(--app-ink-muted)]">
+                      <tr>
+                        <th className="px-5 py-2.5 font-medium">Ref / Period</th>
+                        <th className="px-4 py-2.5 font-medium">Title &amp; File Details</th>
+                        <th className="px-4 py-2.5 font-medium">Date Rated</th>
+                        <th className="px-4 py-2.5 font-medium">Status</th>
+                        <th className="px-5 py-2.5 text-right font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--app-border)]">
+                      {filteredIpcrfDocs.map((doc) => {
+                        const period = getIpcrfPeriodKey(doc);
+                        return (
+                          <tr key={doc.id} className="hover:bg-[var(--app-surface-muted)]/35">
+                            <td className="px-5 py-3 tabular-nums">
+                              <div className="font-mono font-semibold">
+                                {doc.documentNumber || 'IPCRF'}
+                              </div>
+                              <div className="text-[11px] text-[var(--app-ink-muted)]">
+                                {period || '—'}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-[var(--app-ink)]">
+                                {doc.documentTitle}
+                              </div>
+                              {doc.fileName && (
+                                <div className="mt-0.5 max-w-[280px] truncate text-[11px] text-[var(--app-ink-muted)]">
+                                  {doc.fileName}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                              {doc.dateIssued
+                                ? formatShortMonthDate(doc.dateIssued)
+                                : formatShortMonthDate(doc.createdAt)}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`font-semibold ${getStatusLabelClass(doc.verificationStatus)}`}
+                              >
+                                {doc.verificationStatus}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                {doc.hasFile && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleOpenDocPreview(doc)}
+                                    className="inline-flex items-center gap-1 rounded border border-[var(--app-border)] px-2.5 py-1 text-[11px] font-medium hover:border-teal-600/50"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    Read
+                                  </button>
+                                )}
+                                {doc.hasFile && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDownloadDoc(doc)}
+                                    aria-label={`Download ${doc.documentTitle}`}
+                                    className="rounded border border-[var(--app-border)] p-1 hover:border-teal-600/50"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                {doc.verificationStatus === 'Pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteDoc(doc)}
+                                    aria-label={`Delete ${doc.documentTitle}`}
+                                    className="rounded border border-[var(--app-border)] p-1 text-rose-700 hover:border-rose-400 dark:text-rose-300"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -4286,6 +4362,92 @@ export function EmployeeSelfServiceView({
         }}
         onDownload={(m) => void downloadEmployeeMemoFile(m.id, m.fileName)}
       />
+
+      {/* Upload IPCRF Modal */}
+      {ipcrfUploadOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-[2px]">
+          <form
+            onSubmit={handleIpcrfSubmit}
+            className="w-full max-w-lg rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-5 py-3.5">
+              <h3 className="text-sm font-bold text-[var(--app-ink)]">Upload IPCRF</h3>
+              <button
+                type="button"
+                disabled={ipcrfBusy}
+                onClick={() => setIpcrfUploadOpen(false)}
+                aria-label="Close"
+                className="rounded p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5">
+              {ipcrfError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  {ipcrfError}
+                </div>
+              )}
+              <FileDropzone
+                accept="application/pdf,image/jpeg,image/png,image/webp"
+                title="Drop signed IPCRF PDF or image scan here, or click to browse"
+                subtitle={`PDF, JPG, PNG, or WebP up to ${MAX_201_FILE_MB} MB`}
+                fileName={ipcrfFileName}
+                onFilesSelected={(files) => handleIpcrfFileSelected(files[0])}
+                onClear={() => {
+                  setIpcrfFileName('');
+                  setIpcrfFileDataUrl('');
+                }}
+              />
+              <Field label="Rating Period / Title *">
+                <input
+                  required
+                  value={ipcrfTitle}
+                  onChange={(e) => setIpcrfTitle(e.target.value)}
+                  placeholder="e.g. IPCRF SY 2025-2026"
+                  className={inputCls}
+                />
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="School Year / Ref">
+                  <input
+                    value={ipcrfDocNo}
+                    onChange={(e) => setIpcrfDocNo(e.target.value)}
+                    placeholder="SY 2025-2026"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Date Rated">
+                  <input
+                    type="date"
+                    value={ipcrfDateIssued}
+                    onChange={(e) => setIpcrfDateIssued(e.target.value)}
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <button
+                type="button"
+                disabled={ipcrfBusy}
+                onClick={() => setIpcrfUploadOpen(false)}
+                className="rounded-lg border border-[var(--app-border)] px-3.5 py-1.5 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={ipcrfBusy || !ipcrfFileDataUrl}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 dark:bg-teal-600"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {ipcrfBusy ? 'Uploading...' : 'Upload IPCRF'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Shared 201 File / IPCRF PDF Reader Modal */}
       <DocumentPdfReaderModal

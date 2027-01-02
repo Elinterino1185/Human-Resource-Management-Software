@@ -14,7 +14,7 @@ The Windows setup (`Human-Resource-Management-Software-Setup-1.0.2.exe`) install
 3. When finished, the `desktop\release\` folder opens automatically with your `.exe` installer inside.
 
 ## Passing Antivirus & Windows SmartScreen Checks
-- **PowerShell-free clean installer**: The installer no longer extracts temporary `.ps1` scripts, uses `ExecutionPolicy Bypass`, or writes custom registry entries during setup. Single-PC activation runs natively inside the app using Windows DPAPI (`safeStorage`) upon launch.
+- **Online pre-install verification + PowerShell-free app runtime**: The installer asks for **School Name**, **School ID**, and **Serial Number** and verifies activation online before setup proceeds using a temporary script (no WMI/CIM queries and no custom registry writes) that is deleted immediately after each check. Once installed, the running app is completely PowerShell-free and seals the activation receipt natively using Windows DPAPI (`safeStorage`).
 - **Extract first / use GitHub Releases**: Running an `.exe` straight from inside WinRAR's temporary folder (`Temp\Rar$...`) triggers AVG/Avast CyberCapture heuristic scans. Download the `.exe` from **Releases** or extract the `.zip` before running it.
 - **Add a Windows Code Signing Certificate (recommended for public distribution)**: To remove Windows SmartScreen "Unknown Publisher" warnings on every PC, add `CSC_LINK` (base64 `.pfx` certificate) and `CSC_KEY_PASSWORD` in your GitHub repository **Settings → Secrets and variables → Actions**; the workflow automatically signs the `.exe` when those secrets are present.
 

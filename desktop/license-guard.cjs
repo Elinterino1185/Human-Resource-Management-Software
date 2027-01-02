@@ -30,6 +30,7 @@ const OFFLINE_GRACE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const CLOCK_ROLLBACK_TOLERANCE_MS = 48 * 60 * 60 * 1000; // 48 hours
 const VERIFY_PERSIST_INTERVAL_MS = 24 * 60 * 60 * 1000; // persist at most once daily
 const SAFE_STORAGE_MAGIC = Buffer.from('PRG-SS-V3\0', 'ascii');
+const HANDOFF_MAGIC = Buffer.from('PRG-HO-V3\0', 'ascii');
 
 function getRegExe() {
   const sysRoot = process.env.SystemRoot || 'C:\\Windows';
@@ -147,30 +148,38 @@ function getSafeStorage() {
   return null;
 }
 
-// Reads DPAPI-protected license.dat using Electron's native in-process safeStorage (zero PowerShell)
+// Reads DPAPI-protected license.dat (PRG-SS-V3) or installer handoff receipt (PRG-HO-V3)
+// Zero PowerShell used at app runtime.
 function readProtectedLicenseBlob(app) {
   const { licenseFile } = getLicenseStoragePaths(app);
-  if (!fs.existsSync(licenseFile)) return null;
+  if (!fs.existsSync(licenseFile)) return { receipt: null, needsSealUpgrade: false };
 
   try {
     const raw = fs.readFileSync(licenseFile);
-    if (!raw || raw.length === 0) return null;
+    if (!raw || raw.length === 0) return { receipt: null, needsSealUpgrade: false };
 
     if (
       raw.length > SAFE_STORAGE_MAGIC.length &&
       raw.subarray(0, SAFE_STORAGE_MAGIC.length).equals(SAFE_STORAGE_MAGIC)
     ) {
       const ss = getSafeStorage();
-      if (!ss || !ss.isEncryptionAvailable()) return null;
+      if (!ss || !ss.isEncryptionAvailable()) return { receipt: null, needsSealUpgrade: false };
       const cipherBuf = raw.subarray(SAFE_STORAGE_MAGIC.length);
       const json = ss.decryptString(cipherBuf);
-      return JSON.parse(json);
+      return { receipt: JSON.parse(json), needsSealUpgrade: false };
     }
 
-    // Legacy unrecognized/PowerShell-DPAPI blobs are ignored cleanly so the user activates once natively
-    return null;
+    if (
+      raw.length > HANDOFF_MAGIC.length &&
+      raw.subarray(0, HANDOFF_MAGIC.length).equals(HANDOFF_MAGIC)
+    ) {
+      const json = raw.subarray(HANDOFF_MAGIC.length).toString('utf8');
+      return { receipt: JSON.parse(json), needsSealUpgrade: true };
+    }
+
+    return { receipt: null, needsSealUpgrade: false };
   } catch {
-    return null;
+    return { receipt: null, needsSealUpgrade: false };
   }
 }
 
@@ -246,7 +255,7 @@ function validateReceiptObject(receipt, currentFp) {
 
 function verifyLocalLicense(app) {
   const fingerprint = getWindowsHardwareFingerprint();
-  const receipt = readProtectedLicenseBlob(app);
+  const { receipt, needsSealUpgrade } = readProtectedLicenseBlob(app);
   if (!receipt) {
     return {
       valid: false,
@@ -260,6 +269,14 @@ function verifyLocalLicense(app) {
       reason: 'This copy is not bound to this PC hardware or the license record was altered. Please activate with a valid Serial Number.',
       fingerprint,
     };
+  }
+  // Immediately seal installer handoff receipt inside native Windows DPAPI (Electron safeStorage)
+  if (needsSealUpgrade) {
+    try {
+      saveProtectedLicenseBlob(app, receipt);
+    } catch {
+      // If safeStorage is unavailable on a non-Windows dev host, keep validated receipt in memory
+    }
   }
   return {
     valid: true,
@@ -497,7 +514,7 @@ async function activateSerialOnThisPc(app, input) {
     return { ok: false, error: `Serial Number '${sn}' has been revoked.` };
   }
   if (status === 'used') {
-    const existingLocal = readProtectedLicenseBlob(app);
+    const { receipt: existingLocal } = readProtectedLicenseBlob(app);
     const sameHardwarePc =
       FP_REGEX.test(docFp) &&
       docFp === currentFp &&
